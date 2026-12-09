@@ -101,9 +101,7 @@ fn remove_dominated_labels(
     cost: u64,
 ) {
     let remove_state = if let Some(state_labels) = labels.get_mut(state) {
-        state_labels.retain(|known_depth, known_cost| {
-            *known_depth < depth || *known_cost < cost
-        });
+        state_labels.retain(|known_depth, known_cost| *known_depth < depth || *known_cost < cost);
         state_labels.is_empty()
     } else {
         false
@@ -248,7 +246,10 @@ pub fn uniform_cost_search(
                 continue;
             }
             remove_dominated_labels(&mut best_cost, &key, next_depth, candidate);
-            best_cost.entry(key).or_default().insert(next_depth, candidate);
+            best_cost
+                .entry(key)
+                .or_default()
+                .insert(next_depth, candidate);
             let next_index = nodes.len();
             nodes.push(Node {
                 state: next,
@@ -502,7 +503,10 @@ pub fn a_star_search<H: Heuristic>(
                 },
             )?;
             remove_dominated_labels(&mut best_cost, &key, next_depth, candidate);
-            best_cost.entry(key).or_default().insert(next_depth, candidate);
+            best_cost
+                .entry(key)
+                .or_default()
+                .insert(next_depth, candidate);
             let next_index = nodes.len();
             nodes.push(AStarNode {
                 state: next,
@@ -793,10 +797,7 @@ mod tests {
     #[test]
     fn pareto_dominance_requires_no_greater_depth_and_cost() {
         let state = vec![("shared".to_owned(), FactStatus::Inferred)];
-        let labels = BTreeMap::from([(
-            state.clone(),
-            BTreeMap::from([(2usize, 5u64)]),
-        )]);
+        let labels = BTreeMap::from([(state.clone(), BTreeMap::from([(2usize, 5u64)]))]);
 
         assert!(has_dominating_label(&labels, &state, 3, 5));
         assert!(has_dominating_label(&labels, &state, 3, 7));
@@ -822,7 +823,10 @@ mod tests {
         assert_eq!(state_labels.get(&1usize), Some(&9));
         assert_eq!(state_labels.get(&2usize), None);
         assert_eq!(state_labels.get(&3usize), None);
-        assert_eq!(labels.get(&other).and_then(|items| items.get(&3usize)), Some(&1));
+        assert_eq!(
+            labels.get(&other).and_then(|items| items.get(&3usize)),
+            Some(&1)
+        );
     }
 
     #[test]

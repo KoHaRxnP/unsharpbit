@@ -99,6 +99,8 @@ Exit criteria:
 
 #### M3.1 — Cost model and uniform-cost search
 
+**Status:** initial implementation in progress; cost primitives and bounded uniform-cost search are now present, with formal and CI validation pending.
+
 - Define action cost, path cost, and the assumptions required for meaningful cost optimization.
 - Decide how invalid, zero, and negative costs are handled; the initial implementation should use a cost domain and constraints that make the algorithm's guarantees explicit.
 - Specify cost accumulation and overflow behavior.

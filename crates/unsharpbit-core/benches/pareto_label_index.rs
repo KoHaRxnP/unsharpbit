@@ -75,7 +75,7 @@ fn build_indexed_labels(state_count: usize, labels_per_state: usize) -> IndexedL
 fn flat_payload_bytes(labels: &FlatLabels) -> usize {
     labels
         .iter()
-        .map(|((state, depth), cost)| {
+        .map(|((state, _depth), _cost)| {
             size_of::<StateKey>()
                 + state.capacity() * size_of::<(String, FactStatus)>()
                 + state.iter().map(|(name, _)| name.capacity()).sum::<usize>()

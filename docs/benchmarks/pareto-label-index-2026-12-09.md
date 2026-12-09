@@ -1,0 +1,56 @@
+# Pareto label index microbenchmark — 2026-12-09
+
+## Purpose
+
+Compare the lookup shape used by the original flat Pareto-label map with the current state-indexed map. This is an isolated data-structure microbenchmark, not an end-to-end search benchmark.
+
+The two implementations use the same synthetic labels and the same dominance predicate:
+
+- Flat: scan a single ordered map keyed by `(normalized_state, depth)`.
+- Indexed: find the normalized state's bucket, then inspect depths no greater than the candidate depth.
+
+The benchmark source is `crates/unsharpbit-core/benches/pareto_label_index.rs`. It deliberately duplicates the two small lookup predicates because the production helpers are private; it does not call the production helper functions directly. Each scenario first asserts that both implementations return the same boolean result.
+
+## Workload
+
+The benchmark varies:
+
+- Number of normalized states: 128, 1,024, and 4,096.
+- Labels per state: 1, 4, and 16.
+- Total labels: 128 through 65,536.
+- Lookups per scenario: 192 (64 lookups repeated 3 times).
+
+Each state's labels form a Pareto frontier: greater depth is paired with lower cost, so no existing label dominates the candidate. The query targets the final state's bucket and scans its entire frontier in the indexed structure. The flat structure must inspect labels belonging to all states before concluding that no dominator exists. This is intentionally a worst-case negative lookup for both structures.
+
+## CI result
+
+GitHub Actions run: [48283888152](https://github.com/KoHaRxnP/unsharpbit/actions/runs/48283888152), commit `ec8c127ec1a8bf9b3027b4397d333d2d46be2f67`.
+
+| States | Labels/state | Total labels | Flat lookup avg (ns) | Indexed lookup avg (ns) | Results equal |
+| ---: | ---: | ---: | ---: | ---: | :---: |
+| 128 | 1 | 128 | 711 | 106 | yes |
+| 128 | 4 | 512 | 2,861 | 109 | yes |
+| 128 | 16 | 2,048 | 13,021 | 134 | yes |
+| 1,024 | 1 | 1,024 | 7,055 | 118 | yes |
+| 1,024 | 4 | 4,096 | 32,715 | 120 | yes |
+| 1,024 | 16 | 16,384 | 134,766 | 149 | yes |
+| 4,096 | 1 | 4,096 | 40,670 | 188 | yes |
+| 4,096 | 4 | 16,384 | 134,795 | 191 | yes |
+| 4,096 | 16 | 65,536 | 606,409 | 215 | yes |
+
+## Interpretation
+
+- In this negative-lookup workload, flat-map lookup time grows with the total number of labels.
+- State-indexed lookup time grows much more slowly because it first selects one state bucket. It still has to inspect the target state's Pareto frontier.
+- At 4,096 states and 16 labels per state (65,536 total labels), the measured average was about 606 microseconds for the flat scan and 215 nanoseconds for the indexed lookup on this CI runner.
+- The two predicates agreed on all nine scenarios.
+
+## Limitations
+
+- These are single-run hosted-CI measurements, not stable performance guarantees.
+- The benchmark duplicates private lookup predicates instead of invoking the production helpers directly. It isolates the data-structure algorithms but does not include full search, transition prediction, node allocation, or queue costs.
+- The workload is deliberately a negative lookup and therefore favors the indexed design over a flat scan. Positive lookups, early exits, mutation/removal, and mixed Pareto-frontier distributions should also be measured.
+- It does not measure allocator-level memory or total resident memory. A nested map may have additional per-state allocation and metadata overhead.
+- It does not compare end-to-end solution quality; equivalence is limited to the dominance predicate result for the generated queries.
+
+The result supports retaining state-indexed labels for further evaluation. Memory and end-to-end search measurements remain open.

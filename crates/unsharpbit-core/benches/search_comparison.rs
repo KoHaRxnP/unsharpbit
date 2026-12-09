@@ -70,11 +70,7 @@ fn benchmark_scenario<H>(
                     .cost
             })
             .sum();
-        bfs_metrics = (
-            found.expanded_states,
-            found.plan.actions.len(),
-            cost,
-        );
+        bfs_metrics = (found.expanded_states, found.plan.actions.len(), cost);
         black_box(&found);
     }
     emit(

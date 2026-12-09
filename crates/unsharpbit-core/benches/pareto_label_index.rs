@@ -1,8 +1,74 @@
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
 use std::hint::black_box;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use unsharpbit_core::FactStatus;
+
+struct TrackingAllocator;
+
+static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
+static PEAK_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+fn record_allocation(size: usize) {
+    let live = LIVE_BYTES.fetch_add(size, Ordering::Relaxed) + size;
+    let mut peak = PEAK_BYTES.load(Ordering::Relaxed);
+    while live > peak {
+        match PEAK_BYTES.compare_exchange_weak(
+            peak,
+            live,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => break,
+            Err(observed) => peak = observed,
+        }
+    }
+}
+
+unsafe impl GlobalAlloc for TrackingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let pointer = unsafe { System.alloc(layout) };
+        if !pointer.is_null() {
+            record_allocation(layout.size());
+        }
+        pointer
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let pointer = unsafe { System.alloc_zeroed(layout) };
+        if !pointer.is_null() {
+            record_allocation(layout.size());
+        }
+        pointer
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(pointer, layout) };
+        LIVE_BYTES.fetch_sub(layout.size(), Ordering::Relaxed);
+    }
+
+    unsafe fn realloc(
+        &self,
+        pointer: *mut u8,
+        layout: Layout,
+        new_size: usize,
+    ) -> *mut u8 {
+        let new_pointer = unsafe { System.realloc(pointer, layout, new_size) };
+        if !new_pointer.is_null() {
+            if new_size >= layout.size() {
+                record_allocation(new_size - layout.size());
+            } else {
+                LIVE_BYTES.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
+            }
+        }
+        new_pointer
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: TrackingAllocator = TrackingAllocator;
 
 type StateKey = Vec<(String, FactStatus)>;
 type FlatLabels = BTreeMap<(StateKey, usize), u64>;
@@ -39,6 +105,50 @@ fn build_labels(
     }
 
     (flat, indexed, last_state)
+}
+
+fn build_flat_labels(state_count: usize, labels_per_state: usize) -> FlatLabels {
+    let mut labels = FlatLabels::new();
+    for state_index in 0..state_count {
+        let state = vec![(
+            format!("synthetic-state-{state_index:08}"),
+            FactStatus::Inferred,
+        )];
+        for depth in 0..labels_per_state {
+            labels.insert(
+                (state.clone(), depth),
+                (labels_per_state - depth) as u64,
+            );
+        }
+    }
+    labels
+}
+
+fn build_indexed_labels(state_count: usize, labels_per_state: usize) -> IndexedLabels {
+    let mut labels = IndexedLabels::new();
+    for state_index in 0..state_count {
+        let state = vec![(
+            format!("synthetic-state-{state_index:08}"),
+            FactStatus::Inferred,
+        )];
+        let mut state_labels = BTreeMap::new();
+        for depth in 0..labels_per_state {
+            state_labels.insert(depth, (labels_per_state - depth) as u64);
+        }
+        labels.insert(state, state_labels);
+    }
+    labels
+}
+
+fn measure_live_bytes<T>(build: impl FnOnce() -> T, count: impl FnOnce(&T) -> usize) -> (usize, usize) {
+    let baseline = LIVE_BYTES.load(Ordering::Relaxed);
+    PEAK_BYTES.store(baseline, Ordering::Relaxed);
+    let labels = build();
+    black_box(count(&labels));
+    let retained = LIVE_BYTES.load(Ordering::Relaxed).saturating_sub(baseline);
+    let peak = PEAK_BYTES.load(Ordering::Relaxed).saturating_sub(baseline);
+    drop(labels);
+    (retained, peak)
 }
 
 fn flat_has_dominator(
@@ -112,7 +222,7 @@ fn indexed_label_count(labels: &IndexedLabels) -> usize {
 
 fn main() {
     println!(
-        "operation,states,labels_per_state,total_labels,iterations,flat_avg_ns,indexed_avg_ns,results_equal"
+        "operation,states,labels_per_state,total_labels,iterations,flat_value,indexed_value,results_equal"
     );
 
     for state_count in [128, 1_024, 4_096] {
@@ -159,8 +269,6 @@ fn main() {
             let mut flat_remove_elapsed = 0u128;
             let mut indexed_remove_elapsed = 0u128;
             for _ in 0..REPEATS {
-                // Clone before starting the timer so this measures the
-                // removal operation, not fixture reconstruction.
                 let mut flat_copy = flat.clone();
                 let started = Instant::now();
                 remove_dominated_flat(&mut flat_copy, &target_state, 0, 0);
@@ -184,6 +292,19 @@ fn main() {
                 REPEATS,
                 flat_remove_elapsed / REPEATS as u128,
                 indexed_remove_elapsed / REPEATS as u128,
+            );
+
+            let (flat_retained, flat_peak) = measure_live_bytes(
+                || build_flat_labels(state_count, labels_per_state),
+                FlatLabels::len,
+            );
+            let (indexed_retained, indexed_peak) = measure_live_bytes(
+                || build_indexed_labels(state_count, labels_per_state),
+                indexed_label_count,
+            );
+            println!(
+                "memory,{state_count},{labels_per_state},{},1,{flat_retained}:{flat_peak},{indexed_retained}:{indexed_peak},true",
+                state_count * labels_per_state,
             );
         }
     }

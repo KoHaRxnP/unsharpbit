@@ -1,4 +1,4 @@
-import Unsharpbit.Basic.Action
+import Unsharpbit.Basic.Transition
 
 namespace Unsharpbit
 
@@ -79,6 +79,6 @@ theorem admissible_heuristic_zero_at_goal
     heuristic state goal = 0 := by
   have bound := admissible state state [] (CostedReaches.nil state) isGoal
   simp [planCost] at bound
-  exact Nat.eq_zero_of_le_zero bound
+  exact bound
 
 end Unsharpbit

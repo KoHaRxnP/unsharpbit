@@ -56,7 +56,10 @@ pub enum CostSearchError {
         action_cost: u64,
     },
     TieBreakerOverflow,
-    HeuristicPriorityOverflow { path_cost: u64, estimate: u64 },
+    HeuristicPriorityOverflow {
+        path_cost: u64,
+        estimate: u64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -213,7 +216,6 @@ pub fn uniform_cost_search(
     }
 }
 
-
 /// A state-to-goal lower-bound estimate used to guide informed search.
 ///
 /// Implementations should be deterministic and side-effect-free. The trait
@@ -363,7 +365,10 @@ pub fn a_star_search<H: Heuristic>(
                     }
                 };
                 let key = (state_key(&next), depth + 1);
-                if best_cost.get(&key).is_some_and(|known| *known <= queued_cost) {
+                if best_cost
+                    .get(&key)
+                    .is_some_and(|known| *known <= queued_cost)
+                {
                     continue;
                 }
                 let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
@@ -405,7 +410,10 @@ pub fn a_star_search<H: Heuristic>(
             };
             let next_depth = depth + 1;
             let key = (state_key(&next), next_depth);
-            if best_cost.get(&key).is_some_and(|known| *known <= queued_cost) {
+            if best_cost
+                .get(&key)
+                .is_some_and(|known| *known <= queued_cost)
+            {
                 continue;
             }
             let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
@@ -582,14 +590,17 @@ mod tests {
         assert_eq!(found.plan.actions[0].name, "first");
     }
 
-
     #[test]
     fn depth_bound_keeps_shallower_alternative_in_uniform_cost_search() {
         let mut initial = State::new();
         initial.record(Fact::new("ready", FactStatus::Unknown));
         let actions = [
             CostedAction::new(
-                Action::new("direct", [], [Fact::inferred("ready"), Fact::inferred("mid")]),
+                Action::new(
+                    "direct",
+                    std::iter::empty::<String>(),
+                    [Fact::inferred("ready"), Fact::inferred("mid")],
+                ),
                 3,
             ),
             weighted("prepare", &[], "ready", 0),
@@ -600,7 +611,10 @@ mod tests {
             &initial,
             &Goal::new(["goal"]),
             &actions,
-            SearchLimits { max_expansions: 20, max_depth: 2 },
+            SearchLimits {
+                max_expansions: 20,
+                max_depth: 2,
+            },
         )
         .unwrap();
         let CostSearchOutcome::Found(found) = result else {
@@ -631,7 +645,10 @@ mod tests {
             panic!("expected plan");
         };
         assert_eq!(found.total_cost, 3);
-        assert_eq!(found.optimality, OptimalityStatus::ConditionalOnAdmissibility);
+        assert_eq!(
+            found.optimality,
+            OptimalityStatus::ConditionalOnAdmissibility
+        );
     }
 
     #[test]
@@ -643,11 +660,15 @@ mod tests {
         };
         let actions = [
             CostedAction::new(
-                Action::new("to-a", [], [Fact::inferred("x")]),
+                Action::new("to-a", std::iter::empty::<String>(), [Fact::inferred("x")]),
                 3,
             ),
             CostedAction::new(
-                Action::new("to-b", [], [Fact::new("x", FactStatus::Unknown)]),
+                Action::new(
+                    "to-b",
+                    std::iter::empty::<String>(),
+                    [Fact::new("x", FactStatus::Unknown)],
+                ),
                 1,
             ),
             weighted("normalize", &[], "x", 1),
@@ -675,7 +696,12 @@ mod tests {
         assert_eq!(found.total_cost, 12);
         assert_eq!(found.optimality, OptimalityStatus::ConditionalOnAdmissibility);
         assert_eq!(
-            found.plan.actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            found
+                .plan
+                .actions
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>(),
             ["to-b", "normalize", "finish"]
         );
     }

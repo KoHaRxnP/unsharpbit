@@ -115,8 +115,9 @@ fn main() {
                 )
             });
 
+            let results_equal = flat_result == indexed_result;
             println!(
-                "{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},{flat_result}",
+                "{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},{results_equal}",
                 state_count * labels_per_state,
                 LOOKUPS * REPEATS,
             );

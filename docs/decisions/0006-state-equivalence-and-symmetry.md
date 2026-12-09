@@ -1,6 +1,6 @@
 # State equivalence and symmetry reduction
 
-- **Status:** accepted as a correctness requirement; no reduction implemented
+- **Status:** formal relation and path-preservation theorem added; no reduction implemented
 - **Date:** 2026-12-09
 
 ## Context
@@ -22,14 +22,14 @@ A candidate equivalence relation must preserve the transition system and the goa
 
 Because matching transitions preserve one action step and its cost, such an equivalence also preserves finite plan depth and accumulated cost. A quotient search could then be justified for reachability, bounded reachability, and minimum cost, subject to the exact theorem and assumptions established for the implementation.
 
-This is a sufficient condition to investigate, not a claim that the current Rust state key implements such a quotient. A narrower symmetry based on a bijection of fact names may be considered only if the bijection preserves the initial problem, action preconditions/effects and costs, and goal predicates as a whole.
+This is a sufficient condition to investigate, not a claim that the current Rust state key implements such a quotient. Lean 4 now defines `goalRespectingCostedBisimulation` and proves `costedBisimulation_preserves_reaches`: a path can be mirrored with the identical costed action sequence while keeping the final states related. `costedBisimulation_preserves_goal` establishes agreement on the predictive goal predicate. A narrower symmetry based on a bijection of fact names may be considered only if the bijection preserves the initial problem, action preconditions/effects and costs, and goal predicates as a whole.
 
 ## Consequences
 
 - Keep distinct normalized fact/status states distinct unless an explicit preservation relation is available.
 - Do not drop Unknown or Inferred facts: epistemic status is semantically relevant.
 - Do not treat revision omission as general state symmetry. Revision is omitted only because it currently does not affect preconditions or goal predicates.
-- Before enabling a quotient, formalize its relation in Lean and prove preservation of goal reachability and path depth/cost. Add differential tests against un-reduced bounded enumeration.
+- Before enabling a quotient, prove that the concrete relation is an equivalence on the relevant state space and connect it to the Lean bisimulation predicate. Add differential tests against un-reduced bounded enumeration. The current Lean theorem establishes path mirroring for a supplied relation; it does not prove any concrete Rust states are related or implement quotient search.
 - Any performance benefit must be measured separately from the correctness argument.
 
 ## Revisit when

@@ -4,8 +4,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
 use super::{
-    predict_transition, state_key, Action, Goal, Plan, SearchLimitReason, SearchLimits, State,
-    TransitionError,
+    predict_transition, state_key, Action, FactStatus, Goal, Plan, SearchLimitReason, SearchLimits,
+    State, TransitionError,
 };
 
 /// An action paired with a non-negative integer cost.
@@ -69,6 +69,41 @@ struct Node {
     depth: usize,
 }
 
+
+type CostLabelKey = (Vec<(String, FactStatus)>, usize);
+
+fn has_label_at_or_shallower_depth(
+    labels: &BTreeMap<CostLabelKey, u64>,
+    state: &[(String, FactStatus)],
+    depth: usize,
+) -> bool {
+    labels.iter().any(|((known_state, known_depth), _)| {
+        known_state.as_slice() == state && *known_depth <= depth
+    })
+}
+
+fn has_dominating_label(
+    labels: &BTreeMap<CostLabelKey, u64>,
+    state: &[(String, FactStatus)],
+    depth: usize,
+    cost: u64,
+) -> bool {
+    labels.iter().any(|((known_state, known_depth), known_cost)| {
+        known_state.as_slice() == state && *known_depth <= depth && *known_cost <= cost
+    })
+}
+
+fn remove_dominated_labels(
+    labels: &mut BTreeMap<CostLabelKey, u64>,
+    state: &[(String, FactStatus)],
+    depth: usize,
+    cost: u64,
+) {
+    labels.retain(|(known_state, known_depth), known_cost| {
+        known_state.as_slice() != state || *known_depth < depth || *known_cost < cost
+    });
+}
+
 /// Find a minimum-cost plan with Dijkstra's uniform-cost search.
 ///
 /// Costs inhabit the non-negative u64 domain; zero-cost edges are supported.
@@ -130,21 +165,25 @@ pub fn uniform_cost_search(
                         });
                     }
                 };
-                let key = (state_key(&next), depth + 1);
-                if best_cost
-                    .get(&key)
-                    .is_some_and(|known| *known <= queued_cost)
-                {
+                let key = state_key(&next);
+                let next_depth = depth + 1;
+                if has_dominating_label(&best_cost, &key, next_depth, queued_cost) {
                     continue;
                 }
-                let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
-                    CostSearchError::CostOverflow {
-                        action_name: weighted.action.name.clone(),
-                        accumulated_cost: queued_cost,
-                        action_cost: weighted.cost,
+                let candidate = match queued_cost.checked_add(weighted.cost) {
+                    Some(candidate) => candidate,
+                    None if has_label_at_or_shallower_depth(&best_cost, &key, next_depth) => {
+                        continue;
                     }
-                })?;
-                if best_cost.get(&key).is_none_or(|known| candidate < *known) {
+                    None => {
+                        return Err(CostSearchError::CostOverflow {
+                            action_name: weighted.action.name.clone(),
+                            accumulated_cost: queued_cost,
+                            action_cost: weighted.cost,
+                        });
+                    }
+                };
+                if !has_dominating_label(&best_cost, &key, next_depth, candidate) {
                     has_unexplored_successor = true;
                     break;
                 }
@@ -174,24 +213,29 @@ pub fn uniform_cost_search(
                     });
                 }
             };
-            let key = (state_key(&next), depth + 1);
-            if best_cost
-                .get(&key)
-                .is_some_and(|known| *known <= queued_cost)
-            {
+            let key = state_key(&next);
+            let next_depth = depth + 1;
+            if has_dominating_label(&best_cost, &key, next_depth, queued_cost) {
                 continue;
             }
-            let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
-                CostSearchError::CostOverflow {
-                    action_name: weighted.action.name.clone(),
-                    accumulated_cost: queued_cost,
-                    action_cost: weighted.cost,
+            let candidate = match queued_cost.checked_add(weighted.cost) {
+                Some(candidate) => candidate,
+                None if has_label_at_or_shallower_depth(&best_cost, &key, next_depth) => {
+                    continue;
                 }
-            })?;
-            if best_cost.get(&key).is_some_and(|known| *known <= candidate) {
+                None => {
+                    return Err(CostSearchError::CostOverflow {
+                        action_name: weighted.action.name.clone(),
+                        accumulated_cost: queued_cost,
+                        action_cost: weighted.cost,
+                    });
+                }
+            };
+            if has_dominating_label(&best_cost, &key, next_depth, candidate) {
                 continue;
             }
-            best_cost.insert(key, candidate);
+            remove_dominated_labels(&mut best_cost, &key, next_depth, candidate);
+            best_cost.insert((key, next_depth), candidate);
             let next_index = nodes.len();
             nodes.push(Node {
                 state: next,
@@ -364,21 +408,25 @@ pub fn a_star_search<H: Heuristic>(
                         });
                     }
                 };
-                let key = (state_key(&next), depth + 1);
-                if best_cost
-                    .get(&key)
-                    .is_some_and(|known| *known <= queued_cost)
-                {
+                let key = state_key(&next);
+                let next_depth = depth + 1;
+                if has_dominating_label(&best_cost, &key, next_depth, queued_cost) {
                     continue;
                 }
-                let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
-                    CostSearchError::CostOverflow {
-                        action_name: weighted.action.name.clone(),
-                        accumulated_cost: queued_cost,
-                        action_cost: weighted.cost,
+                let candidate = match queued_cost.checked_add(weighted.cost) {
+                    Some(candidate) => candidate,
+                    None if has_label_at_or_shallower_depth(&best_cost, &key, next_depth) => {
+                        continue;
                     }
-                })?;
-                if best_cost.get(&key).is_none_or(|known| candidate < *known) {
+                    None => {
+                        return Err(CostSearchError::CostOverflow {
+                            action_name: weighted.action.name.clone(),
+                            accumulated_cost: queued_cost,
+                            action_cost: weighted.cost,
+                        });
+                    }
+                };
+                if !has_dominating_label(&best_cost, &key, next_depth, candidate) {
                     has_unexplored_successor = true;
                     break;
                 }
@@ -409,21 +457,24 @@ pub fn a_star_search<H: Heuristic>(
                 }
             };
             let next_depth = depth + 1;
-            let key = (state_key(&next), next_depth);
-            if best_cost
-                .get(&key)
-                .is_some_and(|known| *known <= queued_cost)
-            {
+            let key = state_key(&next);
+            if has_dominating_label(&best_cost, &key, next_depth, queued_cost) {
                 continue;
             }
-            let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
-                CostSearchError::CostOverflow {
-                    action_name: weighted.action.name.clone(),
-                    accumulated_cost: queued_cost,
-                    action_cost: weighted.cost,
+            let candidate = match queued_cost.checked_add(weighted.cost) {
+                Some(candidate) => candidate,
+                None if has_label_at_or_shallower_depth(&best_cost, &key, next_depth) => {
+                    continue;
                 }
-            })?;
-            if best_cost.get(&key).is_some_and(|known| *known <= candidate) {
+                None => {
+                    return Err(CostSearchError::CostOverflow {
+                        action_name: weighted.action.name.clone(),
+                        accumulated_cost: queued_cost,
+                        action_cost: weighted.cost,
+                    });
+                }
+            };
+            if has_dominating_label(&best_cost, &key, next_depth, candidate) {
                 continue;
             }
             let estimate = heuristic.estimate(&next, goal);
@@ -433,7 +484,8 @@ pub fn a_star_search<H: Heuristic>(
                     estimate,
                 },
             )?;
-            best_cost.insert(key, candidate);
+            remove_dominated_labels(&mut best_cost, &key, next_depth, candidate);
+            best_cost.insert((key, next_depth), candidate);
             let next_index = nodes.len();
             nodes.push(AStarNode {
                 state: next,
@@ -671,8 +723,15 @@ mod tests {
                 ),
                 1,
             ),
-            weighted("normalize", &[], "x", 1),
-            weighted("finish", &["x"], "goal", 10),
+            CostedAction::new(
+                Action::new(
+                    "normalize",
+                    std::iter::empty::<String>(),
+                    [Fact::inferred("x"), Fact::inferred("ready")],
+                ),
+                1,
+            ),
+            weighted("finish", &["ready"], "goal", 10),
         ];
         let h = |state: &State, _: &Goal| {
             if state.fact_status("x") == Some(FactStatus::Unknown) {

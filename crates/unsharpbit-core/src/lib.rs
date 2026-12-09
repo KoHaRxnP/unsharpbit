@@ -337,25 +337,65 @@ pub fn breadth_first_search(
     actions: &[Action],
     limits: SearchLimits,
 ) -> Result<SearchOutcome, SearchError> {
-    let mut frontier = VecDeque::from([SearchNode {
+    let mut nodes = vec![SearchNode {
         state: initial.clone(),
-        actions: Vec::new(),
-    }]);
+        parent: None,
+        action_index: None,
+        depth: 0,
+    }];
+    let mut frontier = VecDeque::from([0usize]);
     let mut visited = BTreeSet::from([state_key(initial)]);
     let mut expanded_states = 0;
     let mut depth_limited_states = 0;
 
-    while let Some(node) = frontier.pop_front() {
-        if goal.is_predicted_satisfied_by(&node.state) {
+    while let Some(node_index) = frontier.pop_front() {
+        let state = nodes[node_index].state.clone();
+        let depth = nodes[node_index].depth;
+
+        if goal.is_predicted_satisfied_by(&state) {
+            let mut path = Vec::with_capacity(depth);
+            let mut cursor = node_index;
+            while let Some(parent) = nodes[cursor].parent {
+                let action_index = nodes[cursor]
+                    .action_index
+                    .expect("non-root search nodes have an action index");
+                path.push(actions[action_index].clone());
+                cursor = parent;
+            }
+            path.reverse();
+
             return Ok(SearchOutcome::Found(SearchResult {
-                plan: Plan::new(node.actions),
-                final_state: node.state,
+                plan: Plan::new(path),
+                final_state: state,
                 expanded_states,
             }));
         }
 
-        if node.actions.len() >= limits.max_depth {
-            depth_limited_states += 1;
+        if depth >= limits.max_depth {
+            // A depth bound matters only if at least one new, applicable state
+            // would otherwise be enqueued. Dead ends and already-visited
+            // successors do not make the search incomplete.
+            let mut has_unexplored_successor = false;
+            for action in actions {
+                let next = match predict_transition(&state, action) {
+                    Ok(next) => next,
+                    Err(TransitionError::UnsatisfiedPrecondition(_)) => continue,
+                    Err(TransitionError::RevisionOverflow) => {
+                        return Err(SearchError::RevisionOverflow {
+                            action_name: action.name.clone(),
+                        });
+                    }
+                };
+
+                if !visited.contains(&state_key(&next)) {
+                    has_unexplored_successor = true;
+                    break;
+                }
+            }
+
+            if has_unexplored_successor {
+                depth_limited_states += 1;
+            }
             continue;
         }
 
@@ -369,8 +409,8 @@ pub fn breadth_first_search(
 
         expanded_states += 1;
 
-        for action in actions {
-            let next = match predict_transition(&node.state, action) {
+        for (action_index, action) in actions.iter().enumerate() {
+            let next = match predict_transition(&state, action) {
                 Ok(next) => next,
                 Err(TransitionError::UnsatisfiedPrecondition(_)) => continue,
                 Err(TransitionError::RevisionOverflow) => {
@@ -384,12 +424,14 @@ pub fn breadth_first_search(
                 continue;
             }
 
-            let mut path = node.actions.clone();
-            path.push(action.clone());
-            frontier.push_back(SearchNode {
+            let next_index = nodes.len();
+            nodes.push(SearchNode {
                 state: next,
-                actions: path,
+                parent: Some(node_index),
+                action_index: Some(action_index),
+                depth: depth + 1,
             });
+            frontier.push_back(next_index);
         }
     }
 
@@ -655,6 +697,46 @@ mod tests {
                 frontier_size: 1,
             }
         );
+    }
+
+    #[test]
+    fn breadth_first_search_does_not_report_depth_limit_for_dead_ends() {
+        let state = State::new();
+        let impossible = [Action::new("blocked", ["missing"], [])];
+        let goal = Goal::new(["goal"]);
+
+        let outcome = breadth_first_search(
+            &state,
+            &goal,
+            &impossible,
+            SearchLimits {
+                max_expansions: 10,
+                max_depth: 0,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(outcome, SearchOutcome::NoPlan { expanded_states: 0 });
+    }
+
+    #[test]
+    fn breadth_first_search_does_not_report_depth_limit_for_visited_successors() {
+        let state = State::new();
+        let no_op = [Action::new("no-op", std::iter::empty::<String>(), [])];
+        let goal = Goal::new(["goal"]);
+
+        let outcome = breadth_first_search(
+            &state,
+            &goal,
+            &no_op,
+            SearchLimits {
+                max_expansions: 10,
+                max_depth: 0,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(outcome, SearchOutcome::NoPlan { expanded_states: 0 });
     }
 
     #[test]

@@ -18,7 +18,7 @@ A limit result is not evidence that no plan exists. A found plan is a model-leve
 
 For a fixed initial state and finite action catalogue, the set of fact names introduced by actions is finite. Each fact has one of three statuses, so the normalized state space is finite. Breadth-first search also enforces explicit expansion and depth limits to bound resource use.
 
-The current implementation uses a simple in-memory frontier and stores each node's full action path. This favors clarity over memory efficiency. Parent-pointer reconstruction, heuristic search, action costs, and partial-observation planning are future work.
+The current implementation stores each discovered node once and keeps a parent index plus the incoming action index. A successful path is reconstructed only when a goal is found, avoiding a full path clone for every generated node. The frontier and discovered-node arena still consume memory proportional to the number of visited states; this is not a memory-bounded search.
 
 ## Formal boundary
 

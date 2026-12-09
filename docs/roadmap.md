@@ -17,7 +17,7 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M0 — Foundation | Complete | Repository, Rust workspace, Lean 4 project, initial principles, architecture and theory documents, and CI are established. |
 | M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
-| M3 — Finite-State Search | Baseline complete; research extensions ongoing | Bounded BFS finds minimum-action-count plans in the modeled finite state graph. It distinguishes exhaustion from resource limits and reconstructs paths using parent links. Lean 4 contains properties of the abstract reachability relation, but Rust BFS is not yet proven to refine that specification. |
+| M3 — Finite-State Search | BFS and initial cost-aware search complete; research extensions ongoing | Bounded BFS finds minimum-action-count plans; bounded uniform-cost search finds minimum-cost plans under non-negative costs. Both distinguish exhaustion from resource limits. Neither Rust search implementation is yet proven to refine the Lean specification. |
 | M4 — Execution & Verification | Planned | No general external action executor or evidence-backed verification loop is implemented yet. |
 | M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
@@ -99,18 +99,18 @@ Exit criteria:
 
 #### M3.1 — Cost model and uniform-cost search
 
-**Status:** initial implementation in progress; cost primitives and bounded uniform-cost search are now present, with formal and CI validation pending.
+**Status:** initial implementation complete. Rust tests and CI pass; Lean proves cost non-negativity and plan-cost additivity. A machine-checked proof of Dijkstra optimality and Rust-to-Lean refinement remains future work.
 
-- Define action cost, path cost, and the assumptions required for meaningful cost optimization.
-- Decide how invalid, zero, and negative costs are handled; the initial implementation should use a cost domain and constraints that make the algorithm's guarantees explicit.
-- Specify cost accumulation and overflow behavior.
-- Implement uniform-cost search without changing BFS's minimum-action-count contract.
-- Prove appropriate cost algebra and path-cost properties in Lean 4.
+- [x] Define action cost, path cost, and the assumptions required for meaningful cost optimization.
+- [x] Define the cost domain: non-negative `u64` in Rust, `Nat` in Lean; zero is allowed and negative costs are unrepresentable.
+- [x] Specify checked accumulation and explicit overflow behavior.
+- [x] Implement uniform-cost search without changing BFS's minimum-action-count contract.
+- [x] Prove cost non-negativity and plan-cost additivity in Lean 4.
 
 Exit criteria:
-- BFS and uniform-cost search optimize different, documented objectives.
-- Uniform-cost search returns a minimum-cost plan under its stated assumptions.
-- Cost semantics and edge cases are tested and documented.
+- [x] BFS and uniform-cost search optimize different, documented objectives.
+- [x] Uniform-cost search returns a minimum-cost plan under its stated non-negative-cost assumptions when not cut short by limits.
+- [x] Cost semantics and representative edge cases are tested and documented.
 
 #### M3.2 — Heuristic search
 

@@ -16,7 +16,7 @@ $$
 
 The empty plan has cost zero. Concatenating two plans adds their costs. Lean 4 defines this over natural numbers and proves non-negativity and the append/additivity property.
 
-Rust uses checked `u64` addition. If an explored applicable edge would overflow, search returns `CostOverflow` with the action name and both operands. It does not wrap, saturate, or reinterpret overflow as an unreachable edge. Lean's `Nat` is unbounded, so this machine-bound behavior is not part of the Lean arithmetic model.
+Rust uses checked `u64` addition. If a potentially improving explored edge would overflow, search returns `CostOverflow` with the action name and both operands. Edges that lead only to states already reached at no greater cost are discarded before accumulation because they cannot improve the search result. It does not wrap, saturate, or reinterpret overflow as an unreachable edge. Lean's `Nat` is unbounded, so this machine-bound behavior is not part of the Lean arithmetic model.
 
 ## Uniform-cost search
 

@@ -4,7 +4,7 @@
 
 Each costed action pairs an existing transition action with a cost. The operational Rust representation is `u64`; the formal Lean representation is `Nat`.
 
-The domain is non-negative. Negative costs are not representable, and zero is valid. This is important for Dijkstra's algorithm: non-negative edge costs are required for the minimum-cost guarantee. Zero-cost edges are permitted; the implementation tracks the best known cost for each normalized state to prevent equal-cost zero cycles from repeatedly entering the frontier.
+The domain is non-negative. Negative costs are not representable, and zero is valid. This is important for Dijkstra's algorithm: non-negative edge costs are required for the minimum-cost guarantee. Zero-cost edges are permitted; the implementation tracks the best known cost for each normalized state and depth to prevent equal-cost zero-cost cycles from repeatedly entering the frontier while preserving shallower alternatives under a depth bound.
 
 ## Plan cost
 
@@ -31,7 +31,7 @@ The returned plan is a prediction, not an external execution result. Its goal co
 
 ## Resource limits and errors
 
-The existing `SearchLimits` structure is reused. `LimitReached` means that the search could not conclude exhaustively under the configured limits. `NoPlan` is returned only after the reachable modeled graph has been exhausted.
+The existing `SearchLimits` structure is reused. Weighted searches identify a node by normalized facts and depth, because the depth bound makes paths to the same facts at different depths non-equivalent. `LimitReached` means that the search could not conclude exhaustively under the configured limits. `NoPlan` is returned only after the reachable modeled graph has been exhausted.
 
 The implementation reports revision overflow separately from cost overflow. A future refinement should consider a shared search result abstraction only if additional algorithms demonstrate that the abstraction is useful.
 

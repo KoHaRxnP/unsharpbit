@@ -56,6 +56,7 @@ pub enum CostSearchError {
         action_cost: u64,
     },
     TieBreakerOverflow,
+    HeuristicPriorityOverflow { path_cost: u64, estimate: u64 },
 }
 
 #[derive(Clone, Debug)]
@@ -88,14 +89,14 @@ pub fn uniform_cost_search(
     }];
     let mut frontier = BinaryHeap::from([Reverse((0u64, 0usize, 0usize))]);
     let mut next_sequence = 1usize;
-    let mut best_cost = BTreeMap::from([(state_key(initial), 0u64)]);
+    let mut best_cost = BTreeMap::from([((state_key(initial), 0usize), 0u64)]);
     let mut expanded_states = 0usize;
     let mut depth_limited_states = 0usize;
 
     while let Some(Reverse((queued_cost, _, node_index))) = frontier.pop() {
         let state = nodes[node_index].state.clone();
         let depth = nodes[node_index].depth;
-        if best_cost.get(&state_key(&state)) != Some(&queued_cost) {
+        if best_cost.get(&(state_key(&state), depth)) != Some(&queued_cost) {
             continue;
         }
         if goal.is_predicted_satisfied_by(&state) {
@@ -126,7 +127,7 @@ pub fn uniform_cost_search(
                         });
                     }
                 };
-                let key = state_key(&next);
+                let key = (state_key(&next), depth + 1);
                 if best_cost
                     .get(&key)
                     .is_some_and(|known| *known <= queued_cost)
@@ -170,7 +171,7 @@ pub fn uniform_cost_search(
                     });
                 }
             };
-            let key = state_key(&next);
+            let key = (state_key(&next), depth + 1);
             if best_cost
                 .get(&key)
                 .is_some_and(|known| *known <= queued_cost)
@@ -209,6 +210,245 @@ pub fn uniform_cost_search(
         })
     } else {
         Ok(CostSearchOutcome::NoPlan { expanded_states })
+    }
+}
+
+
+/// A state-to-goal lower-bound estimate used to guide informed search.
+///
+/// Implementations should be deterministic and side-effect-free. The trait
+/// does not itself certify admissibility or consistency.
+pub trait Heuristic {
+    fn estimate(&self, state: &State, goal: &Goal) -> u64;
+}
+
+impl<F> Heuristic for F
+where
+    F: Fn(&State, &Goal) -> u64,
+{
+    fn estimate(&self, state: &State, goal: &Goal) -> u64 {
+        self(state, goal)
+    }
+}
+
+/// The assumption the caller is willing to make about a heuristic.
+///
+/// `Admissible` is a caller assertion, not a proof or runtime validation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeuristicAssumption {
+    Unverified,
+    Admissible,
+}
+
+/// What the A* result establishes about cost optimality.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OptimalityStatus {
+    /// No optimality guarantee is made for this heuristic.
+    NotGuaranteed,
+    /// Optimal if the caller's admissibility assertion is true.
+    ConditionalOnAdmissibility,
+}
+
+/// A result from A* with its explicit optimality status.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AStarSearchResult {
+    pub plan: Plan,
+    pub final_state: State,
+    pub total_cost: u64,
+    pub expanded_states: usize,
+    pub optimality: OptimalityStatus,
+}
+
+/// Result of bounded A* search.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AStarSearchOutcome {
+    Found(AStarSearchResult),
+    NoPlan {
+        expanded_states: usize,
+    },
+    LimitReached {
+        reason: SearchLimitReason,
+        expanded_states: usize,
+        frontier_size: usize,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct AStarNode {
+    state: State,
+    parent: Option<(usize, usize)>,
+    depth: usize,
+    path_cost: u64,
+    heuristic: u64,
+}
+
+/// Find a goal-reaching plan using A* with a caller-supplied heuristic.
+///
+/// The implementation reopens a state when a lower-cost path is discovered;
+/// heuristic consistency is therefore not required for the conditional
+/// optimality guarantee. If the heuristic is admissible and returns zero for
+/// every goal state, the first goal removed from the queue is minimum-cost.
+/// Admissibility is not checked or proved by this function.
+///
+/// Search identity includes depth because the configured depth bound makes
+/// reaching the same state at different depths non-equivalent: a shallower,
+/// more expensive path may still be the only one that can finish within the
+/// bound. The same depth-aware identity is used by uniform-cost search.
+pub fn a_star_search<H: Heuristic>(
+    initial: &State,
+    goal: &Goal,
+    actions: &[CostedAction],
+    heuristic: &H,
+    assumption: HeuristicAssumption,
+    limits: SearchLimits,
+) -> Result<AStarSearchOutcome, CostSearchError> {
+    let initial_h = heuristic.estimate(initial, goal);
+    let initial_f = initial_h;
+    let mut nodes = vec![AStarNode {
+        state: initial.clone(),
+        parent: None,
+        depth: 0,
+        path_cost: 0,
+        heuristic: initial_h,
+    }];
+    let mut frontier = BinaryHeap::from([Reverse((initial_f, 0usize, 0usize))]);
+    let mut next_sequence = 1usize;
+    let mut best_cost = BTreeMap::from([((state_key(initial), 0usize), 0u64)]);
+    let mut expanded_states = 0usize;
+    let mut depth_limited_states = 0usize;
+
+    while let Some(Reverse((_, _, node_index))) = frontier.pop() {
+        let state = nodes[node_index].state.clone();
+        let depth = nodes[node_index].depth;
+        let queued_h = nodes[node_index].heuristic;
+        let queued_cost = nodes[node_index].path_cost;
+        // A node is stale when a cheaper path to the same state at the same
+        // depth has since been discovered. The immutable node arena keeps
+        // parent chains valid when labels are reopened.
+        if best_cost.get(&(state_key(&state), depth)) != Some(&queued_cost) {
+            continue;
+        }
+        if goal.is_predicted_satisfied_by(&state) {
+            let mut path = Vec::with_capacity(depth);
+            let mut cursor = node_index;
+            while let Some((parent, action_index)) = nodes[cursor].parent {
+                path.push(actions[action_index].action.clone());
+                cursor = parent;
+            }
+            path.reverse();
+            let optimality = if assumption == HeuristicAssumption::Admissible && queued_h == 0 {
+                OptimalityStatus::ConditionalOnAdmissibility
+            } else {
+                OptimalityStatus::NotGuaranteed
+            };
+            return Ok(AStarSearchOutcome::Found(AStarSearchResult {
+                plan: Plan::new(path),
+                final_state: state,
+                total_cost: queued_cost,
+                expanded_states,
+                optimality,
+            }));
+        }
+
+        if depth >= limits.max_depth {
+            let mut has_unexplored_successor = false;
+            for weighted in actions {
+                let next = match predict_transition(&state, &weighted.action) {
+                    Ok(next) => next,
+                    Err(TransitionError::UnsatisfiedPrecondition(_)) => continue,
+                    Err(TransitionError::RevisionOverflow) => {
+                        return Err(CostSearchError::RevisionOverflow {
+                            action_name: weighted.action.name.clone(),
+                        });
+                    }
+                };
+                let key = (state_key(&next), depth + 1);
+                if best_cost.get(&key).is_some_and(|known| *known <= queued_cost) {
+                    continue;
+                }
+                let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
+                    CostSearchError::CostOverflow {
+                        action_name: weighted.action.name.clone(),
+                        accumulated_cost: queued_cost,
+                        action_cost: weighted.cost,
+                    }
+                })?;
+                if best_cost.get(&key).is_none_or(|known| candidate < *known) {
+                    has_unexplored_successor = true;
+                    break;
+                }
+            }
+            if has_unexplored_successor {
+                depth_limited_states += 1;
+            }
+            continue;
+        }
+
+        if expanded_states >= limits.max_expansions {
+            return Ok(AStarSearchOutcome::LimitReached {
+                reason: SearchLimitReason::ExpansionBudget,
+                expanded_states,
+                frontier_size: frontier.len() + 1,
+            });
+        }
+        expanded_states += 1;
+
+        for (action_index, weighted) in actions.iter().enumerate() {
+            let next = match predict_transition(&state, &weighted.action) {
+                Ok(next) => next,
+                Err(TransitionError::UnsatisfiedPrecondition(_)) => continue,
+                Err(TransitionError::RevisionOverflow) => {
+                    return Err(CostSearchError::RevisionOverflow {
+                        action_name: weighted.action.name.clone(),
+                    });
+                }
+            };
+            let next_depth = depth + 1;
+            let key = (state_key(&next), next_depth);
+            if best_cost.get(&key).is_some_and(|known| *known <= queued_cost) {
+                continue;
+            }
+            let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
+                CostSearchError::CostOverflow {
+                    action_name: weighted.action.name.clone(),
+                    accumulated_cost: queued_cost,
+                    action_cost: weighted.cost,
+                }
+            })?;
+            if best_cost.get(&key).is_some_and(|known| *known <= candidate) {
+                continue;
+            }
+            let estimate = heuristic.estimate(&next, goal);
+            let priority = candidate.checked_add(estimate).ok_or(
+                CostSearchError::HeuristicPriorityOverflow {
+                    path_cost: candidate,
+                    estimate,
+                },
+            )?;
+            best_cost.insert(key, candidate);
+            let next_index = nodes.len();
+            nodes.push(AStarNode {
+                state: next,
+                parent: Some((node_index, action_index)),
+                depth: next_depth,
+                path_cost: candidate,
+                heuristic: estimate,
+            });
+            frontier.push(Reverse((priority, next_sequence, next_index)));
+            next_sequence = next_sequence
+                .checked_add(1)
+                .ok_or(CostSearchError::TieBreakerOverflow)?;
+        }
+    }
+
+    if depth_limited_states > 0 {
+        Ok(AStarSearchOutcome::LimitReached {
+            reason: SearchLimitReason::DepthBound,
+            expanded_states,
+            frontier_size: depth_limited_states,
+        })
+    } else {
+        Ok(AStarSearchOutcome::NoPlan { expanded_states })
     }
 }
 
@@ -340,6 +580,164 @@ mod tests {
             panic!("expected plan");
         };
         assert_eq!(found.plan.actions[0].name, "first");
+    }
+
+
+    #[test]
+    fn depth_bound_keeps_shallower_alternative_in_uniform_cost_search() {
+        let mut initial = State::new();
+        initial.record(Fact::new("ready", FactStatus::Unknown));
+        let actions = [
+            CostedAction::new(
+                Action::new("direct", [], [Fact::inferred("ready"), Fact::inferred("mid")]),
+                3,
+            ),
+            weighted("prepare", &[], "ready", 0),
+            weighted("cheap", &["ready"], "mid", 1),
+            weighted("finish", &["mid"], "goal", 1),
+        ];
+        let result = uniform_cost_search(
+            &initial,
+            &Goal::new(["goal"]),
+            &actions,
+            SearchLimits { max_expansions: 20, max_depth: 2 },
+        )
+        .unwrap();
+        let CostSearchOutcome::Found(found) = result else {
+            panic!("expected shallow plan");
+        };
+        assert_eq!(found.total_cost, 4);
+        assert_eq!(found.plan.actions.len(), 2);
+        assert_eq!(found.plan.actions[0].name, "direct");
+    }
+
+    #[test]
+    fn zero_heuristic_matches_uniform_cost_search_and_is_conditionally_optimal() {
+        let actions = [
+            weighted("expensive", &[], "goal", 9),
+            weighted("first", &[], "mid", 2),
+            weighted("finish", &["mid"], "goal", 1),
+        ];
+        let result = a_star_search(
+            &State::new(),
+            &Goal::new(["goal"]),
+            &actions,
+            &|_: &State, _: &Goal| 0,
+            HeuristicAssumption::Admissible,
+            SearchLimits::default(),
+        )
+        .unwrap();
+        let AStarSearchOutcome::Found(found) = result else {
+            panic!("expected plan");
+        };
+        assert_eq!(found.total_cost, 3);
+        assert_eq!(found.optimality, OptimalityStatus::ConditionalOnAdmissibility);
+    }
+
+    #[test]
+    fn inconsistent_but_admissible_heuristic_can_reopen_states() {
+        let initial = {
+            let mut state = State::new();
+            state.record(Fact::observed("x"));
+            state
+        };
+        let actions = [
+            CostedAction::new(
+                Action::new("to-a", [], [Fact::inferred("x")]),
+                3,
+            ),
+            CostedAction::new(
+                Action::new("to-b", [], [Fact::new("x", FactStatus::Unknown)]),
+                1,
+            ),
+            weighted("normalize", &[], "x", 1),
+            weighted("finish", &["x"], "goal", 10),
+        ];
+        let h = |state: &State, _: &Goal| {
+            if state.fact_status("x") == Some(FactStatus::Unknown) {
+                5
+            } else {
+                0
+            }
+        };
+        let result = a_star_search(
+            &initial,
+            &Goal::new(["goal"]),
+            &actions,
+            &h,
+            HeuristicAssumption::Admissible,
+            SearchLimits::default(),
+        )
+        .unwrap();
+        let AStarSearchOutcome::Found(found) = result else {
+            panic!("expected plan");
+        };
+        assert_eq!(found.total_cost, 12);
+        assert_eq!(found.optimality, OptimalityStatus::ConditionalOnAdmissibility);
+        assert_eq!(
+            found.plan.actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["to-b", "normalize", "finish"]
+        );
+    }
+
+    #[test]
+    fn unverified_overestimating_heuristic_does_not_claim_optimality() {
+        let actions = [
+            weighted("direct", &[], "goal", 5),
+            weighted("cheap-first", &[], "mid", 1),
+            weighted("cheap-finish", &["mid"], "goal", 1),
+        ];
+        let h = |state: &State, _: &Goal| {
+            if state.fact_status("mid") == Some(FactStatus::Inferred) {
+                100
+            } else {
+                0
+            }
+        };
+        let result = a_star_search(
+            &State::new(),
+            &Goal::new(["goal"]),
+            &actions,
+            &h,
+            HeuristicAssumption::Unverified,
+            SearchLimits::default(),
+        )
+        .unwrap();
+        let AStarSearchOutcome::Found(found) = result else {
+            panic!("expected plan");
+        };
+        assert_eq!(found.total_cost, 5);
+        assert_eq!(found.optimality, OptimalityStatus::NotGuaranteed);
+    }
+
+    #[test]
+    fn a_star_depth_bound_keeps_shallower_alternative() {
+        let mut initial = State::new();
+        initial.record(Fact::new("ready", FactStatus::Unknown));
+        let actions = [
+            CostedAction::new(
+                Action::new("direct", [], [Fact::inferred("ready"), Fact::inferred("mid")]),
+                3,
+            ),
+            weighted("prepare", &[], "ready", 0),
+            weighted("cheap", &["ready"], "mid", 1),
+            weighted("finish", &["mid"], "goal", 1),
+        ];
+        let result = a_star_search(
+            &initial,
+            &Goal::new(["goal"]),
+            &actions,
+            &|_: &State, _: &Goal| 0,
+            HeuristicAssumption::Admissible,
+            SearchLimits { max_expansions: 20, max_depth: 2 },
+        )
+        .unwrap();
+        let AStarSearchOutcome::Found(found) = result else {
+            panic!("expected shallow plan");
+        };
+        assert_eq!(found.total_cost, 4);
+        assert_eq!(found.plan.actions.len(), 2);
+        assert_eq!(found.plan.actions[0].name, "direct");
     }
 
     #[test]

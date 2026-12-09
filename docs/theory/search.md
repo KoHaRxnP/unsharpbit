@@ -4,7 +4,7 @@
 
 The Rust core provides bounded breadth-first search over the deterministic transition model. Given an initial state, a goal, and an ordered finite action catalogue, it explores states in nondecreasing plan length. Therefore, when it returns a plan, that plan has minimum action count among plans represented by the explored transition model. Action catalogue order breaks ties.
 
-The search key contains the latest status of every fact but omits the state revision. This is intentional: revision counts transitions and does not change action applicability or goal predicates. Omitting it prevents a no-op action from creating an infinite sequence of otherwise identical search nodes.
+The BFS search key contains the latest status of every fact but omits the state revision. This is intentional: revision counts transitions and does not change action applicability or goal predicates. Omitting it prevents a no-op action from creating an infinite sequence of otherwise identical search nodes.
 
 ## Uniform-cost search
 
@@ -14,7 +14,7 @@ Uniform-cost search uses Dijkstra's priority-queue strategy. If it returns a pla
 
 Accumulation uses checked `u64` addition. Overflow returns an explicit `CostOverflow` error; costs are neither wrapped nor saturated. The Lean model uses `Nat`, whose addition is unbounded. The correspondence intended here is that Rust `u64` values embed into Lean natural numbers; the Rust bound and overflow behavior remain implementation-level constraints.
 
-Zero-cost edges are supported. Best-known costs are tracked per normalized state, and equal-cost revisits are discarded, preventing zero-cost cycles from causing endless re-expansion. Revision is omitted from state identity for the same reason as in BFS.
+Zero-cost edges are supported. Best-known costs are tracked per normalized state and depth, and equal-cost revisits at the same depth are discarded. Including depth is necessary because a maximum-depth bound makes a shallow path and a deeper path to the same logical state non-equivalent: the shallow path may still have room to reach a goal. Revision is omitted from state identity.
 
 ## Outcomes and resource limits
 
@@ -35,4 +35,18 @@ For a fixed initial state and finite action catalogue, the set of fact names int
 
 Lean 4 defines the inductive `Reaches` relation for successful action sequences, proves revision growth, and proves that a fixed action sequence has at most one final state. The cost model adds `CostedAction` with a natural-number cost and proves non-negativity and additivity of plan cost over concatenation.
 
-The Rust uniform-cost search and BFS are not yet mechanically proven to refine or implement the Lean specification. Rust tests validate selected behaviors but are not a refinement proof.
+The Rust BFS, uniform-cost search, and A* implementations are not yet mechanically proven to refine or implement the Lean specification. Rust tests validate selected behaviors but are not a refinement proof.
+
+## A* and heuristic assumptions
+
+The Rust API exposes a `Heuristic` interface that estimates remaining cost for a state and goal. A* orders the frontier by `f(s) = g(s) + h(s)`, where `g` is the accumulated path cost and `h` is the estimate. Priority addition is checked for `u64` overflow.
+
+The caller selects one of two declarations:
+- `Unverified`: the heuristic has no stated lower-bound guarantee. A returned plan is not claimed to be minimum-cost.
+- `Admissible`: the caller asserts that the estimate never exceeds the cost of any modeled path from that state to a predicted goal. If the returned goal has heuristic value zero, the result is marked conditionally optimal on that assertion.
+
+The declaration is not a proof or runtime certification. Lean defines admissibility and consistency as propositions. It proves that consistency bounds the initial heuristic by the cost of a finite path plus the final heuristic. It also proves that an admissible heuristic is zero at a goal state.
+
+A* reopens a state when a lower-cost route is found; it does not require heuristic consistency for the conditional optimality guarantee. Consistency is still useful because it prevents the priority estimate from decreasing along an edge and can reduce re-expansions.
+
+A* and uniform-cost search distinguish states by normalized facts and path depth. This preserves valid alternatives under the configured maximum-depth bound. Search limits can still prevent an optimality conclusion.

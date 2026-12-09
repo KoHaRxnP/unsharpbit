@@ -17,7 +17,7 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M0 — Foundation | Complete | Repository, Rust workspace, Lean 4 project, initial principles, architecture and theory documents, and CI are established. |
 | M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
-| M3 — Finite-State Search | BFS and initial cost-aware search complete; research extensions ongoing | Bounded BFS finds minimum-action-count plans; bounded uniform-cost search finds minimum-cost plans under non-negative costs. Both distinguish exhaustion from resource limits. Neither Rust search implementation is yet proven to refine the Lean specification. |
+| M3 — Finite-State Search | BFS, uniform-cost search, and initial A* complete; assurance work ongoing | Bounded BFS finds minimum-action-count plans; UCS and A* find minimum-cost plans under their stated assumptions. Rust search implementations are not yet proven to refine the Lean specification. |
 | M4 — Execution & Verification | Planned | No general external action executor or evidence-backed verification loop is implemented yet. |
 | M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
@@ -114,16 +114,19 @@ Exit criteria:
 
 #### M3.2 — Heuristic search
 
-- Define a heuristic interface independently of any one search algorithm.
-- Study A* and related best-first strategies.
-- State the assumptions under which a heuristic is admissible or consistent.
-- Make it explicit whether a heuristic is trusted, checked, or formally certified.
-- Compare search effort and solution quality against BFS and uniform-cost search.
+**Status:** initial A* implementation and formal heuristic definitions are in place; validation and broader comparisons remain.
+
+- [x] Define a heuristic interface independently of any one search algorithm.
+- [x] Implement A* with deterministic priority ordering and state reopening when a lower-cost path is found.
+- [x] Define admissibility and consistency in Lean 4, including a path-bound theorem for consistent heuristics.
+- [x] Distinguish caller-declared admissibility from an unverified heuristic; only make conditional optimality claims.
+- [ ] Compare search effort and solution quality against BFS and uniform-cost search on a reproducible benchmark set.
 
 Exit criteria:
-- Search guarantees are conditional on documented heuristic assumptions.
-- Tests include cases where a misleading heuristic would otherwise obscure the guarantee.
-- No optimality claim is made for an unchecked heuristic.
+- [x] Search guarantees are conditional on documented heuristic assumptions.
+- [x] Tests include misleading and inconsistent heuristic cases.
+- [x] No optimality claim is made for an unchecked heuristic.
+- [ ] Benchmarks compare expansions, cost, and resource use across search strategies.
 
 #### M3.3 — State-space reduction
 
@@ -237,6 +240,6 @@ These requirements apply to every milestone:
 
 ## Immediate next work
 
-The next implementation step is **M3.1 — Cost model and uniform-cost search**. Before adding the algorithm, specify the cost domain, accumulation semantics, and overflow behavior in both the Rust API and Lean 4 model. Keep the existing BFS API and its minimum-action-count guarantee intact.
+The next step is to complete **M3.2 — Heuristic search** with differential tests and reproducible benchmarks comparing BFS, uniform-cost search, and A*. Then proceed to M3.3 only after measuring the search behavior and recording the assumptions behind each result.
 
 The immediate work should not jump to execution (M4) until the search objectives and their guarantees are sufficiently clear. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

@@ -126,6 +126,10 @@ pub fn uniform_cost_search(
                         });
                     }
                 };
+                let key = state_key(&next);
+                if best_cost.get(&key).is_some_and(|known| *known <= queued_cost) {
+                    continue;
+                }
                 let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
                     CostSearchError::CostOverflow {
                         action_name: weighted.action.name.clone(),
@@ -133,7 +137,6 @@ pub fn uniform_cost_search(
                         action_cost: weighted.cost,
                     }
                 })?;
-                let key = state_key(&next);
                 if best_cost.get(&key).is_none_or(|known| candidate < *known) {
                     has_unexplored_successor = true;
                     break;
@@ -164,6 +167,10 @@ pub fn uniform_cost_search(
                     });
                 }
             };
+            let key = state_key(&next);
+            if best_cost.get(&key).is_some_and(|known| *known <= queued_cost) {
+                continue;
+            }
             let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
                 CostSearchError::CostOverflow {
                     action_name: weighted.action.name.clone(),
@@ -171,7 +178,6 @@ pub fn uniform_cost_search(
                     action_cost: weighted.cost,
                 }
             })?;
-            let key = state_key(&next);
             if best_cost.get(&key).is_some_and(|known| *known <= candidate) {
                 continue;
             }

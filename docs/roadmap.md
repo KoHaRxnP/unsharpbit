@@ -141,8 +141,8 @@ Exit criteria:
 - [x] Test the dominance predicate and removal behavior, including shallower-but-costlier alternatives.
 - [x] Differential-test UCS and zero-heuristic A* against bounded exhaustive enumeration on small graphs.
 - [ ] Investigate canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
-- [ ] Expand generated differential tests to cover broader state/status combinations and transition catalogues.
-- [ ] Measure the effect of dominance on memory, expansions, and solution quality.
+- [x] Expand generated differential tests across fact statuses, action preconditions/effects, zero-cost actions, and bounded paths (64 deterministic generated cases; depth bound 4).
+- [ ] Measure the effect of dominance on memory, expansions, and solution quality. A larger 256-dead-end benchmark workload has been added; memory measurement and comparative analysis remain open.
 
 Exit criteria:
 - Every reduction rule has a stated preservation condition.

@@ -79,8 +79,8 @@ fn flat_payload_bytes(labels: &FlatLabels) -> usize {
             size_of::<StateKey>()
                 + state.capacity() * size_of::<(String, FactStatus)>()
                 + state.iter().map(|(name, _)| name.capacity()).sum::<usize>()
-                + size_of_val(depth)
-                + size_of_val(cost)
+                + size_of::<usize>()
+                + size_of::<u64>()
         })
         .sum()
 }

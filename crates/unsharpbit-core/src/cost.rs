@@ -795,6 +795,72 @@ mod tests {
     }
 
     #[test]
+    fn generated_pareto_frontier_mutations_match_reference_model() {
+        for seed in 0usize..256 {
+            let states: Vec<Vec<(String, FactStatus)>> = (0..4)
+                .map(|state_index| {
+                    let status = match (seed + state_index * 3) % 3 {
+                        0 => FactStatus::Unknown,
+                        1 => FactStatus::Inferred,
+                        _ => FactStatus::Observed,
+                    };
+                    vec![(format!("state-{state_index}"), status)]
+                })
+                .collect();
+            let mut indexed = CostLabels::new();
+            let mut reference: Vec<(usize, usize, u64)> = Vec::new();
+
+            for operation in 0usize..96 {
+                let state_index = (seed * 7 + operation * 5) % states.len();
+                let depth = (seed * 11 + operation * 3) % 12;
+                let cost = ((seed * 13 + operation * 7) % 19) as u64;
+                let state = &states[state_index];
+
+                let expected_dominator = reference.iter().any(
+                    |(known_state, known_depth, known_cost)| {
+                        *known_state == state_index && *known_depth <= depth && *known_cost <= cost
+                    },
+                );
+                assert_eq!(
+                    has_dominating_label(&indexed, state, depth, cost),
+                    expected_dominator,
+                    "dominator query mismatch for seed {seed}, operation {operation}"
+                );
+
+                if !expected_dominator {
+                    remove_dominated_labels(&mut indexed, state, depth, cost);
+                    reference.retain(|(known_state, known_depth, known_cost)| {
+                        *known_state != state_index || *known_depth < depth || *known_cost < cost
+                    });
+                    indexed
+                        .entry(state.clone())
+                        .or_default()
+                        .insert(depth, cost);
+                    reference.push((state_index, depth, cost));
+                }
+
+                for (check_index, check_state) in states.iter().enumerate() {
+                    let actual: Vec<(usize, u64)> = indexed
+                        .get(check_state)
+                        .into_iter()
+                        .flat_map(|labels| labels.iter().map(|(d, c)| (*d, *c)))
+                        .collect();
+                    let mut expected: Vec<(usize, u64)> = reference
+                        .iter()
+                        .filter(|(known_state, _, _)| *known_state == check_index)
+                        .map(|(_, known_depth, known_cost)| (*known_depth, *known_cost))
+                        .collect();
+                    expected.sort_unstable();
+                    assert_eq!(
+                        actual, expected,
+                        "frontier mismatch for seed {seed}, operation {operation}, state {check_index}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn pareto_dominance_requires_no_greater_depth_and_cost() {
         let state = vec![("shared".to_owned(), FactStatus::Inferred)];
         let labels = BTreeMap::from([(state.clone(), BTreeMap::from([(2usize, 5u64)]))]);

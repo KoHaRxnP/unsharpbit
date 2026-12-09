@@ -691,8 +691,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .filter_map(|(fact_index, name)| {
-                        ((seed + action_index * 3 + fact_index * 5) % 7 == 0)
-                            .then_some(*name)
+                        ((seed + action_index * 3 + fact_index * 5) % 7 == 0).then_some(*name)
                     })
                     .collect();
 
@@ -709,10 +708,7 @@ mod tests {
                 }
                 if effects.is_empty() {
                     let fact_index = (seed + action_index) % fact_names.len();
-                    effects.push(Fact::new(
-                        fact_names[fact_index],
-                        FactStatus::Inferred,
-                    ));
+                    effects.push(Fact::new(fact_names[fact_index], FactStatus::Inferred));
                 }
 
                 actions.push(CostedAction::new(

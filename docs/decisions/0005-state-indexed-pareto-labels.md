@@ -25,5 +25,5 @@ The ordering remains deterministic. The dominance relation and search outcomes a
 - Dominance lookup no longer scans labels belonging to unrelated states.
 - The work for a query still depends on the number of labels retained for the same state; a large Pareto frontier can still be expensive.
 - The nested map introduces per-state map structure and allocation overhead. The benchmark timings collected so far are single-run hosted-CI measurements and do not establish a stable speedup.
-- The 256-dead-end benchmark is retained as a scaling workload, but it does not measure allocator memory or isolate the data-structure change against a controlled baseline.
+- An isolated flat-versus-indexed lookup microbenchmark now compares the two data-structure shapes under identical synthetic labels. It reports a substantial lookup advantage for the indexed map on negative queries across unrelated states, but duplicates the private predicates rather than invoking production helpers. It is a single hosted-CI run and does not measure allocator memory or end-to-end search.
 - Differential tests and the Lean suffix-preservation theorem continue to concern the same abstract dominance rule. Neither proves Rust-to-Lean refinement.

@@ -139,7 +139,9 @@ Exit criteria:
 - [x] Implement Pareto-label pruning in UCS and A*.
 - [x] Prove in Lean 4 that a dominating prefix preserves every shared goal-reaching suffix and does not increase total depth or cost.
 - [x] Test the dominance predicate and removal behavior, including shallower-but-costlier alternatives.
+- [x] Differential-test UCS and zero-heuristic A* against bounded exhaustive enumeration on small graphs.
 - [ ] Investigate canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
+- [ ] Expand generated differential tests to cover broader state/status combinations and transition catalogues.
 - [ ] Measure the effect of dominance on memory, expansions, and solution quality.
 
 Exit criteria:

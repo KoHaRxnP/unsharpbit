@@ -12,3 +12,7 @@ workspace = true
 [[bench]]
 name = "search_comparison"
 harness = false
+
+[[bench]]
+name = "pareto_label_index"
+harness = false

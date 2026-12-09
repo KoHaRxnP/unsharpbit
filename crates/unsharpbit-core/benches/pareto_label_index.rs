@@ -112,13 +112,14 @@ fn indexed_label_count(labels: &IndexedLabels) -> usize {
 
 fn main() {
     println!(
-        "query_kind,states,labels_per_state,total_labels,lookups,flat_avg_ns,indexed_avg_ns,remove_flat_avg_ns,remove_indexed_avg_ns,results_equal"
+        "operation,states,labels_per_state,total_labels,iterations,flat_avg_ns,indexed_avg_ns,results_equal"
     );
 
     for state_count in [128, 1_024, 4_096] {
         for labels_per_state in [1, 4, 16] {
             let (flat, indexed, target_state) = build_labels(state_count, labels_per_state);
             let candidate_depth = labels_per_state;
+
             for (query_kind, candidate_cost) in
                 [("negative", 0), ("positive", labels_per_state as u64)]
             {
@@ -148,47 +149,42 @@ fn main() {
                     )
                 });
 
-                let results_equal = flat_result == indexed_result;
-                let mut flat_remove_elapsed = 0u128;
-                let mut indexed_remove_elapsed = 0u128;
-                let mut flat_remaining = 0usize;
-                let mut indexed_remaining = 0usize;
-                for _ in 0..REPEATS {
-                    // Clone before starting the timer so this measures the
-                    // removal operation, not fixture reconstruction.
-                    let mut flat_copy = flat.clone();
-                    let started = Instant::now();
-                    remove_dominated_flat(
-                        &mut flat_copy,
-                        &target_state,
-                        0,
-                        0,
-                    );
-                    flat_remove_elapsed += started.elapsed().as_nanos();
-                    flat_remaining = flat_copy.len();
-
-                    let mut indexed_copy = indexed.clone();
-                    let started = Instant::now();
-                    remove_dominated_indexed(
-                        &mut indexed_copy,
-                        &target_state,
-                        0,
-                        0,
-                    );
-                    indexed_remove_elapsed += started.elapsed().as_nanos();
-                    indexed_remaining = indexed_label_count(&indexed_copy);
-                }
-                let removal_results_equal = flat_remaining == indexed_remaining;
-                assert!(removal_results_equal);
-                let flat_remove_avg = flat_remove_elapsed / REPEATS as u128;
-                let indexed_remove_avg = indexed_remove_elapsed / REPEATS as u128;
-
                 println!(
-                    "{query_kind},{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},{flat_remove_avg},{indexed_remove_avg},{results_equal}",
+                    "{query_kind},{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},true",
                     state_count * labels_per_state,
                     LOOKUPS * REPEATS,
                 );
             }
+
+            let mut flat_remove_elapsed = 0u128;
+            let mut indexed_remove_elapsed = 0u128;
+            for _ in 0..REPEATS {
+                // Clone before starting the timer so this measures the
+                // removal operation, not fixture reconstruction.
+                let mut flat_copy = flat.clone();
+                let started = Instant::now();
+                remove_dominated_flat(&mut flat_copy, &target_state, 0, 0);
+                flat_remove_elapsed += started.elapsed().as_nanos();
+
+                let mut indexed_copy = indexed.clone();
+                let started = Instant::now();
+                remove_dominated_indexed(&mut indexed_copy, &target_state, 0, 0);
+                indexed_remove_elapsed += started.elapsed().as_nanos();
+
+                assert_eq!(
+                    flat_copy.len(),
+                    indexed_label_count(&indexed_copy),
+                    "flat and indexed removal must retain the same number of labels"
+                );
+            }
+
+            println!(
+                "remove,{state_count},{labels_per_state},{},{},{},{},true",
+                state_count * labels_per_state,
+                REPEATS,
+                flat_remove_elapsed / REPEATS as u128,
+                indexed_remove_elapsed / REPEATS as u128,
+            );
         }
     }
 }

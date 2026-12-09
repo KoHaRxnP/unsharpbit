@@ -143,7 +143,9 @@ Exit criteria:
 - [ ] Investigate canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
 - [x] Expand generated differential tests across fact statuses, action preconditions/effects, zero-cost actions, and bounded paths (256 deterministic generated cases with six-action catalogues; depth bound 4).
 - [x] Add an isolated flat-versus-state-indexed microbenchmark for positive/negative lookups and dominated-label removal, with result-equivalence checks. On the 65,536-label case, the latest recorded hosted CI rerun measured about 375–383 microseconds flat versus 130–142 ns indexed for lookup, and 470 microseconds flat versus 3.3 microseconds indexed for removal.
-- [ ] Measure broader mutation patterns, allocator memory, and end-to-end search effects on expansions and solution quality. The microbenchmark duplicates private predicates and is a single-run synthetic measurement; it is not an end-to-end or memory result.
+- [x] Test broader Pareto-frontier mutation orders against a vector reference model (256 deterministic seeds × 96 operations across four states).
+- [x] Add a transparent logical-payload estimate for flat and state-indexed layouts. At 65,536 labels, the selected payload fields account for 6,291,456 bytes flat and 1,507,328 bytes indexed.
+- [ ] Measure complete allocator-level memory (including BTreeMap nodes and allocator overhead) and end-to-end search effects on expansions and solution quality. The current payload estimate excludes tree-node storage and is not a complete memory comparison.
 
 Exit criteria:
 - Every reduction rule has a stated preservation condition.

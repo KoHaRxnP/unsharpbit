@@ -142,7 +142,7 @@ Exit criteria:
 - [x] Differential-test UCS and zero-heuristic A* against bounded exhaustive enumeration on small graphs.
 - [ ] Investigate canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
 - [x] Expand generated differential tests across fact statuses, action preconditions/effects, zero-cost actions, and bounded paths (256 deterministic generated cases with six-action catalogues; depth bound 4).
-- [x] Add an isolated flat-versus-state-indexed microbenchmark for positive/negative lookups and dominated-label removal, with result-equivalence checks. On the 65,536-label case, the latest hosted CI run measured about 613 microseconds flat versus 164–184 ns indexed for lookup, and 541 microseconds flat versus 2.2 microseconds indexed for removal.
+- [x] Add an isolated flat-versus-state-indexed microbenchmark for positive/negative lookups and dominated-label removal, with result-equivalence checks. On the 65,536-label case, the latest recorded hosted CI rerun measured about 375–383 microseconds flat versus 130–142 ns indexed for lookup, and 470 microseconds flat versus 3.3 microseconds indexed for removal.
 - [ ] Measure broader mutation patterns, allocator memory, and end-to-end search effects on expansions and solution quality. The microbenchmark duplicates private predicates and is a single-run synthetic measurement; it is not an end-to-end or memory result.
 
 Exit criteria:

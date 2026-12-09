@@ -54,3 +54,19 @@ A* and uniform-cost search distinguish states by normalized facts and path depth
 A deterministic test fixture compares A* and uniform-cost search on a graph containing unreachable dead ends. It checks equal solution cost and a lower expansion count for A*. This is a focused regression fixture, not yet a broad performance benchmark.
 
 The repository includes a benchmark harness at `crates/unsharpbit-core/benches/search_comparison.rs`. It compares BFS, uniform-cost search, and A* on a dead-end-heavy graph and a graph where the shortest plan is not the cheapest. Results include average elapsed time, expansions, plan length, total cost, and the A* guarantee label. The harness is executed by CI.
+
+## Pareto dominance in weighted search
+
+For weighted search, a search label consists of a normalized state, path depth, and accumulated cost. At the same normalized state, label \((d_1,c_1)\) dominates \((d_2,c_2)\) when:
+
+$$
+d_1 \leq d_2 \quad\land\quad c_1 \leq c_2
+$$
+
+The dominated label can be discarded under the current model because every suffix available from the shared state is also available from the dominating label. Appending that suffix preserves the depth ordering and cost ordering. The maximum-depth constraint therefore cannot make the dominated label uniquely useful.
+
+Lean 4 formalizes this as `pareto_dominance_preserves_suffix`: given two costed paths to the same state and a common continuation, the dominating prefix can use that continuation while preserving reachability and producing no greater total depth or cost.
+
+This rule does not identify two states as equal. It compares alternative path labels that arrive at the same normalized fact/status state. Revision is omitted because it does not affect action preconditions or goal predicates in the current model.
+
+The theorem concerns the abstract Lean transition model. It does not prove that the Rust map keys, label maintenance, or queue implementation refine that model. Rust tests cover the operational dominance predicate and representative depth-bound behavior.

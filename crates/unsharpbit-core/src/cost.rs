@@ -559,6 +559,37 @@ mod tests {
     }
 
     #[test]
+    fn pareto_dominance_requires_no_greater_depth_and_cost() {
+        let state = vec![("shared".to_owned(), FactStatus::Inferred)];
+        let labels = BTreeMap::from([((state.clone(), 2usize), 5u64)]);
+
+        assert!(has_dominating_label(&labels, &state, 3, 5));
+        assert!(has_dominating_label(&labels, &state, 3, 7));
+        assert!(!has_dominating_label(&labels, &state, 1, 5));
+        assert!(!has_dominating_label(&labels, &state, 3, 4));
+    }
+
+    #[test]
+    fn a_better_pareto_label_removes_only_labels_it_dominates() {
+        let state = vec![("shared".to_owned(), FactStatus::Inferred)];
+        let other = vec![("other".to_owned(), FactStatus::Inferred)];
+        let mut labels = BTreeMap::from([
+            ((state.clone(), 2usize), 5u64),
+            ((state.clone(), 3usize), 7u64),
+            ((state.clone(), 1usize), 9u64),
+            ((other.clone(), 3usize), 1u64),
+        ]);
+
+        remove_dominated_labels(&mut labels, &state, 2, 4);
+
+        assert_eq!(labels.get(&(state.clone(), 1usize)), Some(&9));
+        assert_eq!(labels.get(&(state.clone(), 2usize)), None);
+        assert_eq!(labels.get(&(state.clone(), 3usize)), None);
+        assert_eq!(labels.get(&(other, 3usize)), Some(&1));
+        assert_eq!(labels.get(&(state, 2usize)), None);
+    }
+
+    #[test]
     fn zero_cost_edges_are_supported_without_cycles() {
         let actions = [
             weighted("zero-noop", &[], "unused", 0),

@@ -35,6 +35,46 @@ inductive CostedReaches : State → List CostedAction → State → Prop where
       (tail : CostedReaches intermediate rest final) :
       CostedReaches initial (item :: rest) final
 
+
+/-- Append a reachable suffix to a reachable prefix. -/
+theorem costedReaches_append
+    {initial middle final : State}
+    {prefix suffix : List CostedAction}
+    (prefixReach : CostedReaches initial prefix middle)
+    (suffixReach : CostedReaches middle suffix final) :
+    CostedReaches initial (prefix ++ suffix) final := by
+  induction prefixReach with
+  | nil state => simpa using suffixReach
+  | @cons initial intermediate middle item rest step tail ih =>
+      exact CostedReaches.cons step (ih suffixReach)
+
+/--
+A label reaching a state with no greater depth and no greater cost dominates
+another label: every goal-reaching suffix from the shared state remains
+available, with no greater total depth or cost.
+-/
+theorem pareto_dominance_preserves_suffix
+    {initial shared final : State}
+    {betterPrefix otherPrefix suffix : List CostedAction}
+    (betterReach : CostedReaches initial betterPrefix shared)
+    (otherReach : CostedReaches initial otherPrefix shared)
+    (suffixReach : CostedReaches shared suffix final)
+    (costBound : planCost betterPrefix ≤ planCost otherPrefix)
+    (depthBound : betterPrefix.length ≤ otherPrefix.length) :
+    CostedReaches initial (betterPrefix ++ suffix) final ∧
+      planCost (betterPrefix ++ suffix) ≤ planCost (otherPrefix ++ suffix) ∧
+      (betterPrefix ++ suffix).length ≤ (otherPrefix ++ suffix).length := by
+  have combinedReach := costedReaches_append betterReach suffixReach
+  have combinedCost : planCost (betterPrefix ++ suffix) ≤
+      planCost (otherPrefix ++ suffix) := by
+    rw [planCost_append, planCost_append]
+    exact Nat.add_le_add_right costBound _
+  have combinedDepth : (betterPrefix ++ suffix).length ≤
+      (otherPrefix ++ suffix).length := by
+    simp only [List.length_append]
+    exact Nat.add_le_add_right depthBound _
+  exact ⟨combinedReach, combinedCost, combinedDepth⟩
+
 /-- A heuristic estimates the remaining cost from a state to a goal. -/
 def Heuristic := State → Goal → Nat
 

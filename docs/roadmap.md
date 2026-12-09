@@ -17,7 +17,7 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M0 — Foundation | Complete | Repository, Rust workspace, Lean 4 project, initial principles, architecture and theory documents, and CI are established. |
 | M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
-| M3 — Finite-State Search | BFS, uniform-cost search, and initial A* complete; assurance work ongoing | Bounded BFS finds minimum-action-count plans; UCS and A* find minimum-cost plans under their stated assumptions. Rust search implementations are not yet proven to refine the Lean specification. |
+| M3 — Finite-State Search | BFS, UCS, A* complete; dominance reduction underway | BFS minimizes action count; UCS and A* minimize non-negative path cost under stated assumptions. A Pareto dominance rule is implemented and now has a Lean preservation theorem. Rust search code is not yet proven to refine Lean. |
 | M4 — Execution & Verification | Planned | No general external action executor or evidence-backed verification loop is implemented yet. |
 | M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
@@ -114,7 +114,7 @@ Exit criteria:
 
 #### M3.2 — Heuristic search
 
-**Status:** initial A* implementation and formal heuristic definitions are in place; validation and broader comparisons remain.
+**Status:** initial implementation and comparison harness complete. The 2026-12-09 CI run compares three algorithms on two deterministic fixtures. Larger-scale and memory measurements remain.
 
 - [x] Define a heuristic interface independently of any one search algorithm.
 - [x] Implement A* with deterministic priority ordering and state reopening when a lower-cost path is found.
@@ -133,9 +133,14 @@ Exit criteria:
 
 #### M3.3 — State-space reduction
 
-- Investigate dominance, canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
-- Preserve the distinction between states that are equivalent for search and states that are actually identical.
-- Measure the effect on memory, expansions, and solution quality.
+**Status:** initial Pareto dominance rule implemented for weighted search; a Lean theorem now states why the rule preserves any common continuation without worsening depth or cost.
+
+- [x] Define label dominance for the same normalized state: no greater path depth and no greater accumulated cost.
+- [x] Implement Pareto-label pruning in UCS and A*.
+- [x] Prove in Lean 4 that a dominating prefix preserves every shared goal-reaching suffix and does not increase total depth or cost.
+- [x] Test the dominance predicate and removal behavior, including shallower-but-costlier alternatives.
+- [ ] Investigate canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
+- [ ] Measure the effect of dominance on memory, expansions, and solution quality.
 
 Exit criteria:
 - Every reduction rule has a stated preservation condition.
@@ -243,6 +248,6 @@ These requirements apply to every milestone:
 
 ## Immediate next work
 
-The next step is to complete **M3.2 — Heuristic search** with differential tests and reproducible benchmarks comparing BFS, uniform-cost search, and A*. Then proceed to M3.3 only after measuring the search behavior and recording the assumptions behind each result.
+The next step is to continue **M3.3 — State-space reduction** by validating Pareto dominance on broader generated graphs, then investigate canonicalization only where a semantic equivalence relation can be justified. M3.2's larger-scale memory profile remains an open benchmark task.
 
 The immediate work should not jump to execution (M4) until the search objectives and their guarantees are sufficiently clear. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

@@ -81,7 +81,11 @@ pub struct Goal {
 }
 
 impl Goal {
-    pub fn new(conditions: impl IntoIterator<Item = impl Into<String>>) -> Self {
+    pub fn new<I, S>(conditions: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
         Self {
             conditions: conditions.into_iter().map(Into::into).collect(),
         }
@@ -103,11 +107,13 @@ pub struct Action {
 }
 
 impl Action {
-    pub fn new(
-        name: impl Into<String>,
-        preconditions: impl IntoIterator<Item = impl Into<String>>,
-        effects: impl IntoIterator<Item = Fact>,
-    ) -> Self {
+    pub fn new<N, I, P, E>(name: N, preconditions: I, effects: E) -> Self
+    where
+        N: Into<String>,
+        I: IntoIterator<Item = P>,
+        P: Into<String>,
+        E: IntoIterator<Item = Fact>,
+    {
         Self {
             name: name.into(),
             preconditions: preconditions.into_iter().map(Into::into).collect(),

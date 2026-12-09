@@ -1,0 +1,4 @@
+/target/
+/formal/.lake/
+/formal/build/
+.DS_Store

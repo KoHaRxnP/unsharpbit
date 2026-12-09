@@ -5,7 +5,7 @@ inductive FactStatus where
   | observed
   | inferred
   | unknown
-  deriving DecidableEq, Repr
+  deriving BEq, DecidableEq, Repr
 
 /-- A named statement together with its epistemic status. -/
 structure Fact where

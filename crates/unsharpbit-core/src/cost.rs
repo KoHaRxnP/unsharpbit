@@ -87,9 +87,11 @@ fn has_dominating_label(
     depth: usize,
     cost: u64,
 ) -> bool {
-    labels.iter().any(|((known_state, known_depth), known_cost)| {
-        known_state.as_slice() == state && *known_depth <= depth && *known_cost <= cost
-    })
+    labels
+        .iter()
+        .any(|((known_state, known_depth), known_cost)| {
+            known_state.as_slice() == state && *known_depth <= depth && *known_cost <= cost
+        })
 }
 
 fn remove_dominated_labels(

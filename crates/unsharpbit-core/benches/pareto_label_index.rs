@@ -92,12 +92,8 @@ fn main() {
             {
                 let flat_result =
                     flat_has_dominator(&flat, &target_state, candidate_depth, candidate_cost);
-                let indexed_result = indexed_has_dominator(
-                    &indexed,
-                    &target_state,
-                    candidate_depth,
-                    candidate_cost,
-                );
+                let indexed_result =
+                    indexed_has_dominator(&indexed, &target_state, candidate_depth, candidate_cost);
                 assert_eq!(
                     flat_result, indexed_result,
                     "flat and indexed implementations must agree"

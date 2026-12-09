@@ -127,7 +127,10 @@ pub fn uniform_cost_search(
                     }
                 };
                 let key = state_key(&next);
-                if best_cost.get(&key).is_some_and(|known| *known <= queued_cost) {
+                if best_cost
+                    .get(&key)
+                    .is_some_and(|known| *known <= queued_cost)
+                {
                     continue;
                 }
                 let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {
@@ -168,7 +171,10 @@ pub fn uniform_cost_search(
                 }
             };
             let key = state_key(&next);
-            if best_cost.get(&key).is_some_and(|known| *known <= queued_cost) {
+            if best_cost
+                .get(&key)
+                .is_some_and(|known| *known <= queued_cost)
+            {
                 continue;
             }
             let candidate = queued_cost.checked_add(weighted.cost).ok_or_else(|| {

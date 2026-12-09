@@ -753,7 +753,7 @@ mod tests {
                 None => {
                     assert!(
                         matches!(
-                            uniform,
+                            &uniform,
                             CostSearchOutcome::NoPlan { .. }
                                 | CostSearchOutcome::LimitReached {
                                     reason: SearchLimitReason::DepthBound,
@@ -764,7 +764,7 @@ mod tests {
                     );
                     assert!(
                         matches!(
-                            astar,
+                            &astar,
                             AStarSearchOutcome::NoPlan { .. }
                                 | AStarSearchOutcome::LimitReached {
                                     reason: SearchLimitReason::DepthBound,

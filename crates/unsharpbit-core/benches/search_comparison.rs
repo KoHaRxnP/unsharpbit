@@ -220,6 +220,28 @@ fn main() {
         },
     );
 
+    // A larger dead-end catalogue stresses the current label-dominance
+    // bookkeeping as the discovered-state set grows. This measures runtime
+    // and expansions; it does not directly measure allocator memory.
+    let (initial, goal, actions) = dead_end_fixture(256);
+    benchmark_scenario(
+        "large-dead-end-256",
+        &initial,
+        &goal,
+        &actions,
+        |state, goal| {
+            if goal.is_predicted_satisfied_by(state) {
+                0
+            } else if state.has_known("mid") {
+                1
+            } else if state.fact_status("ready") == Some(FactStatus::Observed) {
+                2
+            } else {
+                100
+            }
+        },
+    );
+
     let (initial, goal, actions) = cost_vs_depth_fixture();
     benchmark_scenario(
         "shortest-vs-cheapest",

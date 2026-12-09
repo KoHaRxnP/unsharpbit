@@ -109,3 +109,17 @@ The harness now also measures removal of a candidate-dominated bucket. Each stru
 At 65,536 total labels, removal averaged about 541 microseconds for the flat map and 2.2 microseconds for the indexed map. The benchmark asserts that both structures retain the same number of labels after removal.
 
 This removal case prunes all labels from the selected state bucket. It does not represent every possible Pareto-frontier mutation pattern, and the three repetitions are not sufficient for a stable performance claim.
+
+## Rerun after expanding differential coverage
+
+GitHub Actions run: [48285622123](https://github.com/KoHaRxnP/unsharpbit/actions/runs/48285622123), commit `94c2a8f8ab6f1c2354cb54ec8202401417fa0189`.
+
+After increasing the generated differential suite to 256 scenarios with six actions per catalogue, the benchmark was rerun. The largest case (4,096 states, 16 labels per state, 65,536 total labels) measured:
+
+| Operation | Flat avg (ns) | Indexed avg (ns) | Results equal |
+| --- | ---: | ---: | :---: |
+| Negative lookup | 382,740 | 142 | yes |
+| Positive lookup | 375,062 | 130 | yes |
+| Remove dominated bucket | 470,223 | 3,254 | yes |
+
+The benchmark remains synthetic and hosted-runner timing varied between runs. The result-equivalence checks passed; no allocator-level memory or end-to-end search claim is made.

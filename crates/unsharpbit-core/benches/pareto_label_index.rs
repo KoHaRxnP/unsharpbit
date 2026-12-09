@@ -1,64 +1,9 @@
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::mem::size_of;
 use std::time::Instant;
 
 use unsharpbit_core::FactStatus;
-
-struct TrackingAllocator;
-
-static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
-static PEAK_BYTES: AtomicUsize = AtomicUsize::new(0);
-
-fn record_allocation(size: usize) {
-    let live = LIVE_BYTES.fetch_add(size, Ordering::Relaxed) + size;
-    let mut peak = PEAK_BYTES.load(Ordering::Relaxed);
-    while live > peak {
-        match PEAK_BYTES.compare_exchange_weak(peak, live, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => break,
-            Err(observed) => peak = observed,
-        }
-    }
-}
-
-unsafe impl GlobalAlloc for TrackingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc(layout) };
-        if !pointer.is_null() {
-            record_allocation(layout.size());
-        }
-        pointer
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc_zeroed(layout) };
-        if !pointer.is_null() {
-            record_allocation(layout.size());
-        }
-        pointer
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(pointer, layout) };
-        LIVE_BYTES.fetch_sub(layout.size(), Ordering::Relaxed);
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let new_pointer = unsafe { System.realloc(pointer, layout, new_size) };
-        if !new_pointer.is_null() {
-            if new_size >= layout.size() {
-                record_allocation(new_size - layout.size());
-            } else {
-                LIVE_BYTES.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
-            }
-        }
-        new_pointer
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: TrackingAllocator = TrackingAllocator;
 
 type StateKey = Vec<(String, FactStatus)>;
 type FlatLabels = BTreeMap<(StateKey, usize), u64>;
@@ -127,18 +72,30 @@ fn build_indexed_labels(state_count: usize, labels_per_state: usize) -> IndexedL
     labels
 }
 
-fn measure_live_bytes<T>(
-    build: impl FnOnce() -> T,
-    count: impl FnOnce(&T) -> usize,
-) -> (usize, usize) {
-    let baseline = LIVE_BYTES.load(Ordering::Relaxed);
-    PEAK_BYTES.store(baseline, Ordering::Relaxed);
-    let labels = build();
-    black_box(count(&labels));
-    let retained = LIVE_BYTES.load(Ordering::Relaxed).saturating_sub(baseline);
-    let peak = PEAK_BYTES.load(Ordering::Relaxed).saturating_sub(baseline);
-    drop(labels);
-    (retained, peak)
+fn flat_payload_bytes(labels: &FlatLabels) -> usize {
+    labels
+        .iter()
+        .map(|((state, depth), cost)| {
+            size_of::<StateKey>()
+                + state.capacity() * size_of::<(String, FactStatus)>()
+                + state.iter().map(|(name, _)| name.capacity()).sum::<usize>()
+                + size_of_val(depth)
+                + size_of_val(cost)
+        })
+        .sum()
+}
+
+fn indexed_payload_bytes(labels: &IndexedLabels) -> usize {
+    labels
+        .iter()
+        .map(|(state, state_labels)| {
+            size_of::<StateKey>()
+                + state.capacity() * size_of::<(String, FactStatus)>()
+                + state.iter().map(|(name, _)| name.capacity()).sum::<usize>()
+                + size_of::<BTreeMap<usize, u64>>()
+                + state_labels.len() * (size_of::<usize>() + size_of::<u64>())
+        })
+        .sum()
 }
 
 fn flat_has_dominator(
@@ -284,16 +241,11 @@ fn main() {
                 indexed_remove_elapsed / REPEATS as u128,
             );
 
-            let (flat_retained, flat_peak) = measure_live_bytes(
-                || build_flat_labels(state_count, labels_per_state),
-                FlatLabels::len,
-            );
-            let (indexed_retained, indexed_peak) = measure_live_bytes(
-                || build_indexed_labels(state_count, labels_per_state),
-                indexed_label_count,
-            );
+            let flat_memory = flat_payload_bytes(&build_flat_labels(state_count, labels_per_state));
+            let indexed_memory =
+                indexed_payload_bytes(&build_indexed_labels(state_count, labels_per_state));
             println!(
-                "memory,{state_count},{labels_per_state},{},1,{flat_retained}:{flat_peak},{indexed_retained}:{indexed_peak},true",
+                "payload_bytes,{state_count},{labels_per_state},{},1,{flat_memory},{indexed_memory},true",
                 state_count * labels_per_state,
             );
         }

@@ -4,7 +4,7 @@
 
 Each costed action pairs an existing transition action with a cost. The operational Rust representation is `u64`; the formal Lean representation is `Nat`.
 
-The domain is non-negative. Negative costs are not representable, and zero is valid. This is important for Dijkstra's algorithm: non-negative edge costs are required for the minimum-cost guarantee. Zero-cost edges are permitted; the implementation tracks the best known cost for each normalized state and depth to prevent equal-cost zero-cost cycles from repeatedly entering the frontier while preserving shallower alternatives under a depth bound.
+The domain is non-negative. Negative costs are not representable, and zero is valid. This is important for Dijkstra's algorithm: non-negative edge costs are required for the minimum-cost guarantee. Zero-cost edges are permitted; the implementation maintains non-dominated (depth, cost) labels per normalized state. A label is discarded only when another route reaches the same state at no greater depth and no greater cost.
 
 ## Plan cost
 
@@ -31,7 +31,7 @@ The returned plan is a prediction, not an external execution result. Its goal co
 
 ## Resource limits and errors
 
-The existing `SearchLimits` structure is reused. Weighted searches identify a node by normalized facts and depth, because the depth bound makes paths to the same facts at different depths non-equivalent. `LimitReached` means that the search could not conclude exhaustively under the configured limits. `NoPlan` is returned only after the reachable modeled graph has been exhausted.
+The existing `SearchLimits` structure is reused. Weighted searches use Pareto dominance over normalized facts, path depth, and accumulated cost. A shallower but more expensive label is retained when it is not dominated, because it may be the only route that can finish within the depth bound. `LimitReached` means that the search could not conclude exhaustively under the configured limits. `NoPlan` is returned only after the reachable modeled graph has been exhausted.
 
 The implementation reports revision overflow separately from cost overflow. A future refinement should consider a shared search result abstraction only if additional algorithms demonstrate that the abstraction is useful.
 

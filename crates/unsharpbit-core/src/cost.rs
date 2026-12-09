@@ -775,6 +775,103 @@ mod tests {
     }
 
     #[test]
+    fn heuristic_guidance_reduces_expansions_on_a_dead_end_fixture() {
+        let mut initial = State::new();
+        initial.record(Fact::observed("ready"));
+        let mut actions = Vec::new();
+        for index in 0..4 {
+            actions.push(CostedAction::new(
+                Action::new(
+                    format!("dead-end-{index}"),
+                    ["ready"],
+                    [
+                        Fact::new("ready", FactStatus::Unknown),
+                        Fact::inferred(format!("dead-{index}")),
+                    ],
+                ),
+                1,
+            ));
+        }
+        actions.push(weighted("progress", &["ready"], "mid", 1));
+        actions.push(weighted("finish", &["mid"], "goal", 1));
+        let goal = Goal::new(["goal"]);
+        let limits = SearchLimits::default();
+
+        let uniform = uniform_cost_search(&initial, &goal, &actions, limits).unwrap();
+        let CostSearchOutcome::Found(uniform) = uniform else {
+            panic!("expected uniform-cost plan");
+        };
+        let heuristic = |state: &State, goal: &Goal| {
+            if goal.is_predicted_satisfied_by(state) {
+                0
+            } else if state.has_known("mid") {
+                1
+            } else if state.fact_status("ready") == Some(FactStatus::Observed) {
+                2
+            } else {
+                100
+            }
+        };
+        let informed = a_star_search(
+            &initial,
+            &goal,
+            &actions,
+            &heuristic,
+            HeuristicAssumption::Admissible,
+            limits,
+        )
+        .unwrap();
+        let AStarSearchOutcome::Found(informed) = informed else {
+            panic!("expected A* plan");
+        };
+
+        assert_eq!(uniform.total_cost, informed.total_cost);
+        assert_eq!(informed.total_cost, 2);
+        assert!(informed.expanded_states < uniform.expanded_states);
+        assert_eq!(uniform.expanded_states, 6);
+        assert_eq!(informed.expanded_states, 2);
+    }
+
+    #[test]
+    fn heuristic_priority_overflow_is_reported() {
+        let actions = [weighted("finish", &[], "goal", 1)];
+        let error = a_star_search(
+            &State::new(),
+            &Goal::new(["goal"]),
+            &actions,
+            &|_: &State, _: &Goal| u64::MAX,
+            HeuristicAssumption::Unverified,
+            SearchLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            CostSearchError::HeuristicPriorityOverflow {
+                path_cost: 1,
+                estimate: u64::MAX,
+            }
+        );
+    }
+
+    #[test]
+    fn nonzero_goal_heuristic_disables_conditional_optimality_status() {
+        let actions = [weighted("finish", &[], "goal", 1)];
+        let result = a_star_search(
+            &State::new(),
+            &Goal::new(["goal"]),
+            &actions,
+            &|_: &State, _: &Goal| 1,
+            HeuristicAssumption::Admissible,
+            SearchLimits::default(),
+        )
+        .unwrap();
+        let AStarSearchOutcome::Found(found) = result else {
+            panic!("expected plan");
+        };
+        assert_eq!(found.optimality, OptimalityStatus::NotGuaranteed);
+    }
+
+    #[test]
     fn unverified_overestimating_heuristic_does_not_claim_optimality() {
         let actions = [
             weighted("direct", &[], "goal", 5),

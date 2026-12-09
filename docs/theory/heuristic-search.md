@@ -46,7 +46,7 @@ This is an explicit trust boundary, not a certification mechanism. The function 
 
 ## Operational behavior
 
-A* orders nodes by checked \(g+h\), with insertion order as a deterministic tie-breaker. Path-cost and priority overflow are explicit errors. A better path to the same normalized state at the same depth replaces the best known cost; older queue entries become stale and are skipped.
+A* orders nodes by checked \(g+h\), with insertion order as a deterministic tie-breaker. A deterministic regression fixture compares expansion counts against uniform-cost search and verifies that the same minimum cost is returned. Path-cost and priority overflow are explicit errors. A better path to the same normalized state at the same depth replaces the best known cost; older queue entries become stale and are skipped.
 
 Weighted search includes path depth in its search identity. Under a maximum-depth bound, a shallow, more expensive route may have enough remaining steps to reach a goal even when a cheaper, deeper route does not.
 

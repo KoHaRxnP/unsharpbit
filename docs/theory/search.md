@@ -14,7 +14,7 @@ Uniform-cost search uses Dijkstra's priority-queue strategy. If it returns a pla
 
 Accumulation uses checked `u64` addition. Overflow returns an explicit `CostOverflow` error; costs are neither wrapped nor saturated. The Lean model uses `Nat`, whose addition is unbounded. The correspondence intended here is that Rust `u64` values embed into Lean natural numbers; the Rust bound and overflow behavior remain implementation-level constraints.
 
-Zero-cost edges are supported. Best-known costs are tracked per normalized state and depth, and equal-cost revisits at the same depth are discarded. Including depth is necessary because a maximum-depth bound makes a shallow path and a deeper path to the same logical state non-equivalent: the shallow path may still have room to reach a goal. Revision is omitted from state identity.
+Zero-cost edges are supported. Weighted searches maintain non-dominated labels for each normalized state. A label dominates another when it reaches the same facts at no greater depth and no greater cost. This Pareto rule prevents zero-cost cycles and safely discards paths that cannot improve either the cost objective or the remaining depth budget. It preserves a shallower, more expensive path when a cheaper path is deeper and therefore may not have enough steps left to reach the goal. Revision is omitted from state identity.
 
 ## Outcomes and resource limits
 
@@ -47,6 +47,8 @@ The caller selects one of two declarations:
 
 The declaration is not a proof or runtime certification. Lean defines admissibility and consistency as propositions. It proves that consistency bounds the initial heuristic by the cost of a finite path plus the final heuristic. It also proves that an admissible heuristic is zero at a goal state.
 
-A* reopens a state when a lower-cost route is found; it does not require heuristic consistency for the conditional optimality guarantee. Consistency is still useful because it prevents the priority estimate from decreasing along an edge and can reduce re-expansions.
+A* reopens a state when a lower-cost route at a non-dominated depth is found; it does not require heuristic consistency for the conditional optimality guarantee. Consistency is still useful because it prevents the priority estimate from decreasing along an edge and can reduce re-expansions.
 
 A* and uniform-cost search distinguish states by normalized facts and path depth. This preserves valid alternatives under the configured maximum-depth bound. Search limits can still prevent an optimality conclusion.
+
+A deterministic test fixture compares A* and uniform-cost search on a graph containing unreachable dead ends. It checks equal solution cost and a lower expansion count for A*. This is a focused regression fixture, not yet a broad performance benchmark.

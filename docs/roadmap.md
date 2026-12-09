@@ -120,7 +120,8 @@ Exit criteria:
 - [x] Implement A* with deterministic priority ordering and state reopening when a lower-cost path is found.
 - [x] Define admissibility and consistency in Lean 4, including a path-bound theorem for consistent heuristics.
 - [x] Distinguish caller-declared admissibility from an unverified heuristic; only make conditional optimality claims.
-- [ ] Compare search effort and solution quality against BFS and uniform-cost search on a reproducible benchmark set.
+- [x] Add a deterministic comparison fixture showing A* and uniform-cost search return equal cost while A* expands fewer states on a dead-end-heavy graph.
+- [ ] Build a broader reproducible benchmark set and compare search effort, solution quality, runtime, and memory.
 
 Exit criteria:
 - [x] Search guarantees are conditional on documented heuristic assumptions.

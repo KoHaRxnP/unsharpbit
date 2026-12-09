@@ -52,3 +52,5 @@ A* reopens a state when a lower-cost route at a non-dominated depth is found; it
 A* and uniform-cost search distinguish states by normalized facts and path depth. This preserves valid alternatives under the configured maximum-depth bound. Search limits can still prevent an optimality conclusion.
 
 A deterministic test fixture compares A* and uniform-cost search on a graph containing unreachable dead ends. It checks equal solution cost and a lower expansion count for A*. This is a focused regression fixture, not yet a broad performance benchmark.
+
+The repository includes a benchmark harness at `crates/unsharpbit-core/benches/search_comparison.rs`. It compares BFS, uniform-cost search, and A* on a dead-end-heavy graph and a graph where the shortest plan is not the cheapest. Results include average elapsed time, expansions, plan length, total cost, and the A* guarantee label. The harness is executed by CI.

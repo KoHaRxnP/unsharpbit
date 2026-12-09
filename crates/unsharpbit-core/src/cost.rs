@@ -661,6 +661,124 @@ mod tests {
     }
 
     #[test]
+    fn generated_pareto_search_matches_bounded_exhaustive_enumeration() {
+        let fact_names = ["a", "b", "c", "goal"];
+        let initial_names = ["a", "b", "c"];
+        let limits = SearchLimits {
+            max_expansions: 10_000,
+            max_depth: 4,
+        };
+
+        for seed in 0usize..64 {
+            let mut initial = State::new();
+            let mut encoded = seed;
+            for name in initial_names {
+                let status = match encoded % 4 {
+                    0 => None,
+                    1 => Some(FactStatus::Unknown),
+                    2 => Some(FactStatus::Inferred),
+                    _ => Some(FactStatus::Observed),
+                };
+                if let Some(status) = status {
+                    initial.record(Fact::new(name, status));
+                }
+                encoded /= 4;
+            }
+
+            let mut actions = Vec::new();
+            for action_index in 0..5 {
+                let preconditions: Vec<&str> = initial_names
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(fact_index, name)| {
+                        ((seed + action_index * 3 + fact_index * 5) % 7 == 0)
+                            .then_some(*name)
+                    })
+                    .collect();
+
+                let mut effects = Vec::new();
+                for (fact_index, name) in fact_names.iter().enumerate() {
+                    if (seed * 3 + action_index * 5 + fact_index * 7) % 11 < 3 {
+                        let status = match (seed + action_index * 2 + fact_index) % 3 {
+                            0 => FactStatus::Observed,
+                            1 => FactStatus::Inferred,
+                            _ => FactStatus::Unknown,
+                        };
+                        effects.push(Fact::new(*name, status));
+                    }
+                }
+                if effects.is_empty() {
+                    let fact_index = (seed + action_index) % fact_names.len();
+                    effects.push(Fact::new(
+                        fact_names[fact_index],
+                        FactStatus::Inferred,
+                    ));
+                }
+
+                actions.push(CostedAction::new(
+                    Action::new(
+                        format!("generated-{seed}-{action_index}"),
+                        preconditions,
+                        effects,
+                    ),
+                    ((seed + action_index * 7) % 4) as u64,
+                ));
+            }
+
+            let goal = Goal::new(["goal"]);
+            let expected = exhaustive_min_cost(&initial, &goal, &actions, limits.max_depth);
+            let uniform = uniform_cost_search(&initial, &goal, &actions, limits)
+                .expect("generated UCS execution must not overflow");
+            let astar = a_star_search(
+                &initial,
+                &goal,
+                &actions,
+                &|_: &State, _: &Goal| 0,
+                HeuristicAssumption::Admissible,
+                limits,
+            )
+            .expect("generated A* execution must not overflow");
+
+            match expected {
+                Some(expected_cost) => {
+                    let CostSearchOutcome::Found(uniform) = uniform else {
+                        panic!("UCS missed bounded solution for generated seed {seed}");
+                    };
+                    let AStarSearchOutcome::Found(astar) = astar else {
+                        panic!("A* missed bounded solution for generated seed {seed}");
+                    };
+                    assert_eq!(uniform.total_cost, expected_cost, "UCS seed {seed}");
+                    assert_eq!(astar.total_cost, expected_cost, "A* seed {seed}");
+                }
+                None => {
+                    assert!(
+                        matches!(
+                            uniform,
+                            CostSearchOutcome::NoPlan { .. }
+                                | CostSearchOutcome::LimitReached {
+                                    reason: SearchLimitReason::DepthBound,
+                                    ..
+                                }
+                        ),
+                        "UCS reported an unexpected outcome for generated seed {seed}: {uniform:?}"
+                    );
+                    assert!(
+                        matches!(
+                            astar,
+                            AStarSearchOutcome::NoPlan { .. }
+                                | AStarSearchOutcome::LimitReached {
+                                    reason: SearchLimitReason::DepthBound,
+                                    ..
+                                }
+                        ),
+                        "A* reported an unexpected outcome for generated seed {seed}: {astar:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn pareto_dominance_requires_no_greater_depth_and_cost() {
         let state = vec![("shared".to_owned(), FactStatus::Inferred)];
         let labels = BTreeMap::from([((state.clone(), 2usize), 5u64)]);

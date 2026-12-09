@@ -80,47 +80,54 @@ where
 
 fn main() {
     println!(
-        "states,labels_per_state,total_labels,lookups,flat_avg_ns,indexed_avg_ns,results_equal"
+        "query_kind,states,labels_per_state,total_labels,lookups,flat_avg_ns,indexed_avg_ns,results_equal"
     );
 
     for state_count in [128, 1_024, 4_096] {
         for labels_per_state in [1, 4, 16] {
             let (flat, indexed, target_state) = build_labels(state_count, labels_per_state);
             let candidate_depth = labels_per_state;
-            let candidate_cost = 0;
-
-            let flat_result =
-                flat_has_dominator(&flat, &target_state, candidate_depth, candidate_cost);
-            let indexed_result =
-                indexed_has_dominator(&indexed, &target_state, candidate_depth, candidate_cost);
-            assert_eq!(
-                flat_result, indexed_result,
-                "flat and indexed implementations must agree"
-            );
-
-            let flat_avg = average_lookup_ns(|| {
-                flat_has_dominator(
-                    black_box(&flat),
-                    black_box(&target_state),
+            for (query_kind, candidate_cost) in [
+                ("negative", 0),
+                ("positive", labels_per_state as u64),
+            ] {
+                let flat_result =
+                    flat_has_dominator(&flat, &target_state, candidate_depth, candidate_cost);
+                let indexed_result = indexed_has_dominator(
+                    &indexed,
+                    &target_state,
                     candidate_depth,
                     candidate_cost,
-                )
-            });
-            let indexed_avg = average_lookup_ns(|| {
-                indexed_has_dominator(
-                    black_box(&indexed),
-                    black_box(&target_state),
-                    candidate_depth,
-                    candidate_cost,
-                )
-            });
+                );
+                assert_eq!(
+                    flat_result, indexed_result,
+                    "flat and indexed implementations must agree"
+                );
 
-            let results_equal = flat_result == indexed_result;
-            println!(
-                "{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},{results_equal}",
-                state_count * labels_per_state,
-                LOOKUPS * REPEATS,
-            );
+                let flat_avg = average_lookup_ns(|| {
+                    flat_has_dominator(
+                        black_box(&flat),
+                        black_box(&target_state),
+                        candidate_depth,
+                        candidate_cost,
+                    )
+                });
+                let indexed_avg = average_lookup_ns(|| {
+                    indexed_has_dominator(
+                        black_box(&indexed),
+                        black_box(&target_state),
+                        candidate_depth,
+                        candidate_cost,
+                    )
+                });
+
+                let results_equal = flat_result == indexed_result;
+                println!(
+                    "{query_kind},{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},{results_equal}",
+                    state_count * labels_per_state,
+                    LOOKUPS * REPEATS,
+                );
+            }
         }
     }
 }

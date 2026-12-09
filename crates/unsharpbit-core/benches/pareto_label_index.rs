@@ -47,9 +47,11 @@ fn flat_has_dominator(
     depth: usize,
     cost: u64,
 ) -> bool {
-    labels.iter().any(|((known_state, known_depth), known_cost)| {
-        known_state.as_slice() == state && *known_depth <= depth && *known_cost <= cost
-    })
+    labels
+        .iter()
+        .any(|((known_state, known_depth), known_cost)| {
+            known_state.as_slice() == state && *known_depth <= depth && *known_cost <= cost
+        })
 }
 
 fn indexed_has_dominator(
@@ -83,19 +85,14 @@ fn main() {
 
     for state_count in [128, 1_024, 4_096] {
         for labels_per_state in [1, 4, 16] {
-            let (flat, indexed, target_state) =
-                build_labels(state_count, labels_per_state);
+            let (flat, indexed, target_state) = build_labels(state_count, labels_per_state);
             let candidate_depth = labels_per_state;
             let candidate_cost = 0;
 
             let flat_result =
                 flat_has_dominator(&flat, &target_state, candidate_depth, candidate_cost);
-            let indexed_result = indexed_has_dominator(
-                &indexed,
-                &target_state,
-                candidate_depth,
-                candidate_cost,
-            );
+            let indexed_result =
+                indexed_has_dominator(&indexed, &target_state, candidate_depth, candidate_cost);
             assert_eq!(
                 flat_result, indexed_result,
                 "flat and indexed implementations must agree"

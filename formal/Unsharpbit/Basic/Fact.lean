@@ -13,4 +13,9 @@ structure Fact where
   status : FactStatus
   deriving Repr
 
+/-- A model prediction cannot itself create environmental observation. -/
+def asPrediction (fact : Fact) : Fact :=
+  { fact with status :=
+      if fact.status == FactStatus.observed then FactStatus.inferred else fact.status }
+
 end Unsharpbit

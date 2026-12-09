@@ -10,9 +10,9 @@ $$
 S = (r, F)
 $$
 
-where $r \in \mathbb{N}$ is a revision and $F$ is a finite collection of named facts. Each fact carries an epistemic status: observed, inferred, or unknown.
+where $r \in \mathbb{N}$ is a revision and $F$ is an ordered history of named fact updates. Each fact carries an epistemic status: observed, inferred, or unknown. The latest update for a statement determines its current status.
 
-A statement $p$ is strictly established in $S$ only if an observed fact for $p$ is present. Inferred and unknown facts remain useful information, but they do not satisfy strict evidence-backed conditions.
+A statement $p$ is strictly established in $S$ only if its latest status is observed. Inferred and unknown facts remain useful information, but they do not satisfy strict evidence-backed conditions.
 
 ## Goal
 
@@ -22,7 +22,7 @@ $$
 G = \{p_1, p_2, \ldots, p_n\}.
 $$
 
-The initial satisfaction predicate is
+Strict satisfaction is
 
 $$
 \operatorname{Satisfied}(G,S)
@@ -30,33 +30,52 @@ $$
 \forall p \in G,\; \operatorname{Observed}(p,S).
 $$
 
-The empty goal is satisfied by every state. Goal priorities, alternatives, soft constraints, and temporal conditions are intentionally not part of this first definition.
+Predictive satisfaction is a different predicate:
+
+$$
+\operatorname{PredictedSatisfied}(G,S)
+\iff
+\forall p \in G,\; \operatorname{Known}(p,S),
+$$
+
+where known means observed or inferred. Predictive satisfaction supports planning; it is not evidence of real-world goal achievement. The empty goal is satisfied by every state.
 
 ## Action and transition
 
-An action $a$ contains preconditions $P(a)$ and predicted effects $E(a)$. It is applicable when all preconditions are observed:
+An action $a$ contains preconditions $P(a)$ and predicted effects $E(a)$. In the initial model, a precondition is usable for further prediction when its latest status is observed or inferred:
 
 $$
 \operatorname{Applicable}(a,S)
 \iff
-\forall p \in P(a),\; \operatorname{Observed}(p,S).
+\forall p \in P(a),\; \operatorname{Known}(p,S).
 $$
 
-The initial deterministic prediction relation is
+The deterministic prediction function is
 
 $$
 T(S,a) =
 \begin{cases}
-(r+1, F \mathbin{+!!+} E(a)) & \text{if } \operatorname{Applicable}(a,S), \\
+(r+1, F \mathbin{+!!+} \operatorname{Predict}(E(a))) & \text{if } \operatorname{Applicable}(a,S), \\
 \bot & \text{otherwise.}
 \end{cases}
 $$
 
-Here $+\!\!+$ denotes collection append and $\bot$ denotes that the model rejects the action as inapplicable. The predicted effects retain their declared epistemic status; an inferred effect does not become observed merely because the transition function returned successfully.
+The prediction transform never promotes an effect to observed. An effect declared observed is downgraded to inferred because computing a prediction does not collect environmental evidence. The latest update wins, so a newer inferred or unknown fact supersedes an older observed value.
 
-## Reachability
+## Plans and reachability
 
-For a finite action sequence $\pi = [a_1,\ldots,a_k]$, model reachability asks whether repeated application of $T$ yields a state satisfying the goal. This is a statement about the model. It is not, by itself, a statement that the corresponding real-world actions can be executed successfully.
+A plan is a finite ordered sequence of actions, $\pi=[a_1,\ldots,a_n]$. Its model execution is the repeated application of $T$. It is reachable when every transition in the sequence is defined.
+
+For the inductive Lean relation $\operatorname{Reaches}(S,\pi,S')$, the initial theorem establishes:
+
+$$
+\operatorname{Reaches}(S,\pi,S')
+\Rightarrow
+\operatorname{revision}(S') =
+\operatorname{revision}(S)+|\pi|.
+$$
+
+This is a structural property of the abstract model. It does not establish that external execution succeeds, nor that a plan is optimal or complete.
 
 ## Verification levels
 
@@ -65,9 +84,10 @@ Keep at least these claims distinct:
 1. **Model property:** a theorem about the abstract transition system.
 2. **Implementation property:** a test or proof about a concrete program.
 3. **Environment observation:** evidence that an external operation had a particular result.
-4. **Goal satisfaction:** evidence that the specified goal conditions hold in the observed state.
+4. **Strict goal satisfaction:** every goal condition is observed in the current state.
+5. **Predicted reachability:** the model predicts a plan ending in a state where every goal condition is known.
 
-The initial Lean development proves only small abstract properties. It does not yet prove that the Rust implementation refines the Lean model, nor that arbitrary external operations are correct.
+The Lean theorem does not yet prove that the Rust implementation refines the Lean model. That correspondence remains a separate research task.
 
 ## Research questions
 

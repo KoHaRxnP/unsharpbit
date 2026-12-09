@@ -14,22 +14,25 @@ Unsharpbit treats intelligent work as a goal-directed process over states:
 
 The loop is a research architecture, not a claim that these stages must always be separate processes or services.
 
-## Prediction is not execution
+## Prediction, reachability, and execution
 
-A transition model answers a counterfactual question: "If this action were applied under these assumptions, what state would follow?" Execution attempts to change an external environment. Observation records what actually happened. The model must not silently promote a predicted effect into an observed fact.
+A transition model answers a counterfactual question: "If this action were applied under these assumptions, what state would follow?" A plan is an ordered sequence of such model transitions. Model reachability says that the sequence is internally applicable and that its predicted final state meets a predictive goal predicate.
 
-The initial Rust core exposes `predict_transition`, a pure state transformation. It does not perform I/O and does not claim that an action was executed.
+Execution attempts to change an external environment. Observation records what actually happened. A prediction never becomes an observation merely because the model computed it. Strict goal satisfaction therefore requires observed facts, while predicted goal satisfaction accepts observed or inferred facts and must be labeled as a prediction.
 
 ## Initial operational model
 
-The first implementation uses:
+The current core uses:
 
-- finite lists of mandatory goal conditions;
-- finite state facts with observed, inferred, or unknown status;
-- actions with observed-fact preconditions and predicted effects;
-- monotonically increasing state revisions for successful predicted transitions.
+- finite mandatory goal conditions;
+- state facts with observed, inferred, or unknown status;
+- latest-update-wins semantics for repeated statements;
+- actions with preconditions requiring known (observed or inferred) facts;
+- predicted effects that cannot promote themselves to observed;
+- finite plans evaluated sequentially, with an indexed error when a step is inapplicable;
+- monotonically increasing revisions for successful predicted transitions.
 
-This model is intentionally restrictive. Partial observability, uncertain transitions, action costs, concurrent actions, and goal priorities are future research topics.
+This model is intentionally restrictive. Partial observability, uncertain transitions, action costs, concurrency, and goal priorities remain future research topics.
 
 ## Language boundary
 

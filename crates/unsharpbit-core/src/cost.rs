@@ -827,6 +827,17 @@ mod tests {
             labels.get(&other).and_then(|items| items.get(&3usize)),
             Some(&1)
         );
+
+        let mut fully_dominated = BTreeMap::from([
+            (
+                state.clone(),
+                BTreeMap::from([(2usize, 5u64), (3usize, 7u64)]),
+            ),
+            (other.clone(), BTreeMap::from([(3usize, 1u64)])),
+        ]);
+        remove_dominated_labels(&mut fully_dominated, &state, 1, 4);
+        assert!(!fully_dominated.contains_key(&state));
+        assert!(fully_dominated.contains_key(&other));
     }
 
     #[test]

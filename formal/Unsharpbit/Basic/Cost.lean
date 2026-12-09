@@ -36,14 +36,14 @@ inductive CostedReaches : State → List CostedAction → State → Prop where
       CostedReaches initial (item :: rest) final
 
 
-/-- Append a reachable suffix to a reachable prefix. -/
+/-- Append a reachable suffix to a reachable leadingPath. -/
 theorem costedReaches_append
     {initial middle final : State}
-    {prefix suffix : List CostedAction}
-    (prefixReach : CostedReaches initial prefix middle)
+    {leadingPath suffix : List CostedAction}
+    (leadingPathReach : CostedReaches initial leadingPath middle)
     (suffixReach : CostedReaches middle suffix final) :
-    CostedReaches initial (prefix ++ suffix) final := by
-  induction prefixReach with
+    CostedReaches initial (leadingPath ++ suffix) final := by
+  induction leadingPathReach with
   | nil state => simpa using suffixReach
   | @cons initial intermediate middle item rest step tail ih =>
       exact CostedReaches.cons step (ih suffixReach)

@@ -2,7 +2,9 @@
 
 ## Environment and method
 
-The results below were emitted by the GitHub Actions run for commit `1234295deec4070015361bfe2572fe7836b6e223`. The harness executes 200 iterations per algorithm and scenario and reports average elapsed nanoseconds per search. These are measurements from one hosted CI runner, not portable performance guarantees.
+The initial results below were emitted by the GitHub Actions run for commit `1234295deec4070015361bfe2572fe7836b6e223`. A follow-up run for commit `f02ed38e4e1532291bd67fc47a730b5bb1ec6849` includes an additional 256-dead-end workload.
+
+The harness executes 200 iterations per algorithm and scenario and reports average elapsed nanoseconds per search. These are measurements from individual hosted CI runs, not portable performance guarantees. The runner environment is not controlled tightly enough to interpret small timing differences as stable improvements.
 
 Command:
 
@@ -10,7 +12,7 @@ Command:
 cargo bench -p unsharpbit-core --bench search_comparison
 ```
 
-## Results
+## Initial results
 
 | Scenario | Algorithm | Average ns | Expanded states | Plan actions | Total cost | Guarantee |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -21,12 +23,31 @@ cargo bench -p unsharpbit-core --bench search_comparison
 | shortest-vs-cheapest | Uniform-cost | 1,968 | 2 | 2 | 2 | minimum-cost |
 | shortest-vs-cheapest | A* | 1,706 | 2 | 2 | 2 | conditional-on-admissibility |
 
-## Interpretation
+## Follow-up results
 
-- In the dead-end-heavy fixture, A* expanded 2 states compared with 34 for both BFS and uniform-cost search, and returned the same cost-2 plan.
+The follow-up run uses the same 200-iteration harness and adds `large-dead-end-256`.
+
+| Scenario | Algorithm | Average ns | Expanded states | Plan actions | Total cost | Guarantee |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| dead-end-heavy | BFS | 22,982 | 34 | 2 | 2 | minimum-action-count |
+| dead-end-heavy | Uniform-cost | 30,549 | 34 | 2 | 2 | minimum-cost |
+| dead-end-heavy | A* | 15,038 | 2 | 2 | 2 | conditional-on-admissibility |
+| large-dead-end-256 | BFS | 845,371 | 258 | 2 | 2 | minimum-action-count |
+| large-dead-end-256 | Uniform-cost | 1,195,376 | 258 | 2 | 2 | minimum-cost |
+| large-dead-end-256 | A* | 278,009 | 2 | 2 | 2 | conditional-on-admissibility |
+| shortest-vs-cheapest | BFS | 496 | 1 | 1 | 20 | minimum-action-count |
+| shortest-vs-cheapest | Uniform-cost | 1,311 | 2 | 2 | 2 | minimum-cost |
+| shortest-vs-cheapest | A* | 1,220 | 2 | 2 | 2 | conditional-on-admissibility |
+
+## Interpretation and limitations
+
+- In both dead-end workloads, A* expanded 2 states while BFS and uniform-cost search expanded every reachable dead-end state plus the initial state. All three returned the same cost-2 plan.
+- The 256-dead-end workload required 258 expansions for BFS and UCS, versus 2 for A*. The measured average times were about 0.85 ms, 1.20 ms, and 0.28 ms respectively on this CI run.
 - In the shortest-vs-cheapest fixture, BFS intentionally selected the one-action cost-20 plan. UCS and A* selected the two-action cost-2 plan. This confirms that the algorithms optimize different objectives.
-- Runtime is not proportional only to expanded states. UCS was slower than BFS in these small fixtures because priority-queue and cost-label bookkeeping add overhead.
-- These fixtures are deliberately small and deterministic. They do not establish scaling behavior or memory efficiency. Larger generated graphs, memory measurements, and repeated runs across environments remain necessary.
+- Runtime is not proportional only to expanded states. Priority-queue and cost-label bookkeeping add overhead, and one CI timing sample is not sufficient for a robust complexity or performance claim.
+- The larger fixture exercises search bookkeeping as the action catalogue and discovered-state set grow. It does not isolate dominance overhead against a no-dominance baseline.
+- The harness reports elapsed time and expansions, not allocator-level memory. Memory use, retained-node counts, and dominance-specific label statistics remain unmeasured.
+- These deterministic fixtures are regression workloads, not representative large application graphs. Repeated runs across controlled environments and broader graph families remain necessary.
 
 ## Reproducibility
 

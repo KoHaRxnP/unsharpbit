@@ -1,0 +1,128 @@
+use std::collections::BTreeMap;
+use std::hint::black_box;
+use std::time::Instant;
+
+use unsharpbit_core::FactStatus;
+
+type StateKey = Vec<(String, FactStatus)>;
+type FlatLabels = BTreeMap<(StateKey, usize), u64>;
+type IndexedLabels = BTreeMap<StateKey, BTreeMap<usize, u64>>;
+
+const LOOKUPS: usize = 64;
+const REPEATS: usize = 3;
+
+fn build_labels(
+    state_count: usize,
+    labels_per_state: usize,
+) -> (FlatLabels, IndexedLabels, StateKey) {
+    let mut flat = FlatLabels::new();
+    let mut indexed = IndexedLabels::new();
+    let mut last_state = Vec::new();
+
+    for state_index in 0..state_count {
+        let state = vec![(
+            format!("synthetic-state-{state_index:08}"),
+            FactStatus::Inferred,
+        )];
+        let mut state_labels = BTreeMap::new();
+
+        // Increasing depth with decreasing cost creates a Pareto frontier:
+        // no label dominates another label in the same state bucket.
+        for depth in 0..labels_per_state {
+            let cost = (labels_per_state - depth) as u64;
+            flat.insert((state.clone(), depth), cost);
+            state_labels.insert(depth, cost);
+        }
+
+        indexed.insert(state.clone(), state_labels);
+        last_state = state;
+    }
+
+    (flat, indexed, last_state)
+}
+
+fn flat_has_dominator(
+    labels: &FlatLabels,
+    state: &[(String, FactStatus)],
+    depth: usize,
+    cost: u64,
+) -> bool {
+    labels.iter().any(|((known_state, known_depth), known_cost)| {
+        known_state.as_slice() == state && *known_depth <= depth && *known_cost <= cost
+    })
+}
+
+fn indexed_has_dominator(
+    labels: &IndexedLabels,
+    state: &[(String, FactStatus)],
+    depth: usize,
+    cost: u64,
+) -> bool {
+    labels.get(state).is_some_and(|state_labels| {
+        state_labels
+            .range(..=depth)
+            .any(|(_, known_cost)| *known_cost <= cost)
+    })
+}
+
+fn average_lookup_ns<F>(mut lookup: F) -> u128
+where
+    F: FnMut() -> bool,
+{
+    let started = Instant::now();
+    for _ in 0..LOOKUPS * REPEATS {
+        black_box(lookup());
+    }
+    started.elapsed().as_nanos() / (LOOKUPS * REPEATS) as u128
+}
+
+fn main() {
+    println!(
+        "states,labels_per_state,total_labels,lookups,flat_avg_ns,indexed_avg_ns,results_equal"
+    );
+
+    for state_count in [128, 1_024, 4_096] {
+        for labels_per_state in [1, 4, 16] {
+            let (flat, indexed, target_state) =
+                build_labels(state_count, labels_per_state);
+            let candidate_depth = labels_per_state;
+            let candidate_cost = 0;
+
+            let flat_result =
+                flat_has_dominator(&flat, &target_state, candidate_depth, candidate_cost);
+            let indexed_result = indexed_has_dominator(
+                &indexed,
+                &target_state,
+                candidate_depth,
+                candidate_cost,
+            );
+            assert_eq!(
+                flat_result, indexed_result,
+                "flat and indexed implementations must agree"
+            );
+
+            let flat_avg = average_lookup_ns(|| {
+                flat_has_dominator(
+                    black_box(&flat),
+                    black_box(&target_state),
+                    candidate_depth,
+                    candidate_cost,
+                )
+            });
+            let indexed_avg = average_lookup_ns(|| {
+                indexed_has_dominator(
+                    black_box(&indexed),
+                    black_box(&target_state),
+                    candidate_depth,
+                    candidate_cost,
+                )
+            });
+
+            println!(
+                "{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},{flat_result}",
+                state_count * labels_per_state,
+                LOOKUPS * REPEATS,
+            );
+        }
+    }
+}

@@ -77,25 +77,14 @@ theorem costedBisimulation_preserves_reaches
       obtain ⟨rightFinal, rightTail, relatedFinal⟩ := ih relatedIntermediate
       exact ⟨rightFinal, CostedReaches.cons rightStep rightTail, relatedFinal⟩
 
-/--
-Bisimilar final states agree on the predictive goal predicate. Since the
-mirrored path uses the identical costed action list, its depth and cost are
-also identical.
--/
-theorem costedBisimulation_preserves_goal_and_metrics
+/-- Bisimilar states agree on the predictive goal predicate. -/
+theorem costedBisimulation_preserves_goal
     (goal : Goal) (relation : State → State → Prop)
     (bisimulation : goalRespectingCostedBisimulation goal relation)
-    {left right final leftFinal rightFinal : State}
-    {actions : List CostedAction}
-    (related : relation left right)
-    (leftReaches : CostedReaches left actions leftFinal)
-    (rightReaches : CostedReaches right actions rightFinal)
-    (finalRelated : relation leftFinal rightFinal) :
-    goalPredictedSatisfied goal leftFinal = goalPredictedSatisfied goal rightFinal ∧
-      planCost actions = planCost actions ∧
-      actions.length = actions.length := by
-  exact ⟨(bisimulation finalRelated).1, rfl, rfl⟩
-
+    {left right : State}
+    (related : relation left right) :
+    goalPredictedSatisfied goal left = goalPredictedSatisfied goal right :=
+  (bisimulation related).1
 /-- Append a reachable suffix to a reachable leadingPath. -/
 theorem costedReaches_append
     {initial middle final : State}

@@ -39,6 +39,18 @@ The follow-up run uses the same 200-iteration harness and adds `large-dead-end-2
 | shortest-vs-cheapest | Uniform-cost | 1,311 | 2 | 2 | 2 | minimum-cost |
 | shortest-vs-cheapest | A* | 1,220 | 2 | 2 | 2 | conditional-on-admissibility |
 
+## State-indexed label follow-up
+
+A further CI run for commit `413b1a9d35cb66132c7807dff38927928256b2ef` exercised the state-indexed Pareto-label implementation. Its 256-dead-end measurements were:
+
+| Algorithm | Average ns | Expanded states | Plan actions | Total cost |
+| --- | ---: | ---: | ---: | ---: |
+| BFS | 1,426,641 | 258 | 2 | 2 |
+| Uniform-cost | 1,569,591 | 258 | 2 | 2 |
+| A* | 154,769 | 2 | 2 | 2 |
+
+The previous 256-dead-end run measured 845,371 ns for BFS, 1,195,376 ns for UCS, and 278,009 ns for A*. The direction of these timing changes is inconsistent across algorithms, and the runs were not controlled or repeated on a pinned runner. They therefore do not demonstrate a speedup or slowdown from the data-structure change. The structural reason for the change is narrower: dominance checks now look up one normalized state's bucket rather than linearly scanning labels from every state. A controlled microbenchmark and memory measurements are still needed.
+
 ## Interpretation and limitations
 
 - In both dead-end workloads, A* expanded 2 states while BFS and uniform-cost search expanded every reachable dead-end state plus the initial state. All three returned the same cost-2 plan.

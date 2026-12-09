@@ -47,7 +47,7 @@ theorem reaches_revision
       calc
         final.revision = intermediate.revision + actions.length := ih
         _ = (initial.revision + 1) + actions.length := by rw [hstep]
-        _ = initial.revision + (1 + actions.length) := by simp [Nat.add_assoc]
+        _ = initial.revision + (1 + actions.length) := by rw [Nat.add_comm 1 actions.length]
 
 /-- The empty plan leaves the state unchanged. -/
 theorem empty_plan_reaches_self (state : State) :

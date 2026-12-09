@@ -142,7 +142,7 @@ Exit criteria:
 - [x] Differential-test UCS and zero-heuristic A* against bounded exhaustive enumeration on small graphs.
 - [ ] Investigate canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
 - [x] Expand generated differential tests across fact statuses, action preconditions/effects, zero-cost actions, and bounded paths (64 deterministic generated cases; depth bound 4).
-- [ ] Measure the effect of dominance on memory, expansions, and solution quality. A larger 256-dead-end benchmark workload has been added; memory measurement and comparative analysis remain open.
+- [ ] Measure the effect of dominance on memory, expansions, and solution quality. A larger 256-dead-end workload is in CI, and ADR 0005 records state-indexed label storage. Current single-run timings do not establish a stable speedup; allocator memory and a controlled before/after comparison remain open.
 
 Exit criteria:
 - Every reduction rule has a stated preservation condition.

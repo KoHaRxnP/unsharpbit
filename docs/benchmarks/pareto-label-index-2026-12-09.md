@@ -123,3 +123,24 @@ After increasing the generated differential suite to 256 scenarios with six acti
 | Remove dominated bucket | 470,223 | 3,254 | yes |
 
 The benchmark remains synthetic and hosted-runner timing varied between runs. The result-equivalence checks passed; no allocator-level memory or end-to-end search claim is made.
+
+## Frontier-mutation and payload-footprint follow-up
+
+The Rust test suite now includes `generated_pareto_frontier_mutations_match_reference_model`. It runs 256 deterministic seeds, each with 96 insert/query/prune operations across four normalized states. Each dominance query and resulting frontier is compared with a simple vector-based reference model. This tests the operational label-maintenance helpers over varied update orders; it is finite differential testing, not a proof for all label sequences.
+
+The benchmark also reports a structural payload estimate for the two map layouts. It includes owned state-key vector/string capacities, scalar depth/cost fields, and the per-state inner-map header in the indexed layout. It deliberately does **not** use a custom allocator because this repository forbids unsafe code in all targets.
+
+Latest CI run: [48287444484](https://github.com/KoHaRxnP/unsharpbit/actions/runs/48287444484), commit `f097d8829429c584c3faf54a2207236ebb37c6c7`.
+
+Largest workload (4,096 states, 16 labels/state, 65,536 labels):
+
+| Measurement | Flat | State-indexed |
+| --- | ---: | ---: |
+| Negative lookup average | 559,395 ns | 180 ns |
+| Positive lookup average | 551,991 ns | 155 ns |
+| Remove dominated bucket average | 720,693 ns | 3,116 ns |
+| Estimated logical payload | 6,291,456 bytes | 1,507,328 bytes |
+
+The payload estimate is **not** allocator-level memory or resident memory. It excludes BTreeMap node storage, allocator metadata, alignment/padding outside the counted Rust values, and fragmentation. In particular, it does not account for the different number and shape of tree nodes in the flat and nested layouts. Treat it as a transparent accounting of selected owned payload fields, not as a complete memory comparison.
+
+The latest benchmark run after the payload row was added is [48287444484](https://github.com/KoHaRxnP/unsharpbit/actions/runs/48287444484). The final output label for the payload row is `estimated`, not an equivalence assertion. Lookup and removal rows continue to assert equal results.

@@ -69,40 +69,48 @@ struct Node {
     depth: usize,
 }
 
-type CostLabelKey = (Vec<(String, FactStatus)>, usize);
+type CostLabels = BTreeMap<Vec<(String, FactStatus)>, BTreeMap<usize, u64>>;
 
 fn has_label_at_or_shallower_depth(
-    labels: &BTreeMap<CostLabelKey, u64>,
+    labels: &CostLabels,
     state: &[(String, FactStatus)],
     depth: usize,
 ) -> bool {
-    labels.iter().any(|((known_state, known_depth), _)| {
-        known_state.as_slice() == state && *known_depth <= depth
-    })
+    labels
+        .get(state)
+        .is_some_and(|state_labels| state_labels.range(..=depth).next().is_some())
 }
 
 fn has_dominating_label(
-    labels: &BTreeMap<CostLabelKey, u64>,
+    labels: &CostLabels,
     state: &[(String, FactStatus)],
     depth: usize,
     cost: u64,
 ) -> bool {
-    labels
-        .iter()
-        .any(|((known_state, known_depth), known_cost)| {
-            known_state.as_slice() == state && *known_depth <= depth && *known_cost <= cost
-        })
+    labels.get(state).is_some_and(|state_labels| {
+        state_labels
+            .range(..=depth)
+            .any(|(_, known_cost)| *known_cost <= cost)
+    })
 }
 
 fn remove_dominated_labels(
-    labels: &mut BTreeMap<CostLabelKey, u64>,
+    labels: &mut CostLabels,
     state: &[(String, FactStatus)],
     depth: usize,
     cost: u64,
 ) {
-    labels.retain(|(known_state, known_depth), known_cost| {
-        known_state.as_slice() != state || *known_depth < depth || *known_cost < cost
-    });
+    let remove_state = if let Some(state_labels) = labels.get_mut(state) {
+        state_labels.retain(|known_depth, known_cost| {
+            *known_depth < depth || *known_cost < cost
+        });
+        state_labels.is_empty()
+    } else {
+        false
+    };
+    if remove_state {
+        labels.remove(state);
+    }
 }
 
 /// Find a minimum-cost plan with Dijkstra's uniform-cost search.
@@ -128,14 +136,18 @@ pub fn uniform_cost_search(
     }];
     let mut frontier = BinaryHeap::from([Reverse((0u64, 0usize, 0usize))]);
     let mut next_sequence = 1usize;
-    let mut best_cost = BTreeMap::from([((state_key(initial), 0usize), 0u64)]);
+    let mut best_cost = BTreeMap::from([(state_key(initial), BTreeMap::from([(0usize, 0u64)]))]);
     let mut expanded_states = 0usize;
     let mut depth_limited_states = 0usize;
 
     while let Some(Reverse((queued_cost, _, node_index))) = frontier.pop() {
         let state = nodes[node_index].state.clone();
         let depth = nodes[node_index].depth;
-        if best_cost.get(&(state_key(&state), depth)) != Some(&queued_cost) {
+        if best_cost
+            .get(&state_key(&state))
+            .and_then(|state_labels| state_labels.get(&depth))
+            != Some(&queued_cost)
+        {
             continue;
         }
         if goal.is_predicted_satisfied_by(&state) {
@@ -236,7 +248,7 @@ pub fn uniform_cost_search(
                 continue;
             }
             remove_dominated_labels(&mut best_cost, &key, next_depth, candidate);
-            best_cost.insert((key, next_depth), candidate);
+            best_cost.entry(key).or_default().insert(next_depth, candidate);
             let next_index = nodes.len();
             nodes.push(Node {
                 state: next,
@@ -360,7 +372,7 @@ pub fn a_star_search<H: Heuristic>(
     }];
     let mut frontier = BinaryHeap::from([Reverse((initial_f, 0usize, 0usize))]);
     let mut next_sequence = 1usize;
-    let mut best_cost = BTreeMap::from([((state_key(initial), 0usize), 0u64)]);
+    let mut best_cost = BTreeMap::from([(state_key(initial), BTreeMap::from([(0usize, 0u64)]))]);
     let mut expanded_states = 0usize;
     let mut depth_limited_states = 0usize;
 
@@ -372,7 +384,11 @@ pub fn a_star_search<H: Heuristic>(
         // A node is stale when a cheaper path to the same state at the same
         // depth has since been discovered. The immutable node arena keeps
         // parent chains valid when labels are reopened.
-        if best_cost.get(&(state_key(&state), depth)) != Some(&queued_cost) {
+        if best_cost
+            .get(&state_key(&state))
+            .and_then(|state_labels| state_labels.get(&depth))
+            != Some(&queued_cost)
+        {
             continue;
         }
         if goal.is_predicted_satisfied_by(&state) {
@@ -486,7 +502,7 @@ pub fn a_star_search<H: Heuristic>(
                 },
             )?;
             remove_dominated_labels(&mut best_cost, &key, next_depth, candidate);
-            best_cost.insert((key, next_depth), candidate);
+            best_cost.entry(key).or_default().insert(next_depth, candidate);
             let next_index = nodes.len();
             nodes.push(AStarNode {
                 state: next,

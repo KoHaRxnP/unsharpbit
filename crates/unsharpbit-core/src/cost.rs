@@ -709,25 +709,30 @@ mod tests {
         let initial = {
             let mut state = State::new();
             state.record(Fact::observed("x"));
+            state.record(Fact::new("route", FactStatus::Unknown));
             state
         };
         let actions = [
             CostedAction::new(
-                Action::new("to-a", std::iter::empty::<String>(), [Fact::inferred("x")]),
+                Action::new(
+                    "to-a",
+                    std::iter::empty::<String>(),
+                    [Fact::inferred("x"), Fact::inferred("route")],
+                ),
                 3,
             ),
             CostedAction::new(
                 Action::new(
                     "to-b",
                     std::iter::empty::<String>(),
-                    [Fact::new("x", FactStatus::Unknown)],
+                    [Fact::new("x", FactStatus::Unknown), Fact::inferred("route")],
                 ),
                 1,
             ),
             CostedAction::new(
                 Action::new(
                     "normalize",
-                    std::iter::empty::<String>(),
+                    ["route"],
                     [Fact::inferred("x"), Fact::inferred("ready")],
                 ),
                 1,

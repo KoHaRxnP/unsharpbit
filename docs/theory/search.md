@@ -70,3 +70,5 @@ Lean 4 formalizes this as `pareto_dominance_preserves_suffix`: given two costed 
 This rule does not identify two states as equal. It compares alternative path labels that arrive at the same normalized fact/status state. Revision is omitted because it does not affect action preconditions or goal predicates in the current model.
 
 The theorem concerns the abstract Lean transition model. It does not prove that the Rust map keys, label maintenance, or queue implementation refine that model. Rust tests cover the operational dominance predicate and representative depth-bound behavior.
+
+A bounded exhaustive enumerator is used as a differential test oracle on small deterministic fixtures. The tests compare its minimum cost with both UCS and zero-heuristic A*, including a zero-cost cycle, a depth-limited shallow alternative, and converging routes. This validates selected bounded cases; it is not an exhaustive proof over all possible transition systems.

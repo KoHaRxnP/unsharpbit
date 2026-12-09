@@ -36,6 +36,66 @@ inductive CostedReaches : State → List CostedAction → State → Prop where
       CostedReaches initial (item :: rest) final
 
 
+/--
+A goal-respecting, action- and cost-preserving bisimulation candidate.
+
+Related states agree on goal satisfaction. Every transition from either state
+has a matching transition from the other under the same costed action, and the
+successor states remain related.
+-/
+def goalRespectingCostedBisimulation
+    (goal : Goal) (relation : State → State → Prop) : Prop :=
+  ∀ {left right}, relation left right →
+    goalPredictedSatisfied goal left = goalPredictedSatisfied goal right ∧
+      (∀ (item : CostedAction) (leftNext : State),
+        predictTransition left item.action = some leftNext →
+          ∃ rightNext, predictTransition right item.action = some rightNext ∧
+            relation leftNext rightNext) ∧
+      (∀ (item : CostedAction) (rightNext : State),
+        predictTransition right item.action = some rightNext →
+          ∃ leftNext, predictTransition left item.action = some leftNext ∧
+            relation leftNext rightNext)
+
+/--
+A goal-respecting costed bisimulation can mirror every finite path using the
+same costed action sequence, leaving the final states related.
+-/
+theorem costedBisimulation_preserves_reaches
+    (goal : Goal) (relation : State → State → Prop)
+    (bisimulation : goalRespectingCostedBisimulation goal relation)
+    {left right final : State} {actions : List CostedAction}
+    (related : relation left right)
+    (reaches : CostedReaches left actions final) :
+    ∃ rightFinal, CostedReaches right actions rightFinal ∧
+      relation final rightFinal := by
+  induction reaches generalizing right with
+  | nil state =>
+      exact ⟨right, CostedReaches.nil right, related⟩
+  | @cons initial intermediate final item rest step tail ih =>
+      obtain ⟨rightIntermediate, rightStep, relatedIntermediate⟩ :=
+        (bisimulation related).2.1 item intermediate step
+      obtain ⟨rightFinal, rightTail, relatedFinal⟩ := ih relatedIntermediate
+      exact ⟨rightFinal, CostedReaches.cons rightStep rightTail, relatedFinal⟩
+
+/--
+Bisimilar final states agree on the predictive goal predicate. Since the
+mirrored path uses the identical costed action list, its depth and cost are
+also identical.
+-/
+theorem costedBisimulation_preserves_goal_and_metrics
+    (goal : Goal) (relation : State → State → Prop)
+    (bisimulation : goalRespectingCostedBisimulation goal relation)
+    {left right final leftFinal rightFinal : State}
+    {actions : List CostedAction}
+    (related : relation left right)
+    (leftReaches : CostedReaches left actions leftFinal)
+    (rightReaches : CostedReaches right actions rightFinal)
+    (finalRelated : relation leftFinal rightFinal) :
+    goalPredictedSatisfied goal leftFinal = goalPredictedSatisfied goal rightFinal ∧
+      planCost actions = planCost actions ∧
+      actions.length = actions.length := by
+  exact ⟨(bisimulation finalRelated).1, rfl, rfl⟩
+
 /-- Append a reachable suffix to a reachable leadingPath. -/
 theorem costedReaches_append
     {initial middle final : State}

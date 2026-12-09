@@ -142,7 +142,8 @@ Exit criteria:
 - [x] Differential-test UCS and zero-heuristic A* against bounded exhaustive enumeration on small graphs.
 - [ ] Investigate canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
 - [x] Expand generated differential tests across fact statuses, action preconditions/effects, zero-cost actions, and bounded paths (64 deterministic generated cases; depth bound 4).
-- [ ] Measure the effect of dominance on memory, expansions, and solution quality. A larger 256-dead-end workload is in CI, and ADR 0005 records state-indexed label storage. Current single-run timings do not establish a stable speedup; allocator memory and a controlled before/after comparison remain open.
+- [x] Add an isolated flat-versus-state-indexed dominance lookup microbenchmark with identical synthetic labels and result-equivalence checks. On the 65,536-label negative-lookup case, the hosted CI run measured 606,409 ns for flat scanning and 215 ns for indexed lookup.
+- [ ] Measure allocator memory and end-to-end search effects on expansions and solution quality. The microbenchmark duplicates private predicates and is a single-run, deliberately negative-lookup workload; it is not an end-to-end or memory result.
 
 Exit criteria:
 - Every reduction rule has a stated preservation condition.

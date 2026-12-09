@@ -47,7 +47,7 @@ def heuristicAdmissible (heuristic : Heuristic) (goal : Goal) : Prop :=
 
 /-- Consistency: heuristic estimates obey the triangle inequality on every modeled edge. -/
 def heuristicConsistent (heuristic : Heuristic) (goal : Goal) : Prop :=
-  ∀ state item next,
+  ∀ (state : State) (item : CostedAction) (next : State),
     predictTransition state item.action = some next →
     heuristic state goal ≤ item.cost + heuristic next goal
 

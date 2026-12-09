@@ -694,7 +694,10 @@ mod tests {
             panic!("expected plan");
         };
         assert_eq!(found.total_cost, 12);
-        assert_eq!(found.optimality, OptimalityStatus::ConditionalOnAdmissibility);
+        assert_eq!(
+            found.optimality,
+            OptimalityStatus::ConditionalOnAdmissibility
+        );
         assert_eq!(
             found
                 .plan
@@ -742,7 +745,11 @@ mod tests {
         initial.record(Fact::new("ready", FactStatus::Unknown));
         let actions = [
             CostedAction::new(
-                Action::new("direct", [], [Fact::inferred("ready"), Fact::inferred("mid")]),
+                Action::new(
+                    "direct",
+                    std::iter::empty::<String>(),
+                    [Fact::inferred("ready"), Fact::inferred("mid")],
+                ),
                 3,
             ),
             weighted("prepare", &[], "ready", 0),
@@ -755,7 +762,10 @@ mod tests {
             &actions,
             &|_: &State, _: &Goal| 0,
             HeuristicAssumption::Admissible,
-            SearchLimits { max_expansions: 20, max_depth: 2 },
+            SearchLimits {
+                max_expansions: 20,
+                max_depth: 2,
+            },
         )
         .unwrap();
         let AStarSearchOutcome::Found(found) = result else {

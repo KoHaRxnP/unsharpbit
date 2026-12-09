@@ -312,7 +312,6 @@ pub enum SearchError {
 
 #[derive(Clone, Debug)]
 struct SearchNode {
-    state: State,
     parent: Option<(usize, usize)>,
     depth: usize,
 }
@@ -339,17 +338,17 @@ pub fn breadth_first_search(
     limits: SearchLimits,
 ) -> Result<SearchOutcome, SearchError> {
     let mut nodes = vec![SearchNode {
-        state: initial.clone(),
         parent: None,
         depth: 0,
     }];
-    let mut frontier = VecDeque::from([0usize]);
+    // Keep full states only in the frontier. Expanded states can be dropped;
+    // the node arena retains only compact path-reconstruction metadata.
+    let mut frontier = VecDeque::from([(0usize, initial.clone())]);
     let mut visited = BTreeSet::from([state_key(initial)]);
     let mut expanded_states = 0;
     let mut depth_limited_states = 0;
 
-    while let Some(node_index) = frontier.pop_front() {
-        let state = nodes[node_index].state.clone();
+    while let Some((node_index, state)) = frontier.pop_front() {
         let depth = nodes[node_index].depth;
 
         if goal.is_predicted_satisfied_by(&state) {
@@ -423,11 +422,10 @@ pub fn breadth_first_search(
 
             let next_index = nodes.len();
             nodes.push(SearchNode {
-                state: next,
                 parent: Some((node_index, action_index)),
                 depth: depth + 1,
             });
-            frontier.push_back(next_index);
+            frontier.push_back((next_index, next));
         }
     }
 

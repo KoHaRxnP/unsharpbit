@@ -22,6 +22,8 @@ jobs:
       - run: cargo test --workspace
       - name: Compare search strategies
         run: cargo bench -p unsharpbit-core --bench search_comparison
+      - name: Compare Pareto label indexes
+        run: cargo bench -p unsharpbit-core --bench pareto_label_index
 
   lean:
     name: Lean 4

@@ -133,10 +133,7 @@ pub enum TransitionError {
 ///
 /// This pure function does not execute the action in an external environment.
 /// Its output is a model prediction and must not be confused with observation.
-pub fn predict_transition(
-    state: &State,
-    action: &Action,
-) -> Result<State, TransitionError> {
+pub fn predict_transition(state: &State, action: &Action) -> Result<State, TransitionError> {
     for precondition in &action.preconditions {
         if !state.has_observed(precondition) {
             return Err(TransitionError::UnsatisfiedPrecondition(
@@ -153,8 +150,7 @@ pub fn predict_transition(
     let mut next = state.clone();
     next.revision = revision;
     for effect in &action.effects {
-        next.facts
-            .insert(effect.statement.clone(), effect.status);
+        next.facts.insert(effect.statement.clone(), effect.status);
     }
 
     Ok(next)

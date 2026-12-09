@@ -144,3 +144,18 @@ Largest workload (4,096 states, 16 labels/state, 65,536 labels):
 The payload estimate is **not** allocator-level memory or resident memory. It excludes BTreeMap node storage, allocator metadata, alignment/padding outside the counted Rust values, and fragmentation. In particular, it does not account for the different number and shape of tree nodes in the flat and nested layouts. Treat it as a transparent accounting of selected owned payload fields, not as a complete memory comparison.
 
 The latest benchmark run after the payload row was added is [48287444484](https://github.com/KoHaRxnP/unsharpbit/actions/runs/48287444484). The final output label for the payload row is `estimated`, not an equivalence assertion. Lookup and removal rows continue to assert equal results.
+
+## Final rerun with explicit estimate labeling
+
+GitHub Actions run: [48288114832](https://github.com/KoHaRxnP/unsharpbit/actions/runs/48288114832), commit `e1652549ac1ea3b39711a7c7c36138d392408866`.
+
+The CSV now labels the payload row as `estimated`, rather than presenting it as a boolean equivalence check. The largest workload measured:
+
+| Measurement | Flat | State-indexed |
+| --- | ---: | ---: |
+| Negative lookup average | 582,655 ns | 140 ns |
+| Positive lookup average | 543,376 ns | 128 ns |
+| Remove dominated bucket average | 494,429 ns | 3,168 ns |
+| Estimated logical payload | 6,291,456 bytes | 1,507,328 bytes |
+
+All lookup and removal equivalence assertions passed. The payload estimate is unchanged because it is derived from the same deterministic fixture. The measurements are from one hosted CI run and do not establish stable speedups or full memory usage.

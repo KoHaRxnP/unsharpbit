@@ -816,11 +816,14 @@ mod tests {
                 let cost = ((seed * 13 + operation * 7) % 19) as u64;
                 let state = &states[state_index];
 
-                let expected_dominator = reference.iter().any(
-                    |(known_state, known_depth, known_cost)| {
-                        *known_state == state_index && *known_depth <= depth && *known_cost <= cost
-                    },
-                );
+                let expected_dominator =
+                    reference
+                        .iter()
+                        .any(|(known_state, known_depth, known_cost)| {
+                            *known_state == state_index
+                                && *known_depth <= depth
+                                && *known_cost <= cost
+                        });
                 assert_eq!(
                     has_dominating_label(&indexed, state, depth, cost),
                     expected_dominator,

@@ -298,7 +298,11 @@ mod tests {
     #[test]
     fn inferred_preconditions_can_chain_predictions() {
         let state = State::new();
-        let first = Action::new("prepare", std::iter::empty::<String>(), [Fact::inferred("prepared")]);
+        let first = Action::new(
+            "prepare",
+            std::iter::empty::<String>(),
+            [Fact::inferred("prepared")],
+        );
         let second = Action::new("finish", ["prepared"], [Fact::inferred("finished")]);
         let plan = Plan::new([first, second]);
 
@@ -316,7 +320,11 @@ mod tests {
     fn predicted_effects_never_become_observed() {
         let mut state = State::new();
         state.record(Fact::observed("service healthy"));
-        let action = Action::new("restart service", std::iter::empty::<String>(), [Fact::observed("service healthy")]);
+        let action = Action::new(
+            "restart service",
+            std::iter::empty::<String>(),
+            [Fact::observed("service healthy")],
+        );
 
         let predicted = predict_transition(&state, &action).unwrap();
 
@@ -340,7 +348,11 @@ mod tests {
     fn plan_reports_the_first_inapplicable_action() {
         let state = State::new();
         let plan = Plan::new([
-            Action::new("first", std::iter::empty::<String>(), [Fact::inferred("ready")]),
+            Action::new(
+                "first",
+                std::iter::empty::<String>(),
+                [Fact::inferred("ready")],
+            ),
             Action::new("second", ["missing"], []),
         ]);
 

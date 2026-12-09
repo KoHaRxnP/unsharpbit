@@ -140,7 +140,8 @@ Exit criteria:
 - [x] Prove in Lean 4 that a dominating prefix preserves every shared goal-reaching suffix and does not increase total depth or cost.
 - [x] Test the dominance predicate and removal behavior, including shallower-but-costlier alternatives.
 - [x] Differential-test UCS and zero-heuristic A* against bounded exhaustive enumeration on small graphs.
-- [ ] Investigate canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
+- [x] Define a goal-respecting, cost-preserving bisimulation in Lean 4 and prove that it mirrors finite paths with the same costed action sequence while preserving predictive goal satisfaction.
+- [ ] Identify a concrete equivalence relation for the current Rust problem representation and prove that it satisfies the bisimulation conditions before implementing any quotient or symmetry reduction.
 - [x] Expand generated differential tests across fact statuses, action preconditions/effects, zero-cost actions, and bounded paths (256 deterministic generated cases with six-action catalogues; depth bound 4).
 - [x] Add an isolated flat-versus-state-indexed microbenchmark for positive/negative lookups and dominated-label removal, with result-equivalence checks. On the 65,536-label case, the latest recorded hosted CI run measured about 543–583 microseconds flat versus 128–140 ns indexed for lookup, and 494 microseconds flat versus 3.2 microseconds indexed for removal.
 - [x] Test broader Pareto-frontier mutation orders against a vector reference model (256 deterministic seeds × 96 operations across four states).
@@ -155,6 +156,7 @@ Exit criteria:
 #### M3.4 — Search assurance and implementation correspondence
 
 - Strengthen Lean 4 properties for reachability, search completeness, and optimality where tractable.
+- Connect the abstract state-bisimulation theorem to a concrete representation relation between Rust and Lean states.
 - Define a representation relation between Rust states and Lean states.
 - Work toward refinement proofs or a verified executable boundary.
 - Until such a proof exists, maintain differential tests and clearly label them as testing rather than formal verification.

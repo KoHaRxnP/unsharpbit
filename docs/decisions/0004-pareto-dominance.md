@@ -19,6 +19,6 @@ Lean 4 states this preservation argument in `pareto_dominance_preserves_suffix`.
 
 - Zero-cost cycles with no state progress do not produce unbounded duplicate labels.
 - A shallower but more expensive path is retained when it is not dominated.
-- The current implementation scans the label map to find dominance; this may become a performance bottleneck on larger state spaces and should be measured before optimizing the data structure.
+- The initial flat-map implementation scanned all retained labels. ADR 0005 supersedes that storage choice with a state-indexed map; its performance and memory trade-offs remain under measurement.
 - The theorem does not prove Rust-to-Lean refinement.
 - No canonicalization, symmetry reduction, or abstraction is introduced by this decision.

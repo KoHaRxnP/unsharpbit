@@ -250,11 +250,7 @@ pub fn predict_plan(state: &State, plan: &Plan) -> Result<PlanPrediction, PlanEr
 ///
 /// A true result is a model-level reachability result, not an observation of
 /// goal achievement in an external environment.
-pub fn plan_reaches_goal(
-    state: &State,
-    plan: &Plan,
-    goal: &Goal,
-) -> Result<bool, PlanError> {
+pub fn plan_reaches_goal(state: &State, plan: &Plan, goal: &Goal) -> Result<bool, PlanError> {
     let prediction = predict_plan(state, plan)?;
     Ok(goal.is_predicted_satisfied_by(&prediction.final_state))
 }
@@ -320,11 +316,7 @@ mod tests {
     fn predicted_effects_never_become_observed() {
         let mut state = State::new();
         state.record(Fact::observed("service healthy"));
-        let action = Action::new(
-            "restart service",
-            [],
-            [Fact::observed("service healthy")],
-        );
+        let action = Action::new("restart service", [], [Fact::observed("service healthy")]);
 
         let predicted = predict_transition(&state, &action).unwrap();
 

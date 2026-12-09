@@ -15,12 +15,7 @@ fn record_allocation(size: usize) {
     let live = LIVE_BYTES.fetch_add(size, Ordering::Relaxed) + size;
     let mut peak = PEAK_BYTES.load(Ordering::Relaxed);
     while live > peak {
-        match PEAK_BYTES.compare_exchange_weak(
-            peak,
-            live,
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        ) {
+        match PEAK_BYTES.compare_exchange_weak(peak, live, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => break,
             Err(observed) => peak = observed,
         }
@@ -49,12 +44,7 @@ unsafe impl GlobalAlloc for TrackingAllocator {
         LIVE_BYTES.fetch_sub(layout.size(), Ordering::Relaxed);
     }
 
-    unsafe fn realloc(
-        &self,
-        pointer: *mut u8,
-        layout: Layout,
-        new_size: usize,
-    ) -> *mut u8 {
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let new_pointer = unsafe { System.realloc(pointer, layout, new_size) };
         if !new_pointer.is_null() {
             if new_size >= layout.size() {
@@ -115,10 +105,7 @@ fn build_flat_labels(state_count: usize, labels_per_state: usize) -> FlatLabels 
             FactStatus::Inferred,
         )];
         for depth in 0..labels_per_state {
-            labels.insert(
-                (state.clone(), depth),
-                (labels_per_state - depth) as u64,
-            );
+            labels.insert((state.clone(), depth), (labels_per_state - depth) as u64);
         }
     }
     labels
@@ -140,7 +127,10 @@ fn build_indexed_labels(state_count: usize, labels_per_state: usize) -> IndexedL
     labels
 }
 
-fn measure_live_bytes<T>(build: impl FnOnce() -> T, count: impl FnOnce(&T) -> usize) -> (usize, usize) {
+fn measure_live_bytes<T>(
+    build: impl FnOnce() -> T,
+    count: impl FnOnce(&T) -> usize,
+) -> (usize, usize) {
     let baseline = LIVE_BYTES.load(Ordering::Relaxed);
     PEAK_BYTES.store(baseline, Ordering::Relaxed);
     let labels = build();

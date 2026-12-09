@@ -87,3 +87,25 @@ The benchmark now measures both positive and negative dominance queries. All 18 
 | positive | 4,096 | 16 | 65,536 | 369,827 | 128 |
 
 At 65,536 total labels, the flat lookup averaged about 369 microseconds, while the indexed lookup averaged 128–141 nanoseconds. This remains a synthetic, single-run microbenchmark; it does not establish end-to-end search speedup or memory use.
+
+## Removal-operation follow-up
+
+GitHub Actions run: [48285207100](https://github.com/KoHaRxnP/unsharpbit/actions/runs/48285207100), commit `b5acef733e5326045bbb91b30d3d47a95f5fa3de`.
+
+The harness now also measures removal of a candidate-dominated bucket. Each structure is cloned before timing, so the reported interval measures the removal operation rather than fixture cloning. There are three removal repetitions per scenario; this is a coarse microbenchmark.
+
+| States | Labels/state | Total labels | Flat remove avg (ns) | Indexed remove avg (ns) | Results equal |
+| ---: | ---: | ---: | ---: | ---: | :---: |
+| 128 | 1 | 128 | 1,302 | 671 | yes |
+| 128 | 4 | 512 | 4,197 | 674 | yes |
+| 128 | 16 | 2,048 | 15,295 | 1,285 | yes |
+| 1,024 | 1 | 1,024 | 8,061 | 661 | yes |
+| 1,024 | 4 | 4,096 | 25,935 | 888 | yes |
+| 1,024 | 16 | 16,384 | 105,444 | 1,419 | yes |
+| 4,096 | 1 | 4,096 | 25,634 | 768 | yes |
+| 4,096 | 4 | 16,384 | 96,788 | 1,266 | yes |
+| 4,096 | 16 | 65,536 | 541,226 | 2,221 | yes |
+
+At 65,536 total labels, removal averaged about 541 microseconds for the flat map and 2.2 microseconds for the indexed map. The benchmark asserts that both structures retain the same number of labels after removal.
+
+This removal case prunes all labels from the selected state bucket. It does not represent every possible Pareto-frontier mutation pattern, and the three repetitions are not sufficient for a stable performance claim.

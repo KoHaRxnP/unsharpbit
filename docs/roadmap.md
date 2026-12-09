@@ -1,0 +1,240 @@
+# Unsharpbit roadmap
+
+This roadmap describes the intended research and engineering sequence. It is a plan, not a claim that future capabilities are already implemented. Milestones have no calendar deadlines: progression is gated by explicit technical results rather than dates.
+
+## Project objective
+
+Unsharpbit investigates goal-oriented computation: a system represents a relevant world state, predicts the effects of actions, searches for a path toward a specified goal, executes selected actions, observes the environment, and verifies the resulting evidence.
+
+The core computational model must remain useful without requiring an LLM, Transformer, neural network, or external model. Such methods may be introduced later when experiments show that they solve a problem that the non-neural foundation cannot handle adequately.
+
+Rust is the operational implementation language. Lean 4 is used to define the mathematical model and prove properties about it. The two tracks should evolve together, while claims about their correspondence remain explicit.
+
+## Current status
+
+| Milestone | Status | Current result |
+| --- | --- | --- |
+| M0 — Foundation | Complete | Repository, Rust workspace, Lean 4 project, initial principles, architecture and theory documents, and CI are established. |
+| M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
+| M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
+| M3 — Finite-State Search | Baseline complete; research extensions ongoing | Bounded BFS finds minimum-action-count plans in the modeled finite state graph. It distinguishes exhaustion from resource limits and reconstructs paths using parent links. Lean 4 contains properties of the abstract reachability relation, but Rust BFS is not yet proven to refine that specification. |
+| M4 — Execution & Verification | Planned | No general external action executor or evidence-backed verification loop is implemented yet. |
+| M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
+| M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
+
+## Roadmap
+
+### M0 — Foundation
+
+**Goal:** establish the project's identity, development constraints, and formal/operational foundations.
+
+Work:
+- Define goal-oriented computation and the distinction between prediction, execution, observation, and verification.
+- Establish the Rust workspace and Lean 4 project.
+- Define repository guidance and CI checks.
+- Record architectural decisions and the initial mathematical vocabulary.
+
+Exit criteria:
+- Rust and Lean 4 build in CI.
+- The project principles and correctness boundaries are documented.
+- Formal definitions and executable code can evolve side by side.
+
+**Status:** complete.
+
+### M1 — Goal & State
+
+**Goal:** define what the system is trying to achieve and what it currently knows about the world.
+
+Work:
+- Represent goals as explicit conditions rather than unstructured text.
+- Represent state facts with epistemic status, including observed, inferred, and unknown.
+- Define strict goal satisfaction separately from predictive satisfaction.
+- Keep state updates deterministic and specify how newer information supersedes older information.
+
+Exit criteria:
+- Rust and Lean 4 both express the initial Goal and State model.
+- Tests and theorems cover the key satisfaction and fact-status distinctions.
+- Inferred or unknown facts cannot silently satisfy evidence-backed requirements.
+
+**Status:** complete for the initial finite model.
+
+### M2 — Transition System
+
+**Goal:** model how candidate actions change predicted state.
+
+Work:
+- Define actions, preconditions, effects, and deterministic predicted transitions.
+- Compose transitions into finite plans.
+- Define reachability and error behavior for inapplicable actions.
+- State and prove basic invariants, including revision growth and determinism.
+- Ensure prediction cannot manufacture observations.
+
+Exit criteria:
+- Rust can predict a sequence of applicable actions and report the first failed step.
+- Lean 4 defines the corresponding abstract transition and reachability relations.
+- The model distinguishes predicted effects from environmental observations.
+- Tests and theorems cover the documented transition properties.
+
+**Status:** complete for the initial deterministic model.
+
+### M3 — Finite-State Search
+
+**Goal:** find goal-reaching action sequences in a finite modeled state space, with explicit resource bounds and well-defined guarantees.
+
+#### M3.0 — Bounded breadth-first search
+
+- Implement BFS over the deterministic transition model.
+- Return a minimum-action-count plan when one is found.
+- Define deterministic tie-breaking through action catalogue order.
+- Distinguish Found, exhaustive NoPlan, and LimitReached.
+- Bound expansion count and plan depth.
+- Avoid revision-only cycles and reconstruct plans through parent links.
+
+Exit criteria:
+- Tests cover shortest-plan behavior, exhaustion, bounds, cycles, and initially satisfied goals.
+- Documentation states the exact scope of the BFS guarantees.
+- The Lean model's properties are not misrepresented as a proof of the Rust BFS implementation.
+
+**Status:** baseline complete.
+
+#### M3.1 — Cost model and uniform-cost search
+
+- Define action cost, path cost, and the assumptions required for meaningful cost optimization.
+- Decide how invalid, zero, and negative costs are handled; the initial implementation should use a cost domain and constraints that make the algorithm's guarantees explicit.
+- Specify cost accumulation and overflow behavior.
+- Implement uniform-cost search without changing BFS's minimum-action-count contract.
+- Prove appropriate cost algebra and path-cost properties in Lean 4.
+
+Exit criteria:
+- BFS and uniform-cost search optimize different, documented objectives.
+- Uniform-cost search returns a minimum-cost plan under its stated assumptions.
+- Cost semantics and edge cases are tested and documented.
+
+#### M3.2 — Heuristic search
+
+- Define a heuristic interface independently of any one search algorithm.
+- Study A* and related best-first strategies.
+- State the assumptions under which a heuristic is admissible or consistent.
+- Make it explicit whether a heuristic is trusted, checked, or formally certified.
+- Compare search effort and solution quality against BFS and uniform-cost search.
+
+Exit criteria:
+- Search guarantees are conditional on documented heuristic assumptions.
+- Tests include cases where a misleading heuristic would otherwise obscure the guarantee.
+- No optimality claim is made for an unchecked heuristic.
+
+#### M3.3 — State-space reduction
+
+- Investigate dominance, canonicalization, symmetry, and abstraction only where their semantic validity can be stated.
+- Preserve the distinction between states that are equivalent for search and states that are actually identical.
+- Measure the effect on memory, expansions, and solution quality.
+
+Exit criteria:
+- Every reduction rule has a stated preservation condition.
+- Tests demonstrate that enabled reductions preserve the relevant reachability or optimality property under those conditions.
+- Resource improvements are measured rather than assumed.
+
+#### M3.4 — Search assurance and implementation correspondence
+
+- Strengthen Lean 4 properties for reachability, search completeness, and optimality where tractable.
+- Define a representation relation between Rust states and Lean states.
+- Work toward refinement proofs or a verified executable boundary.
+- Until such a proof exists, maintain differential tests and clearly label them as testing rather than formal verification.
+
+Exit criteria:
+- Each formal claim identifies its assumptions and scope.
+- Any claimed Rust-to-Lean correspondence is supported by an explicit relation and proof.
+- Unproven implementation properties remain clearly marked.
+
+### M4 — Execution & Verification
+
+**Goal:** move from predicting actions to safely attempting them in an external environment and checking what actually happened.
+
+Work:
+- Define an execution boundary that is separate from the transition model.
+- Introduce explicit execution outcomes, including success, failure, timeout, and partial completion.
+- Collect observations and evidence from the environment.
+- Reconcile observed outcomes with predicted outcomes without overwriting evidence with predictions.
+- Verify explicit claims and goal conditions against collected evidence.
+- Support replanning when execution diverges from prediction.
+- Begin with a controlled, deterministic test environment before connecting broader tools.
+
+Exit criteria:
+- An action can be predicted, attempted, observed, and verified as distinct steps.
+- Failed or partial execution cannot be reported as successful goal completion.
+- Strict goal satisfaction depends on appropriate observations or evidence.
+- Integration tests exercise both matching and divergent execution outcomes.
+
+### M5 — Adaptive Computation
+
+**Goal:** improve predictions and computation strategies using measured experience.
+
+Work:
+- Record prediction-versus-observation discrepancies.
+- Represent uncertainty and confidence without treating estimates as facts.
+- Evaluate model updates against held-out or reproducible cases.
+- Improve action selection and search ordering using evidence from prior runs.
+- Compare adaptive strategies against fixed baselines.
+- Investigate learned components only when they provide measurable improvements.
+
+Exit criteria:
+- Adaptation is driven by recorded outcomes and measurable criteria.
+- The system can distinguish model improvement from memorizing individual examples.
+- Regression tests prevent an update from silently degrading established behavior.
+- Learned components remain optional and replaceable.
+
+### M6 — Coding Domain
+
+**Goal:** apply the goal-oriented computation model to software engineering tasks.
+
+Work:
+- Represent repositories, files, symbols, build configuration, and tool outputs as relevant environment state.
+- Define coding goals as explicit, reviewable conditions and constraints.
+- Integrate controlled operations such as reading, editing, compiling, testing, and version-control actions.
+- Collect compiler, test, static-analysis, and review results as evidence.
+- Plan and execute multi-step changes, observe their effects, and replan after failures.
+- Track provenance so that generated changes and verification evidence can be inspected.
+
+Exit criteria:
+- A bounded coding task can be expressed as a goal, planned, executed, and evaluated through the same core model.
+- The system does not equate passing tests with complete correctness.
+- Changes and their evidence are reproducible and auditable.
+- Evaluation includes task success, resource use, reliability, and human review.
+
+### M7 — Scale, memory, and long-horizon operation
+
+**Goal:** investigate whether the architecture can sustain larger tasks without relying on an ever-growing prompt or a monolithic model.
+
+Research directions:
+- Persistent, queryable task state and provenance.
+- Incremental state updates and selective retrieval.
+- Hierarchical goals and decomposition with explicit preservation of constraints.
+- Scheduling under compute, memory, and time budgets.
+- Checkpointing, recovery, and long-running execution.
+- Evaluation on increasingly large repositories and multi-stage tasks.
+
+Exit criteria:
+- Scaling claims are supported by reproducible benchmarks.
+- Memory and compute costs are measured across task sizes.
+- Long-horizon reliability is evaluated, including recovery from failed steps.
+- No claim of effectively unlimited memory or general capability is made without evidence.
+
+## Cross-cutting requirements
+
+These requirements apply to every milestone:
+
+1. **Goal integrity:** do not silently change user-defined goals or mandatory constraints.
+2. **Epistemic separation:** predictions, inferences, observations, and verified claims remain distinguishable.
+3. **Formal discipline:** prove properties where practical, state assumptions, and never use an abstract theorem as an unsupported claim about the Rust implementation.
+4. **Evidence-based success:** tests and benchmarks support specific claims; they do not establish arbitrary correctness.
+5. **Algorithm independence:** retain the ability to compare search and decision procedures against shared problem semantics.
+6. **Measured efficiency:** track runtime, memory, expansion counts, and other relevant resource use.
+7. **Small coherent architecture:** split modules or crates only when the separation has a demonstrated benefit.
+8. **Optional learning:** neural or language models may assist, but are not prerequisites for the core computational model.
+9. **Reproducibility:** preserve deterministic behavior where possible and record the conditions of experiments.
+
+## Immediate next work
+
+The next implementation step is **M3.1 — Cost model and uniform-cost search**. Before adding the algorithm, specify the cost domain, accumulation semantics, and overflow behavior in both the Rust API and Lean 4 model. Keep the existing BFS API and its minimum-action-count guarantee intact.
+
+The immediate work should not jump to execution (M4) until the search objectives and their guarantees are sufficiently clear. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

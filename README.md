@@ -50,7 +50,7 @@ Lean 4 (from the `formal/` directory, with elan and Lake installed):
 lake build
 ```
 
-See [docs/architecture/overview.md](docs/architecture/overview.md), [docs/theory/foundations.md](docs/theory/foundations.md), and [AGENTS.md](AGENTS.md) for the initial design and contribution constraints.
+See [docs/roadmap.md](docs/roadmap.md) for the research milestones, [docs/architecture/overview.md](docs/architecture/overview.md) for the architecture, [docs/theory/foundations.md](docs/theory/foundations.md) for the initial formal vocabulary, and [AGENTS.md](AGENTS.md) for development constraints.
 
 ## Status
 

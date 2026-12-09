@@ -251,6 +251,6 @@ These requirements apply to every milestone:
 
 ## Immediate next work
 
-The next step is to continue **M3.3 — State-space reduction** by measuring mutation-heavy Pareto updates, obtaining allocator-level memory data, and expanding differential tests over broader graph families. Positive and negative lookup microbenchmarks now exist, but are synthetic single-run measurements. Then investigate canonicalization only where a semantic equivalence relation can be justified. M3.2's larger-scale memory profile remains an open benchmark task.
+The next step is to continue **M3.3 — State-space reduction** by testing broader Pareto-frontier mutation patterns, obtaining allocator-level memory data, and expanding differential tests over broader graph families. Positive/negative lookup and dominated-bucket removal microbenchmarks now exist, but remain synthetic single-run measurements. Then investigate canonicalization only where a semantic equivalence relation can be justified. M3.2's larger-scale memory profile remains an open benchmark task.
 
 The immediate work should not jump to execution (M4) until the search objectives and their guarantees are sufficiently clear. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

@@ -53,7 +53,7 @@ A* and uniform-cost search distinguish states by normalized facts and path depth
 
 A deterministic test fixture compares A* and uniform-cost search on a graph containing unreachable dead ends. It checks equal solution cost and a lower expansion count for A*. This is a focused regression fixture, not yet a broad performance benchmark.
 
-The repository includes a benchmark harness at `crates/unsharpbit-core/benches/search_comparison.rs`. It compares BFS, uniform-cost search, and A* on a dead-end-heavy graph and a graph where the shortest plan is not the cheapest. Results include average elapsed time, expansions, plan length, total cost, and the A* guarantee label. The harness is executed by CI.
+The repository includes a benchmark harness at `crates/unsharpbit-core/benches/search_comparison.rs`. It compares BFS, uniform-cost search, and A* on a 32-dead-end graph, a larger 256-dead-end workload, and a graph where the shortest plan is not the cheapest. Results include average elapsed time, expansions, plan length, total cost, and the A* guarantee label. The harness is executed by CI. The larger workload exercises search bookkeeping as the catalogue and discovered-state set grow; it does not directly measure allocator memory or isolate the overhead of dominance against a no-dominance baseline.
 
 ## Pareto dominance in weighted search
 
@@ -71,4 +71,4 @@ This rule does not identify two states as equal. It compares alternative path la
 
 The theorem concerns the abstract Lean transition model. It does not prove that the Rust map keys, label maintenance, or queue implementation refine that model. Rust tests cover the operational dominance predicate and representative depth-bound behavior.
 
-A bounded exhaustive enumerator is used as a differential test oracle on small deterministic fixtures. The tests compare its minimum cost with both UCS and zero-heuristic A*, including a zero-cost cycle, a depth-limited shallow alternative, and converging routes. This validates selected bounded cases; it is not an exhaustive proof over all possible transition systems.
+A bounded exhaustive enumerator is used as a differential test oracle. In addition to hand-authored fixtures (including a zero-cost cycle, a depth-limited shallow alternative, and converging routes), a deterministic generated test covers 64 initial fact-status configurations. Each generated case has a five-action catalogue with varied preconditions, effects, and costs (including zero), and is checked to depth four. The oracle's bounded minimum cost is compared with both UCS and zero-heuristic A*. This broadens regression coverage across status combinations and transition catalogues, but remains finite testing rather than an exhaustive proof over all possible transition systems.

@@ -792,7 +792,17 @@ mod tests {
                 1,
             ));
         }
-        actions.push(weighted("progress", &["ready"], "mid", 1));
+        actions.push(CostedAction::new(
+            Action::new(
+                "progress",
+                ["ready"],
+                [
+                    Fact::new("ready", FactStatus::Unknown),
+                    Fact::inferred("mid"),
+                ],
+            ),
+            1,
+        ));
         actions.push(weighted("finish", &["mid"], "goal", 1));
         let goal = Goal::new(["goal"]);
         let limits = SearchLimits::default();

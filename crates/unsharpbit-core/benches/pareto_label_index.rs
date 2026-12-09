@@ -87,10 +87,9 @@ fn main() {
         for labels_per_state in [1, 4, 16] {
             let (flat, indexed, target_state) = build_labels(state_count, labels_per_state);
             let candidate_depth = labels_per_state;
-            for (query_kind, candidate_cost) in [
-                ("negative", 0),
-                ("positive", labels_per_state as u64),
-            ] {
+            for (query_kind, candidate_cost) in
+                [("negative", 0), ("positive", labels_per_state as u64)]
+            {
                 let flat_result =
                     flat_has_dominator(&flat, &target_state, candidate_depth, candidate_cost);
                 let indexed_result = indexed_has_dominator(

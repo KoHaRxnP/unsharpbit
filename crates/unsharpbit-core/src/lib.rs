@@ -371,7 +371,7 @@ mod tests {
         let state = State::new();
         let plan = Plan::new([Action::new(
             "build",
-            [],
+            std::iter::empty::<String>(),
             [Fact::inferred("artifact exists")],
         )]);
         let goal = Goal::new(["artifact exists"]);

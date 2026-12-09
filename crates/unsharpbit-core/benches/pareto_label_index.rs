@@ -78,9 +78,41 @@ where
     started.elapsed().as_nanos() / (LOOKUPS * REPEATS) as u128
 }
 
+fn remove_dominated_flat(
+    labels: &mut FlatLabels,
+    state: &[(String, FactStatus)],
+    depth: usize,
+    cost: u64,
+) {
+    labels.retain(|(known_state, known_depth), known_cost| {
+        known_state.as_slice() != state || *known_depth < depth || *known_cost < cost
+    });
+}
+
+fn remove_dominated_indexed(
+    labels: &mut IndexedLabels,
+    state: &[(String, FactStatus)],
+    depth: usize,
+    cost: u64,
+) {
+    let remove_state = if let Some(state_labels) = labels.get_mut(state) {
+        state_labels.retain(|known_depth, known_cost| *known_depth < depth || *known_cost < cost);
+        state_labels.is_empty()
+    } else {
+        false
+    };
+    if remove_state {
+        labels.remove(state);
+    }
+}
+
+fn indexed_label_count(labels: &IndexedLabels) -> usize {
+    labels.values().map(BTreeMap::len).sum()
+}
+
 fn main() {
     println!(
-        "query_kind,states,labels_per_state,total_labels,lookups,flat_avg_ns,indexed_avg_ns,results_equal"
+        "query_kind,states,labels_per_state,total_labels,lookups,flat_avg_ns,indexed_avg_ns,remove_flat_avg_ns,remove_indexed_avg_ns,results_equal"
     );
 
     for state_count in [128, 1_024, 4_096] {
@@ -117,8 +149,42 @@ fn main() {
                 });
 
                 let results_equal = flat_result == indexed_result;
+                let mut flat_remove_elapsed = 0u128;
+                let mut indexed_remove_elapsed = 0u128;
+                let mut flat_remaining = 0usize;
+                let mut indexed_remaining = 0usize;
+                for _ in 0..REPEATS {
+                    // Clone before starting the timer so this measures the
+                    // removal operation, not fixture reconstruction.
+                    let mut flat_copy = flat.clone();
+                    let started = Instant::now();
+                    remove_dominated_flat(
+                        &mut flat_copy,
+                        &target_state,
+                        0,
+                        0,
+                    );
+                    flat_remove_elapsed += started.elapsed().as_nanos();
+                    flat_remaining = flat_copy.len();
+
+                    let mut indexed_copy = indexed.clone();
+                    let started = Instant::now();
+                    remove_dominated_indexed(
+                        &mut indexed_copy,
+                        &target_state,
+                        0,
+                        0,
+                    );
+                    indexed_remove_elapsed += started.elapsed().as_nanos();
+                    indexed_remaining = indexed_label_count(&indexed_copy);
+                }
+                let removal_results_equal = flat_remaining == indexed_remaining;
+                assert!(removal_results_equal);
+                let flat_remove_avg = flat_remove_elapsed / REPEATS as u128;
+                let indexed_remove_avg = indexed_remove_elapsed / REPEATS as u128;
+
                 println!(
-                    "{query_kind},{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},{results_equal}",
+                    "{query_kind},{state_count},{labels_per_state},{},{},{flat_avg},{indexed_avg},{flat_remove_avg},{indexed_remove_avg},{results_equal}",
                     state_count * labels_per_state,
                     LOOKUPS * REPEATS,
                 );

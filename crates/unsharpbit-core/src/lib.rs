@@ -293,7 +293,9 @@ pub struct SearchResult {
 pub enum SearchOutcome {
     Found(SearchResult),
     /// The reachable state graph was exhausted without finding a predictive goal state.
-    NoPlan { expanded_states: usize },
+    NoPlan {
+        expanded_states: usize,
+    },
     /// A configured resource bound prevented an exhaustive conclusion.
     LimitReached {
         reason: SearchLimitReason,
@@ -540,19 +542,28 @@ mod tests {
     fn breadth_first_search_finds_a_plan() {
         let state = State::new();
         let actions = [
-            Action::new("prepare", std::iter::empty::<String>(), [Fact::inferred("prepared")]),
+            Action::new(
+                "prepare",
+                std::iter::empty::<String>(),
+                [Fact::inferred("prepared")],
+            ),
             Action::new("finish", ["prepared"], [Fact::inferred("finished")]),
         ];
         let goal = Goal::new(["finished"]);
 
-        let outcome = breadth_first_search(&state, &goal, &actions, SearchLimits::default())
-            .unwrap();
+        let outcome =
+            breadth_first_search(&state, &goal, &actions, SearchLimits::default()).unwrap();
 
         let SearchOutcome::Found(result) = outcome else {
             panic!("expected a plan");
         };
         assert_eq!(
-            result.plan.actions.iter().map(|action| action.name.as_str()).collect::<Vec<_>>(),
+            result
+                .plan
+                .actions
+                .iter()
+                .map(|action| action.name.as_str())
+                .collect::<Vec<_>>(),
             ["prepare", "finish"]
         );
         assert_eq!(result.final_state.revision(), 2);
@@ -562,14 +573,22 @@ mod tests {
     fn breadth_first_search_returns_a_shortest_plan() {
         let state = State::new();
         let actions = [
-            Action::new("long-1", std::iter::empty::<String>(), [Fact::inferred("intermediate")]),
+            Action::new(
+                "long-1",
+                std::iter::empty::<String>(),
+                [Fact::inferred("intermediate")],
+            ),
             Action::new("long-2", ["intermediate"], [Fact::inferred("goal")]),
-            Action::new("direct", std::iter::empty::<String>(), [Fact::inferred("goal")]),
+            Action::new(
+                "direct",
+                std::iter::empty::<String>(),
+                [Fact::inferred("goal")],
+            ),
         ];
         let goal = Goal::new(["goal"]);
 
-        let outcome = breadth_first_search(&state, &goal, &actions, SearchLimits::default())
-            .unwrap();
+        let outcome =
+            breadth_first_search(&state, &goal, &actions, SearchLimits::default()).unwrap();
 
         let SearchOutcome::Found(result) = outcome else {
             panic!("expected a plan");
@@ -644,8 +663,8 @@ mod tests {
         let actions = [Action::new("no-op", std::iter::empty::<String>(), [])];
         let goal = Goal::new(["unreachable"]);
 
-        let outcome = breadth_first_search(&state, &goal, &actions, SearchLimits::default())
-            .unwrap();
+        let outcome =
+            breadth_first_search(&state, &goal, &actions, SearchLimits::default()).unwrap();
 
         assert_eq!(outcome, SearchOutcome::NoPlan { expanded_states: 1 });
     }
@@ -665,5 +684,4 @@ mod tests {
         assert_eq!(result.final_state, state);
         assert_eq!(result.expanded_states, 0);
     }
-
 }

@@ -3,10 +3,10 @@
 //! This crate models deterministic predictions over finite state snapshots.
 //! It does not execute actions in an external environment.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Epistemic status of a statement recorded in a state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum FactStatus {
     /// The environment has directly supplied evidence for this statement.
     Observed,
@@ -255,6 +255,153 @@ pub fn plan_reaches_goal(state: &State, plan: &Plan, goal: &Goal) -> Result<bool
     Ok(goal.is_predicted_satisfied_by(&prediction.final_state))
 }
 
+/// Resource bounds for breadth-first plan search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SearchLimits {
+    /// Maximum number of non-goal states whose outgoing actions are examined.
+    pub max_expansions: usize,
+    /// Maximum number of actions in a candidate plan.
+    pub max_depth: usize,
+}
+
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self {
+            max_expansions: 10_000,
+            max_depth: 64,
+        }
+    }
+}
+
+/// Why breadth-first search stopped before exhausting the reachable graph.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SearchLimitReason {
+    ExpansionBudget,
+    DepthBound,
+}
+
+/// A successful shortest (in action count) plan found by breadth-first search.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SearchResult {
+    pub plan: Plan,
+    pub final_state: State,
+    pub expanded_states: usize,
+}
+
+/// Result of a bounded breadth-first search.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SearchOutcome {
+    Found(SearchResult),
+    /// The reachable state graph was exhausted without finding a predictive goal state.
+    NoPlan { expanded_states: usize },
+    /// A configured resource bound prevented an exhaustive conclusion.
+    LimitReached {
+        reason: SearchLimitReason,
+        expanded_states: usize,
+        frontier_size: usize,
+    },
+}
+
+/// A search-level failure that is not ordinary action inapplicability.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SearchError {
+    RevisionOverflow { action_name: String },
+}
+
+#[derive(Clone, Debug)]
+struct SearchNode {
+    state: State,
+    actions: Vec<Action>,
+}
+
+/// A state identity for graph search. Revisions are intentionally omitted:
+/// reaching identical facts at a later revision does not create a new search node.
+fn state_key(state: &State) -> Vec<(String, FactStatus)> {
+    state
+        .facts
+        .iter()
+        .map(|(statement, status)| (statement.clone(), *status))
+        .collect()
+}
+
+/// Find a shortest predictive plan using breadth-first search.
+///
+/// Action order determines tie-breaking among equally short plans. The search
+/// is finite over the fact vocabulary induced by the initial state and actions,
+/// but explicit expansion and depth bounds protect runtime and memory.
+pub fn breadth_first_search(
+    initial: &State,
+    goal: &Goal,
+    actions: &[Action],
+    limits: SearchLimits,
+) -> Result<SearchOutcome, SearchError> {
+    let mut frontier = VecDeque::from([SearchNode {
+        state: initial.clone(),
+        actions: Vec::new(),
+    }]);
+    let mut visited = BTreeSet::from([state_key(initial)]);
+    let mut expanded_states = 0;
+    let mut depth_limited_states = 0;
+
+    while let Some(node) = frontier.pop_front() {
+        if goal.is_predicted_satisfied_by(&node.state) {
+            return Ok(SearchOutcome::Found(SearchResult {
+                plan: Plan::new(node.actions),
+                final_state: node.state,
+                expanded_states,
+            }));
+        }
+
+        if node.actions.len() >= limits.max_depth {
+            depth_limited_states += 1;
+            continue;
+        }
+
+        if expanded_states >= limits.max_expansions {
+            return Ok(SearchOutcome::LimitReached {
+                reason: SearchLimitReason::ExpansionBudget,
+                expanded_states,
+                frontier_size: frontier.len() + 1,
+            });
+        }
+
+        expanded_states += 1;
+
+        for action in actions {
+            let next = match predict_transition(&node.state, action) {
+                Ok(next) => next,
+                Err(TransitionError::UnsatisfiedPrecondition(_)) => continue,
+                Err(TransitionError::RevisionOverflow) => {
+                    return Err(SearchError::RevisionOverflow {
+                        action_name: action.name.clone(),
+                    });
+                }
+            };
+
+            if !visited.insert(state_key(&next)) {
+                continue;
+            }
+
+            let mut path = node.actions.clone();
+            path.push(action.clone());
+            frontier.push_back(SearchNode {
+                state: next,
+                actions: path,
+            });
+        }
+    }
+
+    if depth_limited_states > 0 {
+        Ok(SearchOutcome::LimitReached {
+            reason: SearchLimitReason::DepthBound,
+            expanded_states,
+            frontier_size: depth_limited_states,
+        })
+    } else {
+        Ok(SearchOutcome::NoPlan { expanded_states })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,4 +535,135 @@ mod tests {
         assert_eq!(prediction.final_state, state);
         assert!(prediction.transitions.is_empty());
     }
+
+    #[test]
+    fn breadth_first_search_finds_a_plan() {
+        let state = State::new();
+        let actions = [
+            Action::new("prepare", std::iter::empty::<String>(), [Fact::inferred("prepared")]),
+            Action::new("finish", ["prepared"], [Fact::inferred("finished")]),
+        ];
+        let goal = Goal::new(["finished"]);
+
+        let outcome = breadth_first_search(&state, &goal, &actions, SearchLimits::default())
+            .unwrap();
+
+        let SearchOutcome::Found(result) = outcome else {
+            panic!("expected a plan");
+        };
+        assert_eq!(
+            result.plan.actions.iter().map(|action| action.name.as_str()).collect::<Vec<_>>(),
+            ["prepare", "finish"]
+        );
+        assert_eq!(result.final_state.revision(), 2);
+    }
+
+    #[test]
+    fn breadth_first_search_returns_a_shortest_plan() {
+        let state = State::new();
+        let actions = [
+            Action::new("long-1", std::iter::empty::<String>(), [Fact::inferred("intermediate")]),
+            Action::new("long-2", ["intermediate"], [Fact::inferred("goal")]),
+            Action::new("direct", std::iter::empty::<String>(), [Fact::inferred("goal")]),
+        ];
+        let goal = Goal::new(["goal"]);
+
+        let outcome = breadth_first_search(&state, &goal, &actions, SearchLimits::default())
+            .unwrap();
+
+        let SearchOutcome::Found(result) = outcome else {
+            panic!("expected a plan");
+        };
+        assert_eq!(result.plan.actions.len(), 1);
+        assert_eq!(result.plan.actions[0].name, "direct");
+    }
+
+    #[test]
+    fn breadth_first_search_distinguishes_exhaustion_from_limits() {
+        let state = State::new();
+        let impossible = [Action::new("blocked", ["missing"], [])];
+        let goal = Goal::new(["goal"]);
+        let exhausted =
+            breadth_first_search(&state, &goal, &impossible, SearchLimits::default()).unwrap();
+        assert_eq!(exhausted, SearchOutcome::NoPlan { expanded_states: 1 });
+
+        let bounded = breadth_first_search(
+            &state,
+            &goal,
+            &impossible,
+            SearchLimits {
+                max_expansions: 0,
+                max_depth: 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            bounded,
+            SearchOutcome::LimitReached {
+                reason: SearchLimitReason::ExpansionBudget,
+                expanded_states: 0,
+                frontier_size: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn breadth_first_search_reports_depth_bound() {
+        let state = State::new();
+        let actions = [Action::new(
+            "finish",
+            std::iter::empty::<String>(),
+            [Fact::inferred("goal")],
+        )];
+        let goal = Goal::new(["goal"]);
+
+        let outcome = breadth_first_search(
+            &state,
+            &goal,
+            &actions,
+            SearchLimits {
+                max_expansions: 10,
+                max_depth: 0,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            outcome,
+            SearchOutcome::LimitReached {
+                reason: SearchLimitReason::DepthBound,
+                expanded_states: 0,
+                frontier_size: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn breadth_first_search_avoids_revision_only_cycles() {
+        let state = State::new();
+        let actions = [Action::new("no-op", std::iter::empty::<String>(), [])];
+        let goal = Goal::new(["unreachable"]);
+
+        let outcome = breadth_first_search(&state, &goal, &actions, SearchLimits::default())
+            .unwrap();
+
+        assert_eq!(outcome, SearchOutcome::NoPlan { expanded_states: 1 });
+    }
+
+    #[test]
+    fn breadth_first_search_accepts_an_already_satisfied_goal() {
+        let mut state = State::new();
+        state.record(Fact::observed("ready"));
+        let goal = Goal::new(["ready"]);
+
+        let outcome = breadth_first_search(&state, &goal, &[], SearchLimits::default()).unwrap();
+
+        let SearchOutcome::Found(result) = outcome else {
+            panic!("expected an empty plan");
+        };
+        assert!(result.plan.actions.is_empty());
+        assert_eq!(result.final_state, state);
+        assert_eq!(result.expanded_states, 0);
+    }
+
 }

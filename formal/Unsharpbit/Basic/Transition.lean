@@ -50,6 +50,25 @@ theorem reaches_revision
         _ = initial.revision + (1 + actions.length) := by rw [Nat.add_assoc]
         _ = initial.revision + (actions.length + 1) := by rw [Nat.add_comm 1 actions.length]
 
+
+/-- For a fixed initial state and action sequence, the final model state is unique. -/
+theorem reaches_deterministic
+    {initial first second : State} {actions : List Action}
+    (h₁ : Reaches initial actions first)
+    (h₂ : Reaches initial actions second) :
+    first = second := by
+  induction h₁ generalizing second with
+  | nil state =>
+      cases h₂
+      rfl
+  | @cons initial intermediate first action actions step rest ih =>
+      cases h₂ with
+      | @cons _ intermediate₂ _ _ _ otherStep otherRest =>
+          have hmid : intermediate = intermediate₂ :=
+            Option.some.inj (step.symm.trans otherStep)
+          subst intermediate₂
+          exact ih otherRest
+
 /-- The empty plan leaves the state unchanged. -/
 theorem empty_plan_reaches_self (state : State) :
     Reaches state [] state :=

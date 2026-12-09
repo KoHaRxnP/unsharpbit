@@ -69,7 +69,6 @@ struct Node {
     depth: usize,
 }
 
-
 type CostLabelKey = (Vec<(String, FactStatus)>, usize);
 
 fn has_label_at_or_shallower_depth(

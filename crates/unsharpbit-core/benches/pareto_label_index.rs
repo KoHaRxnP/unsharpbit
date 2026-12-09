@@ -169,7 +169,7 @@ fn indexed_label_count(labels: &IndexedLabels) -> usize {
 
 fn main() {
     println!(
-        "operation,states,labels_per_state,total_labels,iterations,flat_value,indexed_value,results_equal"
+        "operation,states,labels_per_state,total_labels,iterations,flat_value,indexed_value,check"
     );
 
     for state_count in [128, 1_024, 4_096] {
@@ -245,7 +245,7 @@ fn main() {
             let indexed_memory =
                 indexed_payload_bytes(&build_indexed_labels(state_count, labels_per_state));
             println!(
-                "payload_bytes,{state_count},{labels_per_state},{},1,{flat_memory},{indexed_memory},true",
+                "payload_bytes,{state_count},{labels_per_state},{},1,{flat_memory},{indexed_memory},estimated",
                 state_count * labels_per_state,
             );
         }

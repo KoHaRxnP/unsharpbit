@@ -313,7 +313,8 @@ pub enum SearchError {
 #[derive(Clone, Debug)]
 struct SearchNode {
     state: State,
-    actions: Vec<Action>,
+    parent: Option<(usize, usize)>,
+    depth: usize,
 }
 
 /// A state identity for graph search. Revisions are intentionally omitted:
@@ -340,7 +341,6 @@ pub fn breadth_first_search(
     let mut nodes = vec![SearchNode {
         state: initial.clone(),
         parent: None,
-        action_index: None,
         depth: 0,
     }];
     let mut frontier = VecDeque::from([0usize]);
@@ -355,10 +355,7 @@ pub fn breadth_first_search(
         if goal.is_predicted_satisfied_by(&state) {
             let mut path = Vec::with_capacity(depth);
             let mut cursor = node_index;
-            while let Some(parent) = nodes[cursor].parent {
-                let action_index = nodes[cursor]
-                    .action_index
-                    .expect("non-root search nodes have an action index");
+            while let Some((parent, action_index)) = nodes[cursor].parent {
                 path.push(actions[action_index].clone());
                 cursor = parent;
             }
@@ -427,8 +424,7 @@ pub fn breadth_first_search(
             let next_index = nodes.len();
             nodes.push(SearchNode {
                 state: next,
-                parent: Some(node_index),
-                action_index: Some(action_index),
+                parent: Some((node_index, action_index)),
                 depth: depth + 1,
             });
             frontier.push_back(next_index);

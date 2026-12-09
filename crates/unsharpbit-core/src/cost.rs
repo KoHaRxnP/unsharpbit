@@ -689,7 +689,7 @@ mod tests {
             max_depth: 4,
         };
 
-        for seed in 0usize..64 {
+        for seed in 0usize..256 {
             let mut initial = State::new();
             let mut encoded = seed;
             for name in initial_names {
@@ -706,7 +706,7 @@ mod tests {
             }
 
             let mut actions = Vec::new();
-            for action_index in 0..5 {
+            for action_index in 0..6 {
                 let preconditions: Vec<&str> = initial_names
                     .iter()
                     .enumerate()

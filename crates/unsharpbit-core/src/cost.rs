@@ -34,7 +34,9 @@ pub struct CostSearchResult {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CostSearchOutcome {
     Found(CostSearchResult),
-    NoPlan { expanded_states: usize },
+    NoPlan {
+        expanded_states: usize,
+    },
     LimitReached {
         reason: SearchLimitReason,
         expanded_states: usize,
@@ -45,7 +47,9 @@ pub enum CostSearchOutcome {
 /// A failure encountered while evaluating a cost-aware search.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CostSearchError {
-    RevisionOverflow { action_name: String },
+    RevisionOverflow {
+        action_name: String,
+    },
     CostOverflow {
         action_name: String,
         accumulated_cost: u64,
@@ -203,7 +207,11 @@ mod tests {
 
     fn weighted(name: &str, preconditions: &[&str], effect: &str, cost: u64) -> CostedAction {
         CostedAction::new(
-            Action::new(name, preconditions.iter().copied(), [Fact::inferred(effect)]),
+            Action::new(
+                name,
+                preconditions.iter().copied(),
+                [Fact::inferred(effect)],
+            ),
             cost,
         )
     }
@@ -227,7 +235,12 @@ mod tests {
         };
         assert_eq!(found.total_cost, 7);
         assert_eq!(
-            found.plan.actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            found
+                .plan
+                .actions
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>(),
             ["cheap-first", "cheap-finish"]
         );
     }

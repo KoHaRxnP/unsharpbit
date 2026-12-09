@@ -793,7 +793,10 @@ mod tests {
     #[test]
     fn pareto_dominance_requires_no_greater_depth_and_cost() {
         let state = vec![("shared".to_owned(), FactStatus::Inferred)];
-        let labels = BTreeMap::from([((state.clone(), 2usize), 5u64)]);
+        let labels = BTreeMap::from([(
+            state.clone(),
+            BTreeMap::from([(2usize, 5u64)]),
+        )]);
 
         assert!(has_dominating_label(&labels, &state, 3, 5));
         assert!(has_dominating_label(&labels, &state, 3, 7));
@@ -806,19 +809,20 @@ mod tests {
         let state = vec![("shared".to_owned(), FactStatus::Inferred)];
         let other = vec![("other".to_owned(), FactStatus::Inferred)];
         let mut labels = BTreeMap::from([
-            ((state.clone(), 2usize), 5u64),
-            ((state.clone(), 3usize), 7u64),
-            ((state.clone(), 1usize), 9u64),
-            ((other.clone(), 3usize), 1u64),
+            (
+                state.clone(),
+                BTreeMap::from([(2usize, 5u64), (3usize, 7u64), (1usize, 9u64)]),
+            ),
+            (other.clone(), BTreeMap::from([(3usize, 1u64)])),
         ]);
 
         remove_dominated_labels(&mut labels, &state, 2, 4);
 
-        assert_eq!(labels.get(&(state.clone(), 1usize)), Some(&9));
-        assert_eq!(labels.get(&(state.clone(), 2usize)), None);
-        assert_eq!(labels.get(&(state.clone(), 3usize)), None);
-        assert_eq!(labels.get(&(other, 3usize)), Some(&1));
-        assert_eq!(labels.get(&(state, 2usize)), None);
+        let state_labels = labels.get(&state).expect("shallower label is retained");
+        assert_eq!(state_labels.get(&1usize), Some(&9));
+        assert_eq!(state_labels.get(&2usize), None);
+        assert_eq!(state_labels.get(&3usize), None);
+        assert_eq!(labels.get(&other).and_then(|items| items.get(&3usize)), Some(&1));
     }
 
     #[test]

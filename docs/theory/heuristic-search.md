@@ -60,19 +60,3 @@ The Lean model defines:
 - zero-at-goal for admissible heuristics.
 
 These are mathematical properties of the Lean model. They do not mechanically verify the Rust A* implementation or any particular heuristic supplied at runtime. The Rust tests exercise representative optimal, inconsistent, and misleading heuristic cases.
-
-## Reproducible comparison harness
-
-Run the benchmark with:
-
-```sh
-cargo bench -p unsharpbit-core --bench search_comparison
-```
-
-The harness runs 200 iterations per algorithm and scenario. It emits CSV rows for BFS, uniform-cost search, and A*, including average elapsed nanoseconds, expanded states, plan length, total action cost, and the guarantee label.
-
-The fixtures cover:
-- a dead-end-heavy graph, where an informative admissible heuristic should reduce A* expansions relative to uniform-cost search;
-- a shortest-versus-cheapest graph, where BFS intentionally optimizes action count while UCS and A* optimize total cost.
-
-These small fixtures make behavior reproducible and suitable for regression comparison. They are not a substitute for larger-scale memory and runtime benchmarks.

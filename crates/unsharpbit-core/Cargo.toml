@@ -8,7 +8,3 @@ description = "Foundational goal, state, action, and transition types for Unshar
 
 [lints]
 workspace = true
-
-[[bench]]
-name = "search_comparison"
-harness = false

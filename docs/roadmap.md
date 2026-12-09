@@ -121,15 +121,13 @@ Exit criteria:
 - [x] Define admissibility and consistency in Lean 4, including a path-bound theorem for consistent heuristics.
 - [x] Distinguish caller-declared admissibility from an unverified heuristic; only make conditional optimality claims.
 - [x] Add a deterministic comparison fixture showing A* and uniform-cost search return equal cost while A* expands fewer states on a dead-end-heavy graph.
-- [x] Add a reproducible benchmark harness for dead-end-heavy and shortest-vs-cheapest fixtures, recording runtime, expansions, plan length, cost, and guarantee status.
-- [ ] Extend benchmarks to larger state spaces and measure memory use.
+- [ ] Build a broader reproducible benchmark set and compare search effort, solution quality, runtime, and memory.
 
 Exit criteria:
 - [x] Search guarantees are conditional on documented heuristic assumptions.
 - [x] Tests include misleading and inconsistent heuristic cases.
 - [x] No optimality claim is made for an unchecked heuristic.
-- [x] A reproducible benchmark compares BFS, uniform-cost search, and A* on representative fixtures, including expansion counts and average runtime.
-- [ ] Larger-scale memory and runtime behavior is measured.
+- [ ] Benchmarks compare expansions, cost, and resource use across search strategies.
 
 #### M3.3 — State-space reduction
 

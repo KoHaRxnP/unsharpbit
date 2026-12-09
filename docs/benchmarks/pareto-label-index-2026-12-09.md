@@ -20,7 +20,11 @@ The benchmark varies:
 - Total labels: 128 through 65,536.
 - Lookups per scenario: 192 (64 lookups repeated 3 times).
 
-Each state's labels form a Pareto frontier: greater depth is paired with lower cost, so no existing label dominates the candidate. The query targets the final state's bucket and scans its entire frontier in the indexed structure. The flat structure must inspect labels belonging to all states before concluding that no dominator exists. This is intentionally a worst-case negative lookup for both structures.
+Each state's labels form a Pareto frontier: greater depth is paired with lower cost, so no existing label dominates the candidate. The query targets the final state's bucket. Both negative and positive queries are measured:
+- Negative: candidate cost is zero, so no stored label dominates it; both structures must inspect the full relevant range.
+- Positive: candidate cost equals the first stored label's cost, so a dominator exists at the first depth in the target bucket. The flat structure still traverses all preceding states before reaching that bucket.
+
+This keeps the lookup semantics identical while testing both successful and unsuccessful dominance queries.
 
 ## CI result
 
@@ -54,3 +58,32 @@ GitHub Actions run: [48283888152](https://github.com/KoHaRxnP/unsharpbit/actions
 - It does not compare end-to-end solution quality; equivalence is limited to the dominance predicate result for the generated queries.
 
 The result supports retaining state-indexed labels for further evaluation. Memory and end-to-end search measurements remain open.
+
+## Positive and negative lookup follow-up
+
+GitHub Actions run: [48284615149](https://github.com/KoHaRxnP/unsharpbit/actions/runs/48284615149), commit `7fcfed862b2594c4c9d66619d6dfe0578890115a`.
+
+The benchmark now measures both positive and negative dominance queries. All 18 combinations returned identical results from the flat and indexed predicates.
+
+| Query | States | Labels/state | Total labels | Flat avg (ns) | Indexed avg (ns) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| negative | 128 | 1 | 128 | 410 | 73 |
+| positive | 128 | 1 | 128 | 447 | 73 |
+| negative | 128 | 4 | 512 | 1,861 | 77 |
+| positive | 128 | 4 | 512 | 1,797 | 74 |
+| negative | 128 | 16 | 2,048 | 7,263 | 93 |
+| positive | 128 | 16 | 2,048 | 7,420 | 78 |
+| negative | 1,024 | 1 | 1,024 | 3,904 | 81 |
+| positive | 1,024 | 1 | 1,024 | 3,924 | 81 |
+| negative | 1,024 | 4 | 4,096 | 18,061 | 85 |
+| positive | 1,024 | 4 | 4,096 | 17,848 | 83 |
+| negative | 1,024 | 16 | 16,384 | 88,432 | 101 |
+| positive | 1,024 | 16 | 16,384 | 88,056 | 88 |
+| negative | 4,096 | 1 | 4,096 | 23,976 | 120 |
+| positive | 4,096 | 1 | 4,096 | 24,493 | 121 |
+| negative | 4,096 | 4 | 16,384 | 91,902 | 126 |
+| positive | 4,096 | 4 | 16,384 | 91,509 | 125 |
+| negative | 4,096 | 16 | 65,536 | 368,795 | 141 |
+| positive | 4,096 | 16 | 65,536 | 369,827 | 128 |
+
+At 65,536 total labels, the flat lookup averaged about 369 microseconds, while the indexed lookup averaged 128–141 nanoseconds. This remains a synthetic, single-run microbenchmark; it does not establish end-to-end search speedup or memory use.

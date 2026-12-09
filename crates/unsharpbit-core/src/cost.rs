@@ -558,6 +558,108 @@ mod tests {
         );
     }
 
+    fn exhaustive_min_cost(
+        state: &State,
+        goal: &Goal,
+        actions: &[CostedAction],
+        remaining_depth: usize,
+    ) -> Option<u64> {
+        if goal.is_predicted_satisfied_by(state) {
+            return Some(0);
+        }
+        if remaining_depth == 0 {
+            return None;
+        }
+
+        actions
+            .iter()
+            .filter_map(|item| {
+                let next = super::predict_transition(state, &item.action).ok()?;
+                let suffix = exhaustive_min_cost(&next, goal, actions, remaining_depth - 1)?;
+                item.cost.checked_add(suffix)
+            })
+            .min()
+    }
+
+    #[test]
+    fn pareto_pruned_search_matches_bounded_exhaustive_enumeration() {
+        let mut shallow_initial = State::new();
+        shallow_initial.record(Fact::new("ready", FactStatus::Unknown));
+        let scenarios = [
+            (
+                State::new(),
+                Goal::new(["goal"]),
+                vec![
+                    weighted("direct", &[], "goal", 8),
+                    weighted("prepare", &[], "ready", 0),
+                    weighted("finish", &["ready"], "goal", 2),
+                    weighted("zero-cycle", &["ready"], "ready", 0),
+                ],
+                5,
+            ),
+            (
+                shallow_initial,
+                Goal::new(["goal"]),
+                vec![
+                    CostedAction::new(
+                        Action::new(
+                            "direct",
+                            std::iter::empty::<String>(),
+                            [Fact::inferred("ready"), Fact::inferred("mid")],
+                        ),
+                        3,
+                    ),
+                    weighted("prepare", &[], "ready", 0),
+                    weighted("cheap", &["ready"], "mid", 1),
+                    weighted("finish", &["mid"], "goal", 1),
+                ],
+                2,
+            ),
+            (
+                State::new(),
+                Goal::new(["complete"]),
+                vec![
+                    weighted("start-a", &[], "a", 2),
+                    weighted("start-b", &[], "b", 1),
+                    weighted("a-to-c", &["a"], "c", 1),
+                    weighted("b-to-c", &["b"], "c", 2),
+                    weighted("c-to-complete", &["c"], "complete", 1),
+                ],
+                4,
+            ),
+        ];
+
+        for (initial, goal, actions, max_depth) in scenarios {
+            let expected =
+                exhaustive_min_cost(&initial, &goal, &actions, max_depth).expect("fixture plan");
+            let limits = SearchLimits {
+                max_expansions: 10_000,
+                max_depth,
+            };
+
+            let uniform =
+                uniform_cost_search(&initial, &goal, &actions, limits).expect("UCS execution");
+            let CostSearchOutcome::Found(uniform) = uniform else {
+                panic!("UCS must find the bounded exhaustive solution");
+            };
+            assert_eq!(uniform.total_cost, expected);
+
+            let informed = a_star_search(
+                &initial,
+                &goal,
+                &actions,
+                &|_: &State, _: &Goal| 0,
+                HeuristicAssumption::Admissible,
+                limits,
+            )
+            .expect("A* execution");
+            let AStarSearchOutcome::Found(informed) = informed else {
+                panic!("A* must find the bounded exhaustive solution");
+            };
+            assert_eq!(informed.total_cost, expected);
+        }
+    }
+
     #[test]
     fn pareto_dominance_requires_no_greater_depth_and_cost() {
         let state = vec![("shared".to_owned(), FactStatus::Inferred)];

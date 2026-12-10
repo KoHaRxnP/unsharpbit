@@ -1,7 +1,7 @@
 //! Controlled execution boundary and evidence ingestion.
 //!
 //! The executor is responsible for interacting with an environment. Only
-//! statements returned in its observation field are recorded as observations;
+//! statements returned in its observations field are recorded as observations;
 //! predicted action effects are never copied into the knowledge base.
 
 use std::collections::BTreeSet;
@@ -68,14 +68,16 @@ pub fn execute_and_record<E: Executor>(
 ) -> Result<ExecutionReceipt, ExecutionError<E::Error>> {
     let report = executor.execute(action).map_err(ExecutionError::Executor)?;
 
+    let mut updated_knowledge = knowledge.clone();
     let mut knowledge_revision = None;
     for observation in report.observations {
         knowledge_revision = Some(
-            knowledge
+            updated_knowledge
                 .observe(observation.statement, format!("execution:{}", action.name))
                 .map_err(ExecutionError::Knowledge)?,
         );
     }
+    *knowledge = updated_knowledge;
 
     Ok(ExecutionReceipt {
         action_name: action.name.clone(),
@@ -173,7 +175,10 @@ mod tests {
         let action = Action::new(
             "copy",
             ["source exists"],
-            [crate::Fact::inferred("destination exists"), crate::Fact::inferred("copy complete")],
+            [
+                crate::Fact::inferred("destination exists"),
+                crate::Fact::inferred("copy complete"),
+            ],
         );
         let report = world.execute(&action).unwrap();
         assert_eq!(report.status, ExecutionStatus::Succeeded);
@@ -221,7 +226,7 @@ mod tests {
         let mut executor = StubExecutor {
             report: Ok(ExecutionReport {
                 status: ExecutionStatus::Failed,
-                observation: Some(ExecutionObservation {
+                observations: vec![ExecutionObservation {
                     statement: "connection refused".into(),
                 }],
             }),

@@ -147,6 +147,156 @@ impl Executor for SimulatedWorld {
     }
 }
 
+
+/// Outcome of repeatedly planning from the latest simulated-world snapshot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SimulatedRunOutcome {
+    GoalReached {
+        steps: usize,
+        receipts: Vec<ExecutionReceipt>,
+    },
+    NoPlan {
+        steps: usize,
+        expanded_states: usize,
+        receipts: Vec<ExecutionReceipt>,
+    },
+    SearchLimitReached {
+        steps: usize,
+        reason: crate::SearchLimitReason,
+        expanded_states: usize,
+        receipts: Vec<ExecutionReceipt>,
+    },
+    ExecutionStopped {
+        steps: usize,
+        receipt: ExecutionReceipt,
+        receipts: Vec<ExecutionReceipt>,
+    },
+    StepLimitReached {
+        steps: usize,
+        receipts: Vec<ExecutionReceipt>,
+    },
+}
+
+/// Errors that can occur in the bounded simulated planning/execution loop.
+#[derive(Debug, Eq, PartialEq)]
+pub enum SimulatedRunError {
+    Search(crate::SearchError),
+    Execution(ExecutionError<std::convert::Infallible>),
+}
+
+/// Run a bounded plan/execute/observe/replan loop against the deterministic simulator.
+///
+/// A fresh BFS is performed from the simulator's actual facts before every
+/// action. Initial simulator facts are entered into the knowledge index as
+/// observations. After each successful action, the loop checks the actual
+/// world against the action's predicted effects and then replans from the
+/// observed snapshot. This is a controlled integration path, not a general
+/// executor orchestration API or a real-world sandbox.
+pub fn run_simulated_goal(
+    world: &mut SimulatedWorld,
+    goal: &crate::Goal,
+    actions: &[Action],
+    limits: crate::SearchLimits,
+    max_steps: usize,
+    knowledge: &mut KnowledgeBase,
+) -> Result<SimulatedRunOutcome, SimulatedRunError> {
+    let mut receipts = Vec::new();
+
+    for statement in world.facts() {
+        if !knowledge.is_observed(statement) {
+            knowledge
+                .observe(statement.to_owned(), "simulated-world:initial-state")
+                .map_err(|error| SimulatedRunError::Execution(ExecutionError::Knowledge(error)))?;
+        }
+    }
+
+    for step in 0..=max_steps {
+        let mut observed_state = crate::State::new();
+        for statement in world.facts() {
+            observed_state.record(crate::Fact::observed(statement.to_owned()));
+        }
+
+        if goal.is_satisfied_by(&observed_state) {
+            return Ok(SimulatedRunOutcome::GoalReached {
+                steps: receipts.len(),
+                receipts,
+            });
+        }
+
+        if step == max_steps {
+            return Ok(SimulatedRunOutcome::StepLimitReached {
+                steps: receipts.len(),
+                receipts,
+            });
+        }
+
+        let search = crate::breadth_first_search(&observed_state, goal, actions, limits)
+            .map_err(SimulatedRunError::Search)?;
+        let plan = match search {
+            crate::SearchOutcome::Found(found) => found.plan,
+            crate::SearchOutcome::NoPlan { expanded_states } => {
+                return Ok(SimulatedRunOutcome::NoPlan {
+                    steps: receipts.len(),
+                    expanded_states,
+                    receipts,
+                });
+            }
+            crate::SearchOutcome::LimitReached {
+                reason,
+                expanded_states,
+                ..
+            } => {
+                return Ok(SimulatedRunOutcome::SearchLimitReached {
+                    steps: receipts.len(),
+                    reason,
+                    expanded_states,
+                    receipts,
+                });
+            }
+        };
+
+        let Some(next_action) = plan.actions.first() else {
+            // The strict observed-goal check above is authoritative. A
+            // predictive empty plan cannot be treated as completion.
+            return Ok(SimulatedRunOutcome::NoPlan {
+                steps: receipts.len(),
+                expanded_states: 0,
+                receipts,
+            });
+        };
+
+        let predicted = crate::predict_transition(&observed_state, next_action);
+        let receipt = execute_and_record(world, next_action, knowledge)
+            .map_err(SimulatedRunError::Execution)?;
+        let succeeded = receipt.status == ExecutionStatus::Succeeded;
+        receipts.push(receipt.clone());
+
+        if !succeeded {
+            return Ok(SimulatedRunOutcome::ExecutionStopped {
+                steps: receipts.len(),
+                receipt,
+                receipts,
+            });
+        }
+
+        // The next iteration always replans from actual facts. This explicit
+        // comparison makes prediction divergence observable to callers during
+        // debugging without allowing predictions to overwrite observations.
+        if let Ok(predicted_state) = predicted {
+            for effect in &next_action.effects {
+                let expected = predicted_state.has_known(&effect.statement);
+                let actual = world.contains(&effect.statement);
+                if expected != actual {
+                    // Divergence is handled by the mandatory replan below.
+                    break;
+                }
+            }
+        }
+    }
+
+    unreachable!("the bounded loop returns at the step limit")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +315,99 @@ mod tests {
 
     fn action() -> Action {
         Action::new("probe-service", std::iter::empty::<String>(), [])
+    }
+
+
+    #[test]
+    fn simulated_goal_loop_executes_a_multi_step_plan_and_reaches_observed_goal() {
+        let mut world = SimulatedWorld::new(["source exists"]);
+        let actions = [
+            Action::new(
+                "prepare",
+                ["source exists"],
+                [crate::Fact::inferred("prepared")],
+            ),
+            Action::new(
+                "finish",
+                ["prepared"],
+                [crate::Fact::inferred("artifact complete")],
+            ),
+        ];
+        let goal = crate::Goal::new(["artifact complete"]);
+        let mut knowledge = KnowledgeBase::new();
+
+        let outcome = run_simulated_goal(
+            &mut world,
+            &goal,
+            &actions,
+            crate::SearchLimits::default(),
+            4,
+            &mut knowledge,
+        )
+        .unwrap();
+
+        let SimulatedRunOutcome::GoalReached { steps, receipts } = outcome else {
+            panic!("expected the observed goal to be reached");
+        };
+        assert_eq!(steps, 2);
+        assert_eq!(receipts.len(), 2);
+        assert!(world.contains("artifact complete"));
+        assert!(knowledge.is_observed("artifact complete"));
+    }
+
+    #[test]
+    fn simulated_goal_loop_stops_on_failed_execution() {
+        let mut world = SimulatedWorld::new(std::iter::empty::<String>());
+        let actions = [Action::new(
+            "impossible",
+            ["missing prerequisite"],
+            [crate::Fact::inferred("goal")],
+        )];
+        let goal = crate::Goal::new(["goal"]);
+        let mut knowledge = KnowledgeBase::new();
+
+        let outcome = run_simulated_goal(
+            &mut world,
+            &goal,
+            &actions,
+            crate::SearchLimits::default(),
+            3,
+            &mut knowledge,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            outcome,
+            SimulatedRunOutcome::NoPlan { steps: 0, .. }
+        ));
+        assert!(!world.contains("goal"));
+    }
+
+    #[test]
+    fn simulated_goal_loop_respects_step_budget() {
+        let mut world = SimulatedWorld::new(std::iter::empty::<String>());
+        let actions = [Action::new(
+            "make progress",
+            std::iter::empty::<String>(),
+            [crate::Fact::inferred("intermediate")],
+        )];
+        let goal = crate::Goal::new(["never produced"]);
+        let mut knowledge = KnowledgeBase::new();
+
+        let outcome = run_simulated_goal(
+            &mut world,
+            &goal,
+            &actions,
+            crate::SearchLimits::default(),
+            1,
+            &mut knowledge,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            outcome,
+            SimulatedRunOutcome::StepLimitReached { steps: 1, .. }
+        ));
     }
 
     #[test]

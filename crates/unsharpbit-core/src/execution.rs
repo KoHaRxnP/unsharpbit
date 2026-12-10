@@ -86,8 +86,6 @@ pub fn execute_and_record<E: Executor>(
     })
 }
 
-
-
 /// A deterministic, in-memory environment for integration tests and examples.
 ///
 /// It models only a set of present statements. It is not an operating-system

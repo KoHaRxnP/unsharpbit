@@ -38,3 +38,29 @@ The intended later integration is explicit:
 - One latest record per statement means earlier evidence is not retained in Rust.
 - Conflicting evidence, temporal validity, confidence, and belief revision are not modeled.
 - The Rust implementation has tests; Lean definitions have theorems about the abstract record model. No Rust-to-Lean refinement proof exists.
+
+## Execution evidence adapter
+
+The initial execution boundary is implemented in `unsharpbit_core::execution`.
+An environment-specific `Executor` receives an action and returns an
+`ExecutionReport` with an outcome status and, optionally, one directly
+collected observation. `execute_and_record` records only that returned
+observation, with an action-scoped source identifier.
+
+Execution status and evidence are independent. A failed or partially completed
+attempt can still produce a valid observation (for example, that a connection
+was refused). Conversely, a timeout with no observation does not create a
+knowledge record. Predicted action effects are not passed to this adapter and
+cannot be promoted to observations by it.
+
+The Rust tests use a stub executor and establish these adapter behaviors for
+the tested cases. Lean formalizes the report shape and proves that an absent
+observation leaves the abstract knowledge base unchanged, while a supplied
+observation is recorded with observation status and increments the revision.
+This is not yet a proof of correspondence between the Rust and Lean code.
+
+This is a deliberately narrow synchronous boundary: it does not yet provide
+process isolation, cancellation, deadlines enforced by the runtime, retries,
+multiple observations per action, persistent logs, or a real operating-system
+or browser executor. Those capabilities require separate policies and
+environment-specific implementations.

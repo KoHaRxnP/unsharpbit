@@ -36,7 +36,7 @@ theorem execution_observation_is_recorded_as_observation
       (ingestExecutionObservation knowledge actionName
         { status := status, observations := [statement] }) statement = true := by
   simp [ingestExecutionObservation, hasObservedEvidence, latestEvidence,
-    recordEvidence]
+    recordEvidence] <;> decide
 
 theorem execution_observation_increments_knowledge_revision
     (knowledge : KnowledgeBase) (actionName statement : String) (status : ExecutionStatus) :

@@ -17,8 +17,8 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M0 — Foundation | Complete | Repository, Rust workspace, Lean 4 project, initial principles, architecture and theory documents, and CI are established. |
 | M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
-| M3 — Finite-State Search | BFS, UCS, A* complete; dominance reduction underway | BFS minimizes action count; UCS and A* minimize non-negative path cost under stated assumptions. A Pareto dominance rule is implemented and now has a Lean preservation theorem. Rust search code is not yet proven to refine Lean. |
-| M4 — Execution & Verification | Planned | No general external action executor or evidence-backed verification loop is implemented yet. |
+| M3 — Finite-State Search | Core algorithms and initial Pareto reduction complete; assurance and full memory measurements open | BFS, UCS, A*, and state-indexed Pareto labels are implemented. Differential tests and abstract Lean preservation results exist; end-to-end and allocator-level measurements remain. Rust search code is not yet proven to refine Lean. |
+| M4 — Execution & Verification | Knowledge foundation started | A provenance-aware knowledge index now separates observations, inferences, predictions, and unknowns. External execution and evidence-backed verification are not implemented yet. |
 | M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
 
@@ -170,6 +170,18 @@ Exit criteria:
 
 **Goal:** move from predicting actions to safely attempting them in an external environment and checking what actually happened.
 
+#### M4.0 — Epistemic knowledge foundation
+
+- [x] Add a provenance-aware knowledge index with distinct observation, inference, prediction, and unknown records.
+- [x] Give each record a deterministic revision and define latest-record replacement semantics.
+- [x] Ensure predictions and unknown records cannot satisfy observed or known evidence predicates.
+- [x] Define the abstract model and prove the corresponding separation properties in Lean 4.
+- [ ] Connect execution/tool observations to the knowledge index through a typed adapter.
+- [ ] Add persistence and historical evidence retention without conflating it with the current-state index.
+- [ ] Define conflict, freshness, and source-trust policies before supporting concurrent or external knowledge sources.
+
+The current Rust and Lean models are parallel implementations; no refinement proof connects them.
+
 Work:
 - Define an execution boundary that is separate from the transition model.
 - Introduce explicit execution outcomes, including success, failure, timeout, and partial completion.
@@ -255,6 +267,6 @@ These requirements apply to every milestone:
 
 ## Immediate next work
 
-The next step is to continue **M3.3 — State-space reduction** by obtaining complete allocator-level memory data and measuring end-to-end search with and without dominance on identical generated graph families. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile remains open.
+M3.3's remaining allocator-level memory and end-to-end search measurements remain open. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile also remains open.
 
-The immediate work should not jump to execution (M4) until the search objectives and their guarantees are sufficiently clear. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.
+These measurement tasks are no longer a gate to beginning M4. The immediate next work is to connect the new knowledge index to a controlled execution adapter, preserving the distinction between a predicted outcome and an observation returned by the environment. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

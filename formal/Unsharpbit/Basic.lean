@@ -4,3 +4,4 @@ import Unsharpbit.Basic.Goal
 import Unsharpbit.Basic.Action
 import Unsharpbit.Basic.Cost
 import Unsharpbit.Basic.Transition
+import Unsharpbit.Knowledge

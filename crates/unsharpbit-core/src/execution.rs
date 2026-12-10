@@ -384,12 +384,19 @@ mod tests {
     #[test]
     fn simulated_goal_loop_respects_step_budget() {
         let mut world = SimulatedWorld::new(std::iter::empty::<String>());
-        let actions = [Action::new(
-            "make progress",
-            std::iter::empty::<String>(),
-            [crate::Fact::inferred("intermediate")],
-        )];
-        let goal = crate::Goal::new(["never produced"]);
+        let actions = [
+            Action::new(
+                "make progress",
+                std::iter::empty::<String>(),
+                [crate::Fact::inferred("intermediate")],
+            ),
+            Action::new(
+                "finish",
+                ["intermediate"],
+                [crate::Fact::inferred("eventual goal")],
+            ),
+        ];
+        let goal = crate::Goal::new(["eventual goal"]);
         let mut knowledge = KnowledgeBase::new();
 
         let outcome = run_simulated_goal(

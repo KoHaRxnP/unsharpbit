@@ -41,7 +41,7 @@ theorem execution_observation_is_recorded_as_observation
 theorem execution_observation_increments_knowledge_revision
     (knowledge : KnowledgeBase) (actionName statement : String) (status : ExecutionStatus) :
     (ingestExecutionObservation knowledge actionName
-      { status := status, observation := some statement }).revision =
+      { status := status, observations := [statement] }).revision =
         knowledge.revision + 1 := by
   simp [ingestExecutionObservation, recordEvidence]
 

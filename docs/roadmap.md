@@ -18,7 +18,7 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
 | M3 — Finite-State Search | Core algorithms and initial Pareto reduction complete; assurance and full memory measurements open | BFS, UCS, A*, and state-indexed Pareto labels are implemented. Differential tests and abstract Lean preservation results exist; end-to-end and allocator-level measurements remain. Rust search code is not yet proven to refine Lean. |
-| M4 — Execution & Verification | Initial adapter slice implemented; environment integration and verification open | A provenance-aware knowledge index is connected to a synchronous executor interface. Adapter-returned observations enter the index; real environment executors, persistence, and goal verification remain open. |
+| M4 — Execution & Verification | Initial simulator loop implemented; general environment integration and verification open | A bounded BFS → simulated execution → observed-state verification → replanning loop now reaches explicitly observed goals in a deterministic in-memory world. Real environment executors, persistence, and broader verification remain open. |
 | M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
 
@@ -209,6 +209,18 @@ Exit criteria:
 - Strict goal satisfaction depends on appropriate observations or evidence.
 - Integration tests exercise both matching and divergent execution outcomes.
 
+
+#### M4.2 — Plan, execute, observe, and replan loop
+
+- [x] Seed the knowledge index from the simulator's initial world facts as observations.
+- [x] Run bounded BFS from the current observed snapshot, execute one action, and rebuild the next planning state from actual simulator facts.
+- [x] Replan before every subsequent action instead of blindly completing a stale multi-step plan.
+- [x] Require strict observed goal satisfaction before returning GoalReached.
+- [x] Return distinct outcomes for exhaustive no-plan, search limits, execution stops, and step-budget exhaustion.
+- [x] Test a multi-step goal, unavailable prerequisites, and a finite execution budget.
+
+This is an initial vertical slice over the deterministic simulator. It does not yet implement generic executor state snapshots, robust divergence recovery from arbitrary tools, rollback, parallel execution, or real operating-system/browser actions. The current divergence comparison is diagnostic; the key safety property is that every next planning decision uses a fresh snapshot of actual simulated facts.
+
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
@@ -281,4 +293,4 @@ These requirements apply to every milestone:
 
 M3.3's remaining allocator-level memory and end-to-end search measurements remain open. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile also remains open.
 
-These measurement tasks are no longer a gate to beginning M4. The immediate next work is to connect the new knowledge index to a controlled execution adapter, preserving the distinction between a predicted outcome and an observation returned by the environment. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.
+These measurement tasks are no longer a gate to beginning M4. The immediate next work is to generalize the simulator loop around an explicit environment snapshot contract, then test divergence and recovery with a deliberately non-deterministic test executor. Predictions must remain separate from observations. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

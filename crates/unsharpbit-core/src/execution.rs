@@ -147,7 +147,6 @@ impl Executor for SimulatedWorld {
     }
 }
 
-
 /// Outcome of repeatedly planning from the latest simulated-world snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SimulatedRunOutcome {
@@ -316,7 +315,6 @@ mod tests {
     fn action() -> Action {
         Action::new("probe-service", std::iter::empty::<String>(), [])
     }
-
 
     #[test]
     fn simulated_goal_loop_executes_a_multi_step_plan_and_reaches_observed_goal() {

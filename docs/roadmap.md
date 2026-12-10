@@ -18,7 +18,7 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
 | M3 — Finite-State Search | Core algorithms and initial Pareto reduction complete; assurance and full memory measurements open | BFS, UCS, A*, and state-indexed Pareto labels are implemented. Differential tests and abstract Lean preservation results exist; end-to-end and allocator-level measurements remain. Rust search code is not yet proven to refine Lean. |
-| M4 — Execution & Verification | Knowledge foundation started | A provenance-aware knowledge index now separates observations, inferences, predictions, and unknowns. External execution and evidence-backed verification are not implemented yet. |
+| M4 — Execution & Verification | Initial adapter slice implemented; environment integration and verification open | A provenance-aware knowledge index is connected to a synchronous executor interface. Adapter-returned observations enter the index; real environment executors, persistence, and goal verification remain open. |
 | M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
 
@@ -176,11 +176,11 @@ Exit criteria:
 - [x] Give each record a deterministic revision and define latest-record replacement semantics.
 - [x] Ensure predictions and unknown records cannot satisfy observed or known evidence predicates.
 - [x] Define the abstract model and prove the corresponding separation properties in Lean 4.
-- [ ] Connect execution/tool observations to the knowledge index through a typed adapter.
+- [x] Connect execution/tool observations to the knowledge index through a typed adapter (initial synchronous interface; one observation per report).
 - [ ] Add persistence and historical evidence retention without conflating it with the current-state index.
 - [ ] Define conflict, freshness, and source-trust policies before supporting concurrent or external knowledge sources.
 
-The current Rust and Lean models are parallel implementations; no refinement proof connects them.
+The current Rust and Lean models are parallel implementations; no refinement proof connects them. The execution adapter is a synchronous interface with a stub-tested implementation boundary, not yet a real OS, browser, or process executor.
 
 Work:
 - Define an execution boundary that is separate from the transition model.

@@ -200,6 +200,29 @@ mod tests {
     }
 
     #[test]
+    fn simulated_execution_updates_world_and_knowledge_together() {
+        let mut world = SimulatedWorld::new(["source exists"]);
+        let action = Action::new(
+            "copy",
+            ["source exists"],
+            [
+                crate::Fact::inferred("destination exists"),
+                crate::Fact::inferred("copy complete"),
+            ],
+        );
+        let mut knowledge = KnowledgeBase::new();
+
+        let receipt = execute_and_record(&mut world, &action, &mut knowledge).unwrap();
+
+        assert_eq!(receipt.status, ExecutionStatus::Succeeded);
+        assert_eq!(receipt.knowledge_revision, Some(2));
+        assert!(knowledge.is_observed("destination exists"));
+        assert!(knowledge.is_observed("copy complete"));
+        assert!(world.contains("destination exists"));
+        assert!(world.contains("copy complete"));
+    }
+
+    #[test]
     fn successful_execution_records_only_adapter_observation() {
         let mut executor = StubExecutor {
             report: Ok(ExecutionReport {

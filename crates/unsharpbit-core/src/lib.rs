@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub mod cost;
+pub mod execution;
 pub mod knowledge;
 
 /// Epistemic status of a statement recorded in a state.

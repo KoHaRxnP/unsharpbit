@@ -49,17 +49,17 @@ def hasPredictedEvidence (knowledge : KnowledgeBase) (statement : String) : Bool
 theorem recording_prediction_is_not_observation
     (knowledge : KnowledgeBase) (statement source : String) :
     hasObservedEvidence (recordEvidence knowledge statement EvidenceKind.prediction source) statement = false := by
-  simp [hasObservedEvidence, latestEvidence, recordEvidence]
+  simp [hasObservedEvidence, latestEvidence, recordEvidence] <;> decide
 
 theorem recording_prediction_is_not_known
     (knowledge : KnowledgeBase) (statement source : String) :
     hasKnownEvidence (recordEvidence knowledge statement EvidenceKind.prediction source) statement = false := by
-  simp [hasKnownEvidence, latestEvidence, recordEvidence]
+  simp [hasKnownEvidence, latestEvidence, recordEvidence] <;> decide
 
 theorem recording_unknown_is_not_known
     (knowledge : KnowledgeBase) (statement source : String) :
     hasKnownEvidence (recordEvidence knowledge statement EvidenceKind.unknown source) statement = false := by
-  simp [hasKnownEvidence, latestEvidence, recordEvidence]
+  simp [hasKnownEvidence, latestEvidence, recordEvidence] <;> decide
 
 theorem recording_evidence_increments_revision
     (knowledge : KnowledgeBase) (statement source : String) (kind : EvidenceKind) :

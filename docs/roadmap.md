@@ -182,6 +182,18 @@ Exit criteria:
 
 The current Rust and Lean models are parallel implementations; no refinement proof connects them. The execution adapter is a synchronous interface with a stub-tested implementation boundary, not yet a real OS, browser, or process executor.
 
+#### M4.1 — Deterministic simulated execution
+
+- [x] Add an in-memory simulated world with an explicit set of present facts.
+- [x] Enforce action preconditions against the simulated world's actual facts.
+- [x] Apply action effects to the simulated world and return each resulting fact as an observation.
+- [x] Record multiple observations from one execution report in the knowledge index.
+- [x] Keep report ingestion atomic: invalid evidence must not leave a partially updated knowledge index.
+- [x] Test successful execution, blocked actions, multi-effect observation, and knowledge ingestion.
+- [x] Extend the Lean report model to a list of observations and prove the no-observation and singleton-observation properties.
+
+The simulator is deterministic test infrastructure, not a secure sandbox and not a real operating-system executor. Its behavior is tested in Rust; Lean specifies the abstract evidence-ingestion rule, but no Rust-to-Lean refinement proof exists.
+
 Work:
 - Define an execution boundary that is separate from the transition model.
 - Introduce explicit execution outcomes, including success, failure, timeout, and partial completion.
@@ -189,7 +201,7 @@ Work:
 - Reconcile observed outcomes with predicted outcomes without overwriting evidence with predictions.
 - Verify explicit claims and goal conditions against collected evidence.
 - Support replanning when execution diverges from prediction.
-- Begin with a controlled, deterministic test environment before connecting broader tools.
+- [x] Begin with a controlled, deterministic test environment before connecting broader tools (in-memory simulator only).
 
 Exit criteria:
 - An action can be predicted, attempted, observed, and verified as distinct steps.

@@ -125,12 +125,8 @@ impl KnowledgeBase {
 
     /// Only observations and inferences count as known reasoning inputs.
     pub fn is_known(&self, statement: &str) -> bool {
-        self.get(statement).is_some_and(|r| {
-            matches!(
-                r.kind,
-                EvidenceKind::Observation | EvidenceKind::Inference
-            )
-        })
+        self.get(statement)
+            .is_some_and(|r| matches!(r.kind, EvidenceKind::Observation | EvidenceKind::Inference))
     }
 
     pub fn is_predicted(&self, statement: &str) -> bool {

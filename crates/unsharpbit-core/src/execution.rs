@@ -4,7 +4,10 @@
 //! statements returned in its observation field are recorded as observations;
 //! predicted action effects are never copied into the knowledge base.
 
-use crate::{knowledge::{KnowledgeBase, KnowledgeError}, Action};
+use crate::{
+    knowledge::{KnowledgeBase, KnowledgeError},
+    Action,
+};
 
 /// What the executor reports about an attempted action.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,18 +64,13 @@ pub fn execute_and_record<E: Executor>(
     action: &Action,
     knowledge: &mut KnowledgeBase,
 ) -> Result<ExecutionReceipt, ExecutionError<E::Error>> {
-    let report = executor
-        .execute(action)
-        .map_err(ExecutionError::Executor)?;
+    let report = executor.execute(action).map_err(ExecutionError::Executor)?;
 
     let knowledge_revision = report
         .observation
         .map(|observation| {
             knowledge
-                .observe(
-                    observation.statement,
-                    format!("execution:{}", action.name),
-                )
+                .observe(observation.statement, format!("execution:{}", action.name))
                 .map_err(ExecutionError::Knowledge)
         })
         .transpose()?;
@@ -160,7 +158,9 @@ mod tests {
 
     #[test]
     fn executor_error_leaves_knowledge_unchanged() {
-        let mut executor = StubExecutor { report: Err("tool unavailable") };
+        let mut executor = StubExecutor {
+            report: Err("tool unavailable"),
+        };
         let mut knowledge = KnowledgeBase::new();
 
         assert_eq!(

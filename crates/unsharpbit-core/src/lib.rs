@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub mod cost;
 pub mod execution;
 pub mod knowledge;
+pub mod verification;
 
 /// Epistemic status of a statement recorded in a state.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

@@ -22,6 +22,8 @@ The project is intentionally not defined by a particular neural architecture. La
 - **Execution:** the actual attempt to perform an action in an environment.
 - **Observation:** evidence about the environment after execution.
 - **Verification:** evaluation of observations and evidence against explicit claims or goal conditions.
+- **Representation:** task-relevant descriptions of an environment, potentially at multiple levels of detail, with a path back to concrete evidence.
+- **Draft Goal:** a proposed interpretation of a human request; it is not executable until ambiguities and constraints have been reviewed and confirmed.
 
 Predicted states and observed states must remain distinguishable. A prediction is not a fact, and a successful test is evidence for a claim rather than a universal proof of correctness.
 

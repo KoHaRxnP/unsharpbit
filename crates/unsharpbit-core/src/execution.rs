@@ -224,9 +224,12 @@ pub fn run_goal<E>(
     limits: crate::SearchLimits,
     max_steps: usize,
     knowledge: &mut KnowledgeBase,
-) -> Result<RunOutcome, RunError<E::Error, E::Error>>
+) -> Result<
+    RunOutcome,
+    RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>,
+>
 where
-    E: Executor + SnapshotProvider<Error = E::Error>,
+    E: Executor + SnapshotProvider,
 {
     let mut receipts = Vec::new();
 
@@ -331,6 +334,53 @@ pub fn run_simulated_goal(
 mod tests {
     use super::*;
 
+    struct DivergingExecutor {
+        facts: BTreeSet<String>,
+    }
+
+    impl Executor for DivergingExecutor {
+        type Error = &'static str;
+
+        fn execute(&mut self, action: &Action) -> Result<ExecutionReport, Self::Error> {
+            match action.name.as_str() {
+                "attempt" => {
+                    self.facts.remove("ready");
+                    self.facts.insert("fallback available".into());
+                    Ok(ExecutionReport {
+                        status: ExecutionStatus::Succeeded,
+                        observations: vec![ExecutionObservation {
+                            statement: "fallback available".into(),
+                        }],
+                    })
+                }
+                "finish from fallback" => {
+                    self.facts.insert("goal reached".into());
+                    Ok(ExecutionReport {
+                        status: ExecutionStatus::Succeeded,
+                        observations: vec![ExecutionObservation {
+                            statement: "goal reached".into(),
+                        }],
+                    })
+                }
+                _ => Err("unexpected action"),
+            }
+        }
+    }
+
+    impl SnapshotProvider for DivergingExecutor {
+        type Error = &'static str;
+
+        fn snapshot(&self) -> Result<Vec<ExecutionObservation>, Self::Error> {
+            Ok(self
+                .facts
+                .iter()
+                .map(|statement| ExecutionObservation {
+                    statement: statement.clone(),
+                })
+                .collect())
+        }
+    }
+
     struct StubExecutor {
         report: Result<ExecutionReport, &'static str>,
     }
@@ -345,6 +395,46 @@ mod tests {
 
     fn action() -> Action {
         Action::new("probe-service", std::iter::empty::<String>(), [])
+    }
+
+    #[test]
+    fn generic_goal_loop_replans_after_observed_prediction_divergence() {
+        let mut executor = DivergingExecutor {
+            facts: BTreeSet::from(["ready".to_owned()]),
+        };
+        let actions = [
+            Action::new(
+                "attempt",
+                ["ready"],
+                [crate::Fact::inferred("goal reached")],
+            ),
+            Action::new(
+                "finish from fallback",
+                ["fallback available"],
+                [crate::Fact::inferred("goal reached")],
+            ),
+        ];
+        let goal = crate::Goal::new(["goal reached"]);
+        let mut knowledge = KnowledgeBase::new();
+
+        let outcome = run_goal(
+            &mut executor,
+            &goal,
+            &actions,
+            crate::SearchLimits::default(),
+            3,
+            &mut knowledge,
+        )
+        .unwrap();
+
+        let RunOutcome::GoalReached { steps, receipts } = outcome else {
+            panic!("expected replanning to recover from the divergent action");
+        };
+        assert_eq!(steps, 2);
+        assert_eq!(receipts[0].action_name, "attempt");
+        assert_eq!(receipts[1].action_name, "finish from fallback");
+        assert!(knowledge.is_observed("fallback available"));
+        assert!(knowledge.is_observed("goal reached"));
     }
 
     #[test]

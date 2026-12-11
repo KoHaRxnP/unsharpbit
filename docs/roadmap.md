@@ -284,6 +284,20 @@ The ledger-backed runner uses caller-provided run IDs and deterministic step lab
 
 This is a local filesystem inspection adapter, not a sandbox or a complete Git/Cargo integration. It does not execute Cargo, Git, build scripts, tests, or repository code. File contents are returned only through an explicit bounded read call and are not copied into the evidence ledger automatically. The initial adapter is synchronous and local; platform-specific race-free open semantics and richer Git/worktree support remain open.
 
+#### M4.8 — Repository structure and symbol index
+
+- [x] Parse Cargo manifest files as TOML and extract package name/version plus workspace-root/member declarations.
+- [x] Parse Rust source files into syntax trees without compiling or executing repository code.
+- [x] Index function, struct, enum, trait, type-alias, constant, static, macro, module, and method declarations with source file and line.
+- [x] Preserve module nesting for inline modules and record `use` declarations as source-level import hints.
+- [x] Keep malformed or unreadable files as explicit diagnostics while continuing to index other files.
+- [x] Provide deterministic lookup by symbol path and source file.
+- [ ] Resolve out-of-line module declarations to source files and build a validated package/module graph.
+- [ ] Resolve imports into dependency edges; current import records are syntax hints, not name resolution.
+- [ ] Add content fingerprints and incremental invalidation for changed files.
+
+The index is a navigational syntax projection, not a Rust compiler frontend. It does not expand macros, evaluate `cfg`, resolve names or types, model generated code, or establish semantic dependencies. Package membership is extracted from individual manifests; workspace glob expansion and Cargo's full package-resolution semantics are not implemented. Parse failures are diagnostics, not evidence that a file is semantically invalid. The index is derived from the adapter's bounded read-only snapshot and does not modify the repository.
+
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
@@ -383,4 +397,4 @@ These requirements apply to every milestone:
 
 M3.3's remaining allocator-level memory and end-to-end search measurements remain open. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile also remains open.
 
-These measurement tasks are no longer a gate to beginning M4. M4.6 now connects action reports and fresh snapshots to the append-only evidence ledger with caller-supplied execution and resource identifiers. M4.7 now provides a bounded, read-only local repository adapter with explicit file reads and evidence ingestion. The next step is to improve repository facts and symbol/build metadata incrementally, then benchmark hierarchical representations against concrete repository tasks. In parallel, document the representation requirements that M5.5 must evaluate; do not prematurely implement a generic abstraction framework before a concrete environment and benchmark exist. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.
+These measurement tasks are no longer a gate to beginning M4. M4.6 now connects action reports and fresh snapshots to the append-only evidence ledger with caller-supplied execution and resource identifiers. M4.7 now provides a bounded, read-only local repository adapter with explicit file reads and evidence ingestion. M4.8 adds a first syntax-level package/module/symbol index; module resolution, semantic dependency edges, fingerprints, and incremental invalidation remain open. The next step is to improve repository facts and symbol/build metadata incrementally, then benchmark hierarchical representations against concrete repository tasks. In parallel, document the representation requirements that M5.5 must evaluate; do not prematurely implement a generic abstraction framework before a concrete environment and benchmark exist. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

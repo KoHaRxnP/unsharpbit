@@ -6,23 +6,23 @@ on:
   pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  rust:
-    name: Rust
+  format:
+    name: Format Rust sources
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
-      - name: Format Rust sources on main pushes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: cargo fmt --all
-      - name: Commit formatting fixes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+          components: rustfmt
+      - name: Apply and commit formatting
         run: |
+          cargo fmt --all
           if ! git diff --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -30,6 +30,21 @@ jobs:
             git commit -m "Apply Rust formatting" -m "Co-authored-by: OpenAI Codex <noreply@openai.com>"
             git push
           fi
+
+  rust:
+    name: Rust
+    needs: format
+    if: always() && (needs.format.result == 'success' || needs.format.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

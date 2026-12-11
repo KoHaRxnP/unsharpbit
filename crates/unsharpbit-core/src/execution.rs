@@ -295,8 +295,8 @@ where
             });
         };
 
-        let receipt = execute_and_record(executor, next_action, knowledge)
-            .map_err(RunError::Execution)?;
+        let receipt =
+            execute_and_record(executor, next_action, knowledge).map_err(RunError::Execution)?;
         let succeeded = receipt.status == ExecutionStatus::Succeeded;
         receipts.push(receipt.clone());
 

@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    knowledge::{KnowledgeBase, KnowledgeError},
+    knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeBase, KnowledgeError},
     Action,
 };
 
@@ -58,6 +58,41 @@ pub struct ExecutionReceipt {
     pub action_name: String,
     pub status: ExecutionStatus,
     pub knowledge_revision: Option<u64>,
+    /// Caller-assigned execution identifier, when ledger integration is enabled.
+    pub execution_id: Option<String>,
+    /// Last ledger revision written by this execution, when any evidence was recorded.
+    pub ledger_revision: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunEvidenceContext {
+    /// Stable identifier for one plan/execute/observe/replan session.
+    pub run_id: String,
+    /// Optional resource identity, ideally including a version or commit.
+    pub resource: Option<String>,
+}
+
+impl RunEvidenceContext {
+    pub fn new(run_id: impl Into<String>, resource: Option<String>) -> Self {
+        Self { run_id: run_id.into(), resource }
+    }
+
+    fn validate(&self) -> Result<(), KnowledgeError> {
+        if self.run_id.trim().is_empty() {
+            return Err(KnowledgeError::EmptyExecutionId);
+        }
+        if self.resource.as_ref().is_some_and(|v| v.trim().is_empty()) {
+            return Err(KnowledgeError::EmptyResource);
+        }
+        Ok(())
+    }
+
+    fn evidence_context(&self, execution_id: String) -> EvidenceContext {
+        EvidenceContext {
+            execution_id: Some(execution_id),
+            resource: self.resource.clone(),
+        }
+    }
 }
 
 /// Failure while executing an action or recording its observation.
@@ -78,23 +113,108 @@ pub fn execute_and_record<E: Executor>(
     knowledge: &mut KnowledgeBase,
 ) -> Result<ExecutionReceipt, ExecutionError<E::Error>> {
     let report = executor.execute(action).map_err(ExecutionError::Executor)?;
-
-    let mut updated_knowledge = knowledge.clone();
-    let mut knowledge_revision = None;
-    for observation in report.observations {
-        knowledge_revision = Some(
-            updated_knowledge
-                .observe(observation.statement, format!("execution:{}", action.name))
-                .map_err(ExecutionError::Knowledge)?,
-        );
-    }
-    *knowledge = updated_knowledge;
+    let knowledge_revision = ingest_observations(
+        &report.observations,
+        &format!("execution:{}", action.name),
+        knowledge,
+        None,
+        EvidenceContext::default(),
+    ).map_err(ExecutionError::Knowledge)?;
 
     Ok(ExecutionReceipt {
         action_name: action.name.clone(),
         status: report.status,
         knowledge_revision,
+        execution_id: None,
+        ledger_revision: None,
     })
+}
+
+/// Execute an action and atomically ingest its observations into both indexes.
+///
+/// The caller supplies the execution identifier; this function does not invent
+/// timestamps or identifiers. If either index rejects any observation, neither
+/// index is changed. An executor error also leaves both indexes unchanged.
+pub fn execute_and_record_with_ledger<E: Executor>(
+    executor: &mut E,
+    action: &Action,
+    knowledge: &mut KnowledgeBase,
+    ledger: &mut EvidenceLedger,
+    context: &RunEvidenceContext,
+    execution_id: impl Into<String>,
+) -> Result<ExecutionReceipt, ExecutionError<E::Error>> {
+    context.validate().map_err(ExecutionError::Knowledge)?;
+    let execution_id = execution_id.into();
+    if execution_id.trim().is_empty() {
+        return Err(ExecutionError::Knowledge(KnowledgeError::EmptyExecutionId));
+    }
+    let report = executor.execute(action).map_err(ExecutionError::Executor)?;
+    let evidence_context = context.evidence_context(execution_id.clone());
+    let (knowledge_revision, ledger_revision) = ingest_observations(
+        &report.observations,
+        &format!("execution:{}", action.name),
+        knowledge,
+        Some(ledger),
+        evidence_context,
+    ).map_err(ExecutionError::Knowledge)?;
+
+    Ok(ExecutionReceipt {
+        action_name: action.name.clone(),
+        status: report.status,
+        knowledge_revision,
+        execution_id: Some(execution_id),
+        ledger_revision,
+    })
+}
+
+/// Atomically update the current-state index and, when supplied, the event ledger.
+fn ingest_observations(
+    observations: &[ExecutionObservation],
+    source: &str,
+    knowledge: &mut KnowledgeBase,
+    ledger: Option<&mut EvidenceLedger>,
+    context: EvidenceContext,
+) -> Result<(Option<u64>, Option<u64>), KnowledgeError> {
+    let mut updated_knowledge = knowledge.clone();
+    let mut updated_ledger = ledger.as_deref().cloned();
+    let mut knowledge_revision = None;
+    let mut ledger_revision = None;
+
+    for observation in observations {
+        knowledge_revision = Some(
+            updated_knowledge.observe(observation.statement.clone(), source.to_owned())?,
+        );
+        if let Some(updated) = updated_ledger.as_mut() {
+            ledger_revision = Some(updated.append(
+                observation.statement.clone(),
+                EvidenceKind::Observation,
+                source.to_owned(),
+                context.clone(),
+            )?);
+        }
+    }
+
+    *knowledge = updated_knowledge;
+    if let (Some(target), Some(updated)) = (ledger, updated_ledger) {
+        *target = updated;
+    }
+    Ok((knowledge_revision, ledger_revision))
+}
+
+fn record_snapshot(
+    observations: &[ExecutionObservation],
+    knowledge: &mut KnowledgeBase,
+    ledger: &mut EvidenceLedger,
+    context: EvidenceContext,
+) -> Result<(), KnowledgeError> {
+    ingest_observations(
+        observations,
+        "environment:snapshot",
+        knowledge,
+        Some(ledger),
+        context,
+    )?;
+    Ok(())
 }
 
 /// A deterministic, in-memory environment for integration tests and examples.

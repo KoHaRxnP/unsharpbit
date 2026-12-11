@@ -569,6 +569,18 @@ mod tests {
     }
 
     #[test]
+    fn git_head_reference_cannot_escape_git_metadata_directory() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join(".git")).unwrap();
+        fs::write(temp.0.join(".git/HEAD"), "ref: ../../outside\n").unwrap();
+        fs::write(temp.0.join("outside"), "0123456789012345678901234567890123456789\n").unwrap();
+
+        let snapshot = RepositoryAdapter::open(&temp.0).unwrap().inspect().unwrap();
+        assert_eq!(snapshot.git.head.as_deref(), Some("ref: ../../outside"));
+        assert_eq!(snapshot.git.commit, None);
+    }
+
+    #[test]
     fn missing_git_metadata_is_not_reported_as_a_commit() {
         let temp = TempDir::new();
         let snapshot = RepositoryAdapter::open(&temp.0).unwrap().inspect().unwrap();

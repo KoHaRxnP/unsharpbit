@@ -384,14 +384,14 @@ where
             });
         }
 
-        if step == options.max_steps {
+        if step == max_steps {
             return Ok(RunOutcome::StepLimitReached {
                 steps: receipts.len(),
                 receipts,
             });
         }
 
-        let search = crate::breadth_first_search(&observed_state, goal, actions, options.limits)
+        let search = crate::breadth_first_search(&observed_state, goal, actions, limits)
             .map_err(RunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
@@ -482,14 +482,14 @@ where
                 receipts,
             });
         }
-        if step == max_steps {
+        if step == options.max_steps {
             return Ok(RunOutcome::StepLimitReached {
                 steps: receipts.len(),
                 receipts,
             });
         }
 
-        let search = crate::breadth_first_search(&observed_state, goal, actions, limits)
+        let search = crate::breadth_first_search(&observed_state, goal, actions, options.limits)
             .map_err(RunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,

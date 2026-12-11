@@ -193,7 +193,14 @@ impl RepositoryAdapter {
                     if depth + 1 < self.limits.max_depth {
                         stack.push((path, depth + 1));
                     } else {
-                        truncated = true;
+                        let has_children = fs::read_dir(&path)
+                            .map_err(|source| RepositoryError::Io {
+                                path: path.clone(),
+                                source,
+                            })?
+                            .next()
+                            .is_some();
+                        truncated |= has_children;
                     }
                 }
             }
@@ -483,6 +490,19 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Cargo.toml", "src", "src/lib.rs"]
         );
+    }
+
+    #[test]
+    fn depth_limit_only_reports_omitted_entries() {
+        let temp = TempDir::new();
+        fs::create_dir(temp.0.join("empty")).unwrap();
+        let empty_adapter = RepositoryAdapter::with_limits(&temp.0, RepositoryLimits {
+            max_entries: 8, max_depth: 1, max_file_bytes: 8,
+        }).unwrap();
+        assert!(!empty_adapter.inspect().unwrap().truncated);
+
+        fs::write(temp.0.join("empty/child"), "x").unwrap();
+        assert!(empty_adapter.inspect().unwrap().truncated);
     }
 
     #[test]

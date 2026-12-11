@@ -16,54 +16,66 @@ structure EvidenceRecord where
   revision : Nat
   deriving Repr
 
-structure KnowledgeBase where
+structure EvidenceLedger where
   revision : Nat
   records : List EvidenceRecord
   deriving Repr
 
-def recordEvidence (knowledge : KnowledgeBase) (statement : String)
-    (kind : EvidenceKind) (source : String) : KnowledgeBase :=
-  let nextRevision := knowledge.revision + 1
+def appendEvidence (ledger : EvidenceLedger) (statement : String)
+    (kind : EvidenceKind) (source : String) : EvidenceLedger :=
+  let nextRevision := ledger.revision + 1
   { revision := nextRevision
-    records := knowledge.records ++
+    records := ledger.records ++
       [{ statement := statement, kind := kind, source := source, revision := nextRevision }] }
 
-def latestEvidence (knowledge : KnowledgeBase) (statement : String) : Option EvidenceRecord :=
-  knowledge.records.reverse.find? (fun record => record.statement == statement)
+def latestLedgerEvidence (ledger : EvidenceLedger) (statement : String) : Option EvidenceRecord :=
+  ledger.records.reverse.find? (fun record => record.statement == statement)
 
-def hasObservedEvidence (knowledge : KnowledgeBase) (statement : String) : Bool :=
-  match latestEvidence knowledge statement with
+theorem append_evidence_increments_revision
+    (ledger : EvidenceLedger) (statement source : String) (kind : EvidenceKind) :
+    (appendEvidence ledger statement kind source).revision = ledger.revision + 1 := by
+  simp [appendEvidence]
+
+theorem append_evidence_increases_history_length
+    (ledger : EvidenceLedger) (statement source : String) (kind : EvidenceKind) :
+    (appendEvidence ledger statement kind source).records.length = ledger.records.length + 1 := by
+  simp [appendEvidence]
+
+def recordEvidence (ledger : EvidenceLedger) (statement : String)
+    (kind : EvidenceKind) (source : String) : EvidenceLedger :=
+  appendEvidence ledger statement kind source
+
+def latestEvidence (ledger : EvidenceLedger) (statement : String) : Option EvidenceRecord :=
+  latestLedgerEvidence ledger statement
+
+def hasObservedEvidence (ledger : EvidenceLedger) (statement : String) : Bool :=
+  match latestEvidence ledger statement with
   | some record => record.kind == EvidenceKind.observation
   | none => false
 
-def hasKnownEvidence (knowledge : KnowledgeBase) (statement : String) : Bool :=
-  match latestEvidence knowledge statement with
+def hasKnownEvidence (ledger : EvidenceLedger) (statement : String) : Bool :=
+  match latestEvidence ledger statement with
   | some record => record.kind == EvidenceKind.observation || record.kind == EvidenceKind.inference
   | none => false
 
-def hasPredictedEvidence (knowledge : KnowledgeBase) (statement : String) : Bool :=
-  match latestEvidence knowledge statement with
+def hasPredictedEvidence (ledger : EvidenceLedger) (statement : String) : Bool :=
+  match latestEvidence ledger statement with
   | some record => record.kind == EvidenceKind.prediction
   | none => false
 
 theorem recording_prediction_is_not_observation
-    (knowledge : KnowledgeBase) (statement source : String) :
-    hasObservedEvidence (recordEvidence knowledge statement EvidenceKind.prediction source) statement = false := by
-  simp [hasObservedEvidence, latestEvidence, recordEvidence] <;> decide
+    (ledger : EvidenceLedger) (statement source : String) :
+    hasObservedEvidence (recordEvidence ledger statement EvidenceKind.prediction source) statement = false := by
+  simp [hasObservedEvidence, latestEvidence, latestLedgerEvidence, recordEvidence, appendEvidence] <;> decide
 
 theorem recording_prediction_is_not_known
-    (knowledge : KnowledgeBase) (statement source : String) :
-    hasKnownEvidence (recordEvidence knowledge statement EvidenceKind.prediction source) statement = false := by
-  simp [hasKnownEvidence, latestEvidence, recordEvidence] <;> decide
+    (ledger : EvidenceLedger) (statement source : String) :
+    hasKnownEvidence (recordEvidence ledger statement EvidenceKind.prediction source) statement = false := by
+  simp [hasKnownEvidence, latestEvidence, latestLedgerEvidence, recordEvidence, appendEvidence] <;> decide
 
 theorem recording_unknown_is_not_known
-    (knowledge : KnowledgeBase) (statement source : String) :
-    hasKnownEvidence (recordEvidence knowledge statement EvidenceKind.unknown source) statement = false := by
-  simp [hasKnownEvidence, latestEvidence, recordEvidence] <;> decide
-
-theorem recording_evidence_increments_revision
-    (knowledge : KnowledgeBase) (statement source : String) (kind : EvidenceKind) :
-    (recordEvidence knowledge statement kind source).revision = knowledge.revision + 1 := by
-  simp [recordEvidence]
+    (ledger : EvidenceLedger) (statement source : String) :
+    hasKnownEvidence (recordEvidence ledger statement EvidenceKind.unknown source) statement = false := by
+  simp [hasKnownEvidence, latestEvidence, latestLedgerEvidence, recordEvidence, appendEvidence] <;> decide
 
 end Unsharpbit

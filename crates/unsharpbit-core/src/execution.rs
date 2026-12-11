@@ -436,6 +436,103 @@ where
     unreachable!("the bounded loop returns at the step limit")
 }
 
+/// Ledger-backed variant of the goal loop.
+///
+/// Each action gets a stable caller-run-scoped execution ID. Each environment
+/// snapshot is separately identified, so snapshot evidence cannot be confused
+/// with the executor's action report. Resource identity is caller-supplied.
+pub fn run_goal_with_ledger<E>(
+    executor: &mut E,
+    goal: &crate::Goal,
+    actions: &[Action],
+    limits: crate::SearchLimits,
+    max_steps: usize,
+    knowledge: &mut KnowledgeBase,
+    ledger: &mut EvidenceLedger,
+    context: &RunEvidenceContext,
+) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
+where
+    E: Executor + SnapshotProvider,
+{
+    context.validate().map_err(RunError::Knowledge)?;
+    let mut receipts = Vec::new();
+
+    for step in 0..=max_steps {
+        let snapshot = executor.snapshot().map_err(RunError::Snapshot)?;
+        let snapshot_context = context.evidence_context(format!("{}:snapshot:{step}", context.run_id));
+        record_snapshot(&snapshot, knowledge, ledger, snapshot_context)
+            .map_err(RunError::Knowledge)?;
+
+        let mut observed_state = crate::State::new();
+        for observation in snapshot {
+            observed_state.record(crate::Fact::observed(observation.statement));
+        }
+
+        if goal.is_satisfied_by(&observed_state) {
+            return Ok(RunOutcome::GoalReached {
+                steps: receipts.len(),
+                receipts,
+            });
+        }
+        if step == max_steps {
+            return Ok(RunOutcome::StepLimitReached {
+                steps: receipts.len(),
+                receipts,
+            });
+        }
+
+        let search = crate::breadth_first_search(&observed_state, goal, actions, limits)
+            .map_err(RunError::Search)?;
+        let plan = match search {
+            crate::SearchOutcome::Found(found) => found.plan,
+            crate::SearchOutcome::NoPlan { expanded_states } => {
+                return Ok(RunOutcome::NoPlan {
+                    steps: receipts.len(),
+                    expanded_states,
+                    receipts,
+                });
+            }
+            crate::SearchOutcome::LimitReached { reason, expanded_states, .. } => {
+                return Ok(RunOutcome::SearchLimitReached {
+                    steps: receipts.len(),
+                    reason,
+                    expanded_states,
+                    receipts,
+                });
+            }
+        };
+        let Some(next_action) = plan.actions.first() else {
+            return Ok(RunOutcome::NoPlan {
+                steps: receipts.len(),
+                expanded_states: 0,
+                receipts,
+            });
+        };
+
+        let execution_id = format!("{}:step:{}", context.run_id, step + 1);
+        let receipt = execute_and_record_with_ledger(
+            executor,
+            next_action,
+            knowledge,
+            ledger,
+            context,
+            execution_id,
+        )
+        .map_err(RunError::Execution)?;
+        let succeeded = receipt.status == ExecutionStatus::Succeeded;
+        receipts.push(receipt.clone());
+        if !succeeded {
+            return Ok(RunOutcome::ExecutionStopped {
+                steps: receipts.len(),
+                receipt,
+                receipts,
+            });
+        }
+    }
+
+    unreachable!("the bounded loop returns at the step limit")
+}
+
 /// Simulator-specific convenience wrapper around the generic execution loop.
 pub type SimulatedRunOutcome = RunOutcome;
 pub type SimulatedRunError = RunError<std::convert::Infallible, std::convert::Infallible>;

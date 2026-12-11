@@ -573,7 +573,11 @@ mod tests {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join(".git")).unwrap();
         fs::write(temp.0.join(".git/HEAD"), "ref: ../../outside\n").unwrap();
-        fs::write(temp.0.join("outside"), "0123456789012345678901234567890123456789\n").unwrap();
+        fs::write(
+            temp.0.join("outside"),
+            "0123456789012345678901234567890123456789\n",
+        )
+        .unwrap();
 
         let snapshot = RepositoryAdapter::open(&temp.0).unwrap().inspect().unwrap();
         assert_eq!(snapshot.git.head.as_deref(), Some("ref: ../../outside"));

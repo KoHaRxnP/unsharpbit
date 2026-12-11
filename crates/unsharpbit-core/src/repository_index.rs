@@ -274,7 +274,7 @@ impl<'ast> Visit<'ast> for RustIndexVisitor<'_> {
             &name,
             SymbolKind::Module,
             item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)),
+            matches!(&item.vis, syn::Visibility::Public(_)),
         );
         self.module_stack.push(name);
         syn::visit::visit_item_mod(self, item);
@@ -286,44 +286,44 @@ impl<'ast> Visit<'ast> for RustIndexVisitor<'_> {
             &item.sig.ident.to_string(),
             SymbolKind::Function,
             item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)),
+            matches!(&item.vis, syn::Visibility::Public(_)),
         );
         syn::visit::visit_item_fn(self, item);
     }
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         self.add_symbol(&item.ident.to_string(), SymbolKind::Struct, item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)));
+            matches!(&item.vis, syn::Visibility::Public(_)));
         syn::visit::visit_item_struct(self, item);
     }
 
     fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
         self.add_symbol(&item.ident.to_string(), SymbolKind::Enum, item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)));
+            matches!(&item.vis, syn::Visibility::Public(_)));
         syn::visit::visit_item_enum(self, item);
     }
 
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
         self.add_symbol(&item.ident.to_string(), SymbolKind::Trait, item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)));
+            matches!(&item.vis, syn::Visibility::Public(_)));
         syn::visit::visit_item_trait(self, item);
     }
 
     fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
         self.add_symbol(&item.ident.to_string(), SymbolKind::TypeAlias, item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)));
+            matches!(&item.vis, syn::Visibility::Public(_)));
         syn::visit::visit_item_type(self, item);
     }
 
     fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
         self.add_symbol(&item.ident.to_string(), SymbolKind::Constant, item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)));
+            matches!(&item.vis, syn::Visibility::Public(_)));
         syn::visit::visit_item_const(self, item);
     }
 
     fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
         self.add_symbol(&item.ident.to_string(), SymbolKind::Static, item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)));
+            matches!(&item.vis, syn::Visibility::Public(_)));
         syn::visit::visit_item_static(self, item);
     }
 
@@ -350,7 +350,7 @@ impl<'ast> Visit<'ast> for RustIndexVisitor<'_> {
 
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
         self.add_symbol(&item.sig.ident.to_string(), SymbolKind::Method, item.span(),
-            matches!(item.vis, syn::Visibility::Public(_)));
+            matches!(&item.vis, syn::Visibility::Public(_)));
         syn::visit::visit_impl_item_fn(self, item);
     }
 
@@ -372,7 +372,7 @@ impl<'ast> Visit<'ast> for RustIndexVisitor<'_> {
 
 fn file_module_path(file: &str) -> Vec<String> {
     let path = Path::new(file);
-    let mut parts: Vec<String> = path
+    let parent: Vec<String> = path
         .parent()
         .into_iter()
         .flat_map(Path::components)
@@ -381,15 +381,19 @@ fn file_module_path(file: &str) -> Vec<String> {
             _ => None,
         })
         .collect();
+    // Treat the last src/ directory as the package's module root. This also
+    // works for workspace members such as crates/member/src/lib.rs.
+    let mut parts = parent
+        .iter()
+        .rposition(|part| part == "src")
+        .map(|index| parent[index + 1..].to_vec())
+        .unwrap_or(parent);
     if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
-        if file_name == "lib.rs" || file_name == "main.rs" || file_name == "mod.rs" {
-            // Directory components already describe these module roots.
-        } else if let Some(stem) = PathBuf::from(file_name).file_stem().and_then(|s| s.to_str()) {
-            parts.push(stem.to_owned());
+        if file_name != "lib.rs" && file_name != "main.rs" && file_name != "mod.rs" {
+            if let Some(stem) = PathBuf::from(file_name).file_stem().and_then(|s| s.to_str()) {
+                parts.push(stem.to_owned());
+            }
         }
-    }
-    if parts.first().is_some_and(|part| part == "src") {
-        parts.remove(0);
     }
     parts
 }

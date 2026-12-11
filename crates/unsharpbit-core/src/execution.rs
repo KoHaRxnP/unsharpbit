@@ -459,7 +459,8 @@ where
 
     for step in 0..=max_steps {
         let snapshot = executor.snapshot().map_err(RunError::Snapshot)?;
-        let snapshot_context = context.evidence_context(format!("{}:snapshot:{step}", context.run_id));
+        let snapshot_context =
+            context.evidence_context(format!("{}:snapshot:{step}", context.run_id));
         record_snapshot(&snapshot, knowledge, ledger, snapshot_context)
             .map_err(RunError::Knowledge)?;
 
@@ -492,7 +493,11 @@ where
                     receipts,
                 });
             }
-            crate::SearchOutcome::LimitReached { reason, expanded_states, .. } => {
+            crate::SearchOutcome::LimitReached {
+                reason,
+                expanded_states,
+                ..
+            } => {
                 return Ok(RunOutcome::SearchLimitReached {
                     steps: receipts.len(),
                     reason,

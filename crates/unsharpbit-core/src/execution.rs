@@ -887,8 +887,12 @@ mod tests {
             report: Ok(ExecutionReport {
                 status: ExecutionStatus::Succeeded,
                 observations: vec![
-                    ExecutionObservation { statement: "artifact exists".into() },
-                    ExecutionObservation { statement: "checksum matches".into() },
+                    ExecutionObservation {
+                        statement: "artifact exists".into(),
+                    },
+                    ExecutionObservation {
+                        statement: "checksum matches".into(),
+                    },
                 ],
             }),
         };
@@ -897,8 +901,14 @@ mod tests {
         let context = RunEvidenceContext::new("build-42", Some("repo@abc123".into()));
 
         let receipt = execute_and_record_with_ledger(
-            &mut executor, &action(), &mut knowledge, &mut ledger, &context, "build-42:step:1"
-        ).unwrap();
+            &mut executor,
+            &action(),
+            &mut knowledge,
+            &mut ledger,
+            &context,
+            "build-42:step:1",
+        )
+        .unwrap();
 
         assert_eq!(receipt.execution_id.as_deref(), Some("build-42:step:1"));
         assert_eq!(receipt.ledger_revision, Some(2));
@@ -918,8 +928,12 @@ mod tests {
             report: Ok(ExecutionReport {
                 status: ExecutionStatus::PartiallyCompleted,
                 observations: vec![
-                    ExecutionObservation { statement: "valid first".into() },
-                    ExecutionObservation { statement: " ".into() },
+                    ExecutionObservation {
+                        statement: "valid first".into(),
+                    },
+                    ExecutionObservation {
+                        statement: " ".into(),
+                    },
                 ],
             }),
         };
@@ -929,7 +943,12 @@ mod tests {
 
         assert_eq!(
             execute_and_record_with_ledger(
-                &mut executor, &action(), &mut knowledge, &mut ledger, &context, "run-1:step:1"
+                &mut executor,
+                &action(),
+                &mut knowledge,
+                &mut ledger,
+                &context,
+                "run-1:step:1"
             ),
             Err(ExecutionError::Knowledge(KnowledgeError::EmptyStatement))
         );
@@ -943,7 +962,9 @@ mod tests {
         let mut executor = StubExecutor {
             report: Ok(ExecutionReport {
                 status: ExecutionStatus::Failed,
-                observations: vec![ExecutionObservation { statement: "permission denied".into() }],
+                observations: vec![ExecutionObservation {
+                    statement: "permission denied".into(),
+                }],
             }),
         };
         let mut knowledge = KnowledgeBase::new();
@@ -951,8 +972,14 @@ mod tests {
         let context = RunEvidenceContext::new("run-failed", Some("repo@abc".into()));
 
         let receipt = execute_and_record_with_ledger(
-            &mut executor, &action(), &mut knowledge, &mut ledger, &context, "run-failed:step:1"
-        ).unwrap();
+            &mut executor,
+            &action(),
+            &mut knowledge,
+            &mut ledger,
+            &context,
+            "run-failed:step:1",
+        )
+        .unwrap();
 
         assert_eq!(receipt.status, ExecutionStatus::Failed);
         assert_eq!(ledger.entries().len(), 1);
@@ -973,9 +1000,16 @@ mod tests {
         let context = RunEvidenceContext::new("task-7", Some("repo@commit-a".into()));
 
         let outcome = run_goal_with_ledger(
-            &mut world, &goal, &actions, crate::SearchLimits::default(), 2,
-            &mut knowledge, &mut ledger, &context,
-        ).unwrap();
+            &mut world,
+            &goal,
+            &actions,
+            crate::SearchLimits::default(),
+            2,
+            &mut knowledge,
+            &mut ledger,
+            &context,
+        )
+        .unwrap();
 
         let RunOutcome::GoalReached { steps, receipts } = outcome else {
             panic!("expected observed goal");
@@ -995,9 +1029,10 @@ mod tests {
             entry.context.execution_id.as_deref() == Some("task-7:snapshot:1")
                 && entry.record.statement == "artifact complete"
         }));
-        assert!(ledger.entries().iter().all(|entry| {
-            entry.context.resource.as_deref() == Some("repo@commit-a")
-        }));
+        assert!(ledger
+            .entries()
+            .iter()
+            .all(|entry| { entry.context.resource.as_deref() == Some("repo@commit-a") }));
     }
 
     #[test]
@@ -1007,11 +1042,19 @@ mod tests {
         let mut ledger = EvidenceLedger::new();
         let context = RunEvidenceContext::new(" ", None);
         let result = run_goal_with_ledger(
-            &mut world, &crate::Goal::new(["goal"]), &[], crate::SearchLimits::default(), 1,
-            &mut knowledge, &mut ledger, &context,
+            &mut world,
+            &crate::Goal::new(["goal"]),
+            &[],
+            crate::SearchLimits::default(),
+            1,
+            &mut knowledge,
+            &mut ledger,
+            &context,
         );
-        assert_eq!(result, Err(RunError::Knowledge(KnowledgeError::EmptyExecutionId)));
+        assert_eq!(
+            result,
+            Err(RunError::Knowledge(KnowledgeError::EmptyExecutionId))
+        );
         assert!(ledger.entries().is_empty());
     }
-
 }

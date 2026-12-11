@@ -496,9 +496,15 @@ mod tests {
     fn depth_limit_only_reports_omitted_entries() {
         let temp = TempDir::new();
         fs::create_dir(temp.0.join("empty")).unwrap();
-        let empty_adapter = RepositoryAdapter::with_limits(&temp.0, RepositoryLimits {
-            max_entries: 8, max_depth: 1, max_file_bytes: 8,
-        }).unwrap();
+        let empty_adapter = RepositoryAdapter::with_limits(
+            &temp.0,
+            RepositoryLimits {
+                max_entries: 8,
+                max_depth: 1,
+                max_file_bytes: 8,
+            },
+        )
+        .unwrap();
         assert!(!empty_adapter.inspect().unwrap().truncated);
 
         fs::write(temp.0.join("empty/child"), "x").unwrap();

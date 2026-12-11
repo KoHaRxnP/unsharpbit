@@ -41,6 +41,17 @@ pub trait Executor {
     fn execute(&mut self, action: &Action) -> Result<ExecutionReport, Self::Error>;
 }
 
+/// Provides a fresh, authoritative snapshot of the environment after execution.
+///
+/// Snapshot entries must represent directly observed facts, not predicted
+/// effects. Absence from a snapshot means only "not present in this snapshot";
+/// it is not automatically a proof of negation.
+pub trait SnapshotProvider {
+    type Error;
+
+    fn snapshot(&self) -> Result<Vec<ExecutionObservation>, Self::Error>;
+}
+
 /// Evidence that an action was attempted and what the adapter reported.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExecutionReceipt {
@@ -115,6 +126,19 @@ impl SimulatedWorld {
     }
 }
 
+impl SnapshotProvider for SimulatedWorld {
+    type Error = std::convert::Infallible;
+
+    fn snapshot(&self) -> Result<Vec<ExecutionObservation>, Self::Error> {
+        Ok(self
+            .facts()
+            .map(|statement| ExecutionObservation {
+                statement: statement.to_owned(),
+            })
+            .collect())
+    }
+}
+
 impl Executor for SimulatedWorld {
     type Error = std::convert::Infallible;
 
@@ -147,9 +171,9 @@ impl Executor for SimulatedWorld {
     }
 }
 
-/// Outcome of repeatedly planning from the latest simulated-world snapshot.
+/// Outcome of a bounded plan/execute/observe/replan loop.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SimulatedRunOutcome {
+pub enum RunOutcome {
     GoalReached {
         steps: usize,
         receipts: Vec<ExecutionReceipt>,
@@ -176,65 +200,71 @@ pub enum SimulatedRunOutcome {
     },
 }
 
-/// Errors that can occur in the bounded simulated planning/execution loop.
+/// Errors from planning, executing, obtaining a snapshot, or recording evidence.
 #[derive(Debug, Eq, PartialEq)]
-pub enum SimulatedRunError {
+pub enum RunError<E, S> {
     Search(crate::SearchError),
-    Execution(ExecutionError<std::convert::Infallible>),
+    Execution(ExecutionError<E>),
+    Snapshot(S),
+    Knowledge(KnowledgeError),
 }
 
-/// Run a bounded plan/execute/observe/replan loop against the deterministic simulator.
+/// Execute a bounded goal-directed loop against any executor with snapshots.
 ///
-/// A fresh BFS is performed from the simulator's actual facts before every
-/// action. Initial simulator facts are entered into the knowledge index as
-/// observations. After each successful action, the loop checks the actual
-/// world against the action's predicted effects and then replans from the
-/// observed snapshot. This is a controlled integration path, not a general
-/// executor orchestration API or a real-world sandbox.
-pub fn run_simulated_goal(
-    world: &mut SimulatedWorld,
+/// Every planning iteration starts from a fresh snapshot. Predicted effects
+/// are never used as the next planning state: the environment snapshot is
+/// authoritative. If execution succeeds but the environment diverges from
+/// the predicted transition, the next iteration naturally replans from that
+/// divergent snapshot. This function does not assume that an executor is
+/// deterministic or that a successful status proves the requested effect.
+pub fn run_goal<E>(
+    executor: &mut E,
     goal: &crate::Goal,
     actions: &[Action],
     limits: crate::SearchLimits,
     max_steps: usize,
     knowledge: &mut KnowledgeBase,
-) -> Result<SimulatedRunOutcome, SimulatedRunError> {
+) -> Result<RunOutcome, RunError<E::Error, E::Error>>
+where
+    E: Executor + SnapshotProvider<Error = E::Error>,
+{
     let mut receipts = Vec::new();
 
-    for statement in world.facts() {
-        if !knowledge.is_observed(statement) {
-            knowledge
-                .observe(statement.to_owned(), "simulated-world:initial-state")
-                .map_err(|error| SimulatedRunError::Execution(ExecutionError::Knowledge(error)))?;
-        }
-    }
-
     for step in 0..=max_steps {
+        let snapshot = executor.snapshot().map_err(RunError::Snapshot)?;
         let mut observed_state = crate::State::new();
-        for statement in world.facts() {
-            observed_state.record(crate::Fact::observed(statement.to_owned()));
+        let mut updated_knowledge = knowledge.clone();
+
+        for observation in snapshot {
+            observed_state.record(crate::Fact::observed(observation.statement.clone()));
+            if !updated_knowledge.is_observed(&observation.statement) {
+                updated_knowledge
+                    .observe(observation.statement, "environment:snapshot")
+                    .map_err(RunError::Knowledge)?;
+            }
         }
+        *knowledge = updated_knowledge;
 
         if goal.is_satisfied_by(&observed_state) {
-            return Ok(SimulatedRunOutcome::GoalReached {
+            return Ok(RunOutcome::GoalReached {
                 steps: receipts.len(),
                 receipts,
             });
         }
 
         if step == max_steps {
-            return Ok(SimulatedRunOutcome::StepLimitReached {
+            return Ok(RunOutcome::StepLimitReached {
                 steps: receipts.len(),
                 receipts,
             });
         }
 
         let search = crate::breadth_first_search(&observed_state, goal, actions, limits)
-            .map_err(SimulatedRunError::Search)?;
+            .map_err(RunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
             crate::SearchOutcome::NoPlan { expanded_states } => {
-                return Ok(SimulatedRunOutcome::NoPlan {
+                return Ok(RunOutcome::NoPlan {
                     steps: receipts.len(),
                     expanded_states,
                     receipts,
@@ -245,7 +275,7 @@ pub fn run_simulated_goal(
                 expanded_states,
                 ..
             } => {
-                return Ok(SimulatedRunOutcome::SearchLimitReached {
+                return Ok(RunOutcome::SearchLimitReached {
                     steps: receipts.len(),
                     reason,
                     expanded_states,
@@ -255,45 +285,46 @@ pub fn run_simulated_goal(
         };
 
         let Some(next_action) = plan.actions.first() else {
-            // The strict observed-goal check above is authoritative. A
-            // predictive empty plan cannot be treated as completion.
-            return Ok(SimulatedRunOutcome::NoPlan {
+            return Ok(RunOutcome::NoPlan {
                 steps: receipts.len(),
                 expanded_states: 0,
                 receipts,
             });
         };
 
-        let predicted = crate::predict_transition(&observed_state, next_action);
-        let receipt = execute_and_record(world, next_action, knowledge)
-            .map_err(SimulatedRunError::Execution)?;
+        let receipt = execute_and_record(executor, next_action, knowledge)
+            .map_err(RunError::Execution)?;
         let succeeded = receipt.status == ExecutionStatus::Succeeded;
         receipts.push(receipt.clone());
 
         if !succeeded {
-            return Ok(SimulatedRunOutcome::ExecutionStopped {
+            return Ok(RunOutcome::ExecutionStopped {
                 steps: receipts.len(),
                 receipt,
                 receipts,
             });
         }
 
-        // The next iteration always replans from actual facts. This explicit
-        // comparison makes prediction divergence observable to callers during
-        // debugging without allowing predictions to overwrite observations.
-        if let Ok(predicted_state) = predicted {
-            for effect in &next_action.effects {
-                let expected = predicted_state.has_known(&effect.statement);
-                let actual = world.contains(&effect.statement);
-                if expected != actual {
-                    // Divergence is handled by the mandatory replan below.
-                    break;
-                }
-            }
-        }
+        // The next iteration obtains a new environment snapshot and replans.
+        // Do not advance using the predicted transition here.
     }
 
     unreachable!("the bounded loop returns at the step limit")
+}
+
+/// Simulator-specific convenience wrapper around the generic execution loop.
+pub type SimulatedRunOutcome = RunOutcome;
+pub type SimulatedRunError = RunError<std::convert::Infallible, std::convert::Infallible>;
+
+pub fn run_simulated_goal(
+    world: &mut SimulatedWorld,
+    goal: &crate::Goal,
+    actions: &[Action],
+    limits: crate::SearchLimits,
+    max_steps: usize,
+    knowledge: &mut KnowledgeBase,
+) -> Result<SimulatedRunOutcome, SimulatedRunError> {
+    run_goal(world, goal, actions, limits, max_steps, knowledge)
 }
 
 #[cfg(test)]

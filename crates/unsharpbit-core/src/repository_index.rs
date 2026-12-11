@@ -1,0 +1,433 @@
+//! Hierarchical, read-only indexing of Rust repository structure.
+//!
+//! This index is a navigational projection over concrete files. It is not a
+//! complete semantic model: macro expansion, generated code, cfg evaluation,
+//! name resolution, and type checking are deliberately out of scope.
+
+use crate::repository::{
+    RepositoryAdapter, RepositoryEntryKind, RepositoryError,
+};
+use proc_macro2::Span;
+use quote::ToTokens;
+use std::path::{Path, PathBuf};
+use syn::{spanned::Spanned, visit::Visit};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackageRecord {
+    pub manifest_path: String,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub is_workspace_root: bool,
+    pub workspace_members: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModuleRecord {
+    pub path: String,
+    pub source_file: String,
+    pub line: usize,
+    pub inline: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum SymbolKind {
+    Function,
+    Struct,
+    Enum,
+    Trait,
+    TypeAlias,
+    Constant,
+    Static,
+    Macro,
+    Module,
+    Method,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SymbolRecord {
+    pub path: String,
+    pub name: String,
+    pub kind: SymbolKind,
+    pub source_file: String,
+    pub line: usize,
+    pub public: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportRecord {
+    pub module_path: String,
+    pub source_file: String,
+    pub line: usize,
+    pub declaration: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IndexDiagnostic {
+    pub source_file: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RepositoryIndex {
+    pub packages: Vec<PackageRecord>,
+    pub modules: Vec<ModuleRecord>,
+    pub symbols: Vec<SymbolRecord>,
+    pub imports: Vec<ImportRecord>,
+    pub diagnostics: Vec<IndexDiagnostic>,
+}
+
+impl RepositoryIndex {
+    /// Build a bounded index from the adapter's current file snapshot.
+    /// Parse failures are retained as diagnostics rather than hidden.
+    pub fn build(adapter: &RepositoryAdapter) -> Result<Self, RepositoryIndexError> {
+        let snapshot = adapter.inspect()?;
+        let mut index = Self::default();
+
+        for entry in &snapshot.entries {
+            if entry.kind != RepositoryEntryKind::File {
+                continue;
+            }
+            if entry.path == "Cargo.toml" || entry.path.ends_with("/Cargo.toml") {
+                match adapter.read_file(&entry.path) {
+                    Ok(bytes) => match std::str::from_utf8(&bytes) {
+                        Ok(source) => match source.parse::<toml::Value>() {
+                            Ok(value) => index.packages.push(package_record(&entry.path, &value)),
+                            Err(error) => index.diagnostics.push(IndexDiagnostic {
+                                source_file: entry.path.clone(),
+                                message: format!("invalid Cargo manifest TOML: {error}"),
+                            }),
+                        },
+                        Err(error) => index.diagnostics.push(IndexDiagnostic {
+                            source_file: entry.path.clone(),
+                            message: format!("Cargo manifest is not UTF-8: {error}"),
+                        }),
+                    },
+                    Err(error) => index.diagnostics.push(IndexDiagnostic {
+                        source_file: entry.path.clone(),
+                        message: format!("could not read Cargo manifest: {error:?}"),
+                    }),
+                }
+            }
+
+            if !entry.path.ends_with(".rs") {
+                continue;
+            }
+            let bytes = match adapter.read_file(&entry.path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    index.diagnostics.push(IndexDiagnostic {
+                        source_file: entry.path.clone(),
+                        message: format!("could not read Rust source: {error:?}"),
+                    });
+                    continue;
+                }
+            };
+            let source = match std::str::from_utf8(&bytes) {
+                Ok(source) => source,
+                Err(error) => {
+                    index.diagnostics.push(IndexDiagnostic {
+                        source_file: entry.path.clone(),
+                        message: format!("Rust source is not UTF-8: {error}"),
+                    });
+                    continue;
+                }
+            };
+            let syntax = match syn::parse_file(source) {
+                Ok(syntax) => syntax,
+                Err(error) => {
+                    index.diagnostics.push(IndexDiagnostic {
+                        source_file: entry.path.clone(),
+                        message: format!("Rust syntax parse failed: {error}"),
+                    });
+                    continue;
+                }
+            };
+            let mut visitor = RustIndexVisitor::new(&entry.path);
+            visitor.visit_file(&syntax);
+            index.modules.extend(visitor.modules);
+            index.symbols.extend(visitor.symbols);
+            index.imports.extend(visitor.imports);
+        }
+
+        index.packages.sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
+        index.modules.sort_by(|a, b| {
+            (&a.path, &a.source_file, a.line).cmp(&(&b.path, &b.source_file, b.line))
+        });
+        index.symbols.sort_by(|a, b| {
+            (&a.path, &a.source_file, a.line).cmp(&(&b.path, &b.source_file, b.line))
+        });
+        index.imports.sort_by(|a, b| {
+            (&a.module_path, &a.source_file, a.line)
+                .cmp(&(&b.module_path, &b.source_file, b.line))
+        });
+        index.diagnostics.sort_by(|a, b| {
+            (&a.source_file, &a.message).cmp(&(&b.source_file, &b.message))
+        });
+        Ok(index)
+    }
+
+    pub fn symbols_in_file<'a>(&'a self, file: &'a str) -> impl Iterator<Item = &'a SymbolRecord> {
+        self.symbols.iter().filter(move |symbol| symbol.source_file == file)
+    }
+
+    pub fn find_symbol<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a SymbolRecord> {
+        self.symbols.iter().filter(move |symbol| symbol.path == path)
+    }
+}
+
+#[derive(Debug)]
+pub enum RepositoryIndexError {
+    Repository(RepositoryError),
+}
+
+impl From<RepositoryError> for RepositoryIndexError {
+    fn from(error: RepositoryError) -> Self {
+        Self::Repository(error)
+    }
+}
+
+fn package_record(path: &str, manifest: &toml::Value) -> PackageRecord {
+    let package = manifest.get("package");
+    let workspace = manifest.get("workspace");
+    let members = workspace
+        .and_then(|value| value.get("members"))
+        .and_then(toml::Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    PackageRecord {
+        manifest_path: path.to_owned(),
+        name: package
+            .and_then(|value| value.get("name"))
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned),
+        version: package
+            .and_then(|value| value.get("version"))
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned),
+        is_workspace_root: workspace.is_some(),
+        workspace_members: members,
+    }
+}
+
+struct RustIndexVisitor<'a> {
+    source_file: &'a str,
+    module_stack: Vec<String>,
+    modules: Vec<ModuleRecord>,
+    symbols: Vec<SymbolRecord>,
+    imports: Vec<ImportRecord>,
+}
+
+impl<'a> RustIndexVisitor<'a> {
+    fn new(source_file: &'a str) -> Self {
+        Self {
+            source_file,
+            module_stack: file_module_path(source_file),
+            modules: Vec::new(),
+            symbols: Vec::new(),
+            imports: Vec::new(),
+        }
+    }
+
+    fn module_path(&self) -> String {
+        self.module_stack.join("::")
+    }
+
+    fn add_symbol(&mut self, name: &str, kind: SymbolKind, span: Span, public: bool) {
+        let module = self.module_path();
+        let path = if module.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{module}::{name}")
+        };
+        self.symbols.push(SymbolRecord {
+            path,
+            name: name.to_owned(),
+            kind,
+            source_file: self.source_file.to_owned(),
+            line: span.start().line,
+            public,
+        });
+    }
+}
+
+impl<'ast> Visit<'ast> for RustIndexVisitor<'_> {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        let name = item.ident.to_string();
+        let module = if self.module_path().is_empty() {
+            name.clone()
+        } else {
+            format!("{}::{name}", self.module_path())
+        };
+        self.modules.push(ModuleRecord {
+            path: module,
+            source_file: self.source_file.to_owned(),
+            line: item.span().start().line,
+            inline: item.content.is_some(),
+        });
+        self.add_symbol(
+            &name,
+            SymbolKind::Module,
+            item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)),
+        );
+        self.module_stack.push(name);
+        syn::visit::visit_item_mod(self, item);
+        self.module_stack.pop();
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.add_symbol(
+            &item.sig.ident.to_string(),
+            SymbolKind::Function,
+            item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)),
+        );
+        syn::visit::visit_item_fn(self, item);
+    }
+
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        self.add_symbol(&item.ident.to_string(), SymbolKind::Struct, item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)));
+        syn::visit::visit_item_struct(self, item);
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        self.add_symbol(&item.ident.to_string(), SymbolKind::Enum, item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)));
+        syn::visit::visit_item_enum(self, item);
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        self.add_symbol(&item.ident.to_string(), SymbolKind::Trait, item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)));
+        syn::visit::visit_item_trait(self, item);
+    }
+
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        self.add_symbol(&item.ident.to_string(), SymbolKind::TypeAlias, item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)));
+        syn::visit::visit_item_type(self, item);
+    }
+
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        self.add_symbol(&item.ident.to_string(), SymbolKind::Constant, item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)));
+        syn::visit::visit_item_const(self, item);
+    }
+
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        self.add_symbol(&item.ident.to_string(), SymbolKind::Static, item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)));
+        syn::visit::visit_item_static(self, item);
+    }
+
+    fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+        if let Some(ident) = &item.ident {
+            self.add_symbol(&ident.to_string(), SymbolKind::Macro, item.span(), false);
+        }
+        syn::visit::visit_item_macro(self, item);
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.add_symbol(&item.sig.ident.to_string(), SymbolKind::Method, item.span(),
+            matches!(item.vis, syn::Visibility::Public(_)));
+        syn::visit::visit_impl_item_fn(self, item);
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        self.add_symbol(&item.sig.ident.to_string(), SymbolKind::Method, item.span(), false);
+        syn::visit::visit_trait_item_fn(self, item);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.imports.push(ImportRecord {
+            module_path: self.module_path(),
+            source_file: self.source_file.to_owned(),
+            line: item.span().start().line,
+            declaration: item.to_token_stream().to_string(),
+        });
+        syn::visit::visit_item_use(self, item);
+    }
+}
+
+fn file_module_path(file: &str) -> Vec<String> {
+    let path = Path::new(file);
+    let mut parts: Vec<String> = path
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .filter_map(|part| match part {
+            std::path::Component::Normal(value) => value.to_str().map(str::to_owned),
+            _ => None,
+        })
+        .collect();
+    if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
+        if file_name == "lib.rs" || file_name == "main.rs" || file_name == "mod.rs" {
+            // Directory components already describe these module roots.
+        } else if let Some(stem) = PathBuf::from(file_name).file_stem().and_then(|s| s.to_str()) {
+            parts.push(stem.to_owned());
+        }
+    }
+    if parts.first().is_some_and(|part| part == "src") {
+        parts.remove(0);
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, sync::atomic::{AtomicU64, Ordering}};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("unsharpbit-index-{}-{id}", std::process::id()));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn indexes_packages_modules_symbols_and_imports_deterministically() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("src")).unwrap();
+        fs::write(temp.0.join("Cargo.toml"),
+            "[package]\nname = \"sample\"\nversion = \"1.2.3\"\n").unwrap();
+        fs::write(temp.0.join("src/lib.rs"),
+            "use std::fmt;\npub struct Widget;\npub mod nested { pub enum State { Ready } fn hidden() {} }\nimpl Widget { pub fn render(&self) {} }\n").unwrap();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let first = RepositoryIndex::build(&adapter).unwrap();
+        let second = RepositoryIndex::build(&adapter).unwrap();
+
+        assert_eq!(first, second);
+        assert_eq!(first.packages[0].name.as_deref(), Some("sample"));
+        assert_eq!(first.packages[0].version.as_deref(), Some("1.2.3"));
+        assert!(first.imports.iter().any(|item| item.declaration.contains("std :: fmt")));
+        assert!(first.find_symbol("nested::State").any(|item| item.kind == SymbolKind::Enum));
+        assert!(first.find_symbol("Widget::render").any(|item| item.kind == SymbolKind::Method));
+        assert!(first.modules.iter().any(|item| item.path == "nested" && item.inline));
+    }
+
+    #[test]
+    fn malformed_rust_is_reported_without_discarding_other_files() {
+        let temp = TempDir::new();
+        fs::create_dir(temp.0.join("src")).unwrap();
+        fs::write(temp.0.join("src/lib.rs"), "pub fn good() {}").unwrap();
+        fs::write(temp.0.join("src/bad.rs"), "pub fn broken( {").unwrap();
+        let index = RepositoryIndex::build(&RepositoryAdapter::open(&temp.0).unwrap()).unwrap();
+        assert!(index.find_symbol("good").next().is_some());
+        assert!(index.diagnostics.iter().any(|item| item.source_file == "src/bad.rs"));
+    }
+}

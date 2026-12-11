@@ -364,10 +364,37 @@ impl RepositoryAdapter {
             }
         };
         let commit = if let Some(reference) = head.strip_prefix("ref: ") {
-            fs::read_to_string(git_dir.join(reference))
-                .ok()
-                .map(|value| value.trim().to_owned())
-                .filter(|value| is_hex_object_id(value))
+            let relative = Path::new(reference);
+            if relative.as_os_str().is_empty()
+                || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+            {
+                None
+            } else {
+                let mut candidate = git_dir.clone();
+                let mut safe = true;
+                for part in relative.components() {
+                    let Component::Normal(name) = part else {
+                        safe = false;
+                        break;
+                    };
+                    candidate.push(name);
+                    match fs::symlink_metadata(&candidate) {
+                        Ok(metadata) if !metadata.file_type().is_symlink() => {}
+                        _ => {
+                            safe = false;
+                            break;
+                        }
+                    }
+                }
+                if safe {
+                    fs::read_to_string(candidate)
+                        .ok()
+                        .map(|value| value.trim().to_owned())
+                        .filter(|value| is_hex_object_id(value))
+                } else {
+                    None
+                }
+            }
         } else if is_hex_object_id(&head) {
             Some(head.clone())
         } else {

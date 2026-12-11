@@ -113,13 +113,16 @@ impl VerificationSpec {
 
     /// Convert the initial conjunctive Goal model into observed-evidence claims.
     pub fn for_goal(goal: &Goal) -> Result<Self, VerificationSpecError> {
-        Self::new(goal.conditions.iter().enumerate().map(|(index, statement)| {
-            VerificationClaim {
-                id: format!("goal-condition-{index}"),
-                statement: statement.clone(),
-                requirement: EvidenceRequirement::Observed,
-            }
-        }))
+        Self::new(
+            goal.conditions
+                .iter()
+                .enumerate()
+                .map(|(index, statement)| VerificationClaim {
+                    id: format!("goal-condition-{index}"),
+                    statement: statement.clone(),
+                    requirement: EvidenceRequirement::Observed,
+                }),
+        )
     }
 
     pub fn claims(&self) -> &[VerificationClaim] {
@@ -198,7 +201,11 @@ mod tests {
         let goal = Goal::new(["binary builds"]);
         let spec = VerificationSpec::for_goal(&goal).unwrap();
 
-        for kind in [EvidenceKind::Prediction, EvidenceKind::Inference, EvidenceKind::Unknown] {
+        for kind in [
+            EvidenceKind::Prediction,
+            EvidenceKind::Inference,
+            EvidenceKind::Unknown,
+        ] {
             let report = spec.verify(&[evidence("binary builds", kind, 1)]);
             assert!(!report.is_verified());
             assert_eq!(

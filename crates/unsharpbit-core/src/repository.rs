@@ -323,10 +323,8 @@ impl RepositoryAdapter {
             return Ok(CargoManifestHints::default());
         }
         let bytes = self.read_file("Cargo.toml")?;
-        let lines: Vec<_> = String::from_utf8_lossy(&bytes)
-            .lines()
-            .map(str::trim)
-            .collect();
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<_> = text.lines().map(str::trim).collect();
         Ok(CargoManifestHints {
             present: true,
             declares_package_section: lines.contains(&"[package]"),

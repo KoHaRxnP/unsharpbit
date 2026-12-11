@@ -272,6 +272,18 @@ The ledger is append-only within process memory only. It is not a database, a cr
 
 The ledger-backed runner uses caller-provided run IDs and deterministic step labels. It does not provide durable storage, concurrency control, tamper resistance, or a Rust-to-Lean refinement proof. Resource identifiers are caller-supplied and are only as meaningful as the adapter's versioning policy.
 
+#### M4.7 — Read-only repository adapter
+
+- [x] Add a local repository adapter that canonicalizes its root and performs bounded, deterministic directory inspection.
+- [x] Skip symlinks during traversal; reject symlinked or escaping paths during explicit file reads.
+- [x] Bound directory entries, traversal depth, and explicitly read file sizes.
+- [x] Expose shallow Cargo.toml section hints without claiming to parse Cargo metadata.
+- [x] Read basic Git HEAD information without invoking Git or executing repository-controlled code; worktree indirections and packed refs remain unsupported.
+- [x] Implement the snapshot-provider boundary and atomically ingest repository metadata into KnowledgeBase and EvidenceLedger.
+- [x] Test deterministic listing, limits, traversal rejection, content exclusion from metadata snapshots, evidence ingestion, and absent Git metadata.
+
+This is a local filesystem inspection adapter, not a sandbox or a complete Git/Cargo integration. It does not execute Cargo, Git, build scripts, tests, or repository code. File contents are returned only through an explicit bounded read call and are not copied into the evidence ledger automatically. The initial adapter is synchronous and local; platform-specific race-free open semantics and richer Git/worktree support remain open.
+
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
@@ -371,4 +383,4 @@ These requirements apply to every milestone:
 
 M3.3's remaining allocator-level memory and end-to-end search measurements remain open. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile also remains open.
 
-These measurement tasks are no longer a gate to beginning M4. M4.6 now connects action reports and fresh snapshots to the append-only evidence ledger with caller-supplied execution and resource identifiers. The next implementation step is a constrained, read-only repository adapter (repository metadata and file inspection first). In parallel, document the representation requirements that M5.5 must evaluate; do not prematurely implement a generic abstraction framework before a concrete environment and benchmark exist. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.
+These measurement tasks are no longer a gate to beginning M4. M4.6 now connects action reports and fresh snapshots to the append-only evidence ledger with caller-supplied execution and resource identifiers. M4.7 now provides a bounded, read-only local repository adapter with explicit file reads and evidence ingestion. The next step is to improve repository facts and symbol/build metadata incrementally, then benchmark hierarchical representations against concrete repository tasks. In parallel, document the representation requirements that M5.5 must evaluate; do not prematurely implement a generic abstraction framework before a concrete environment and benchmark exist. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

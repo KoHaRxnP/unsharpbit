@@ -116,7 +116,7 @@ pub fn execute_and_record<E: Executor>(
     knowledge: &mut KnowledgeBase,
 ) -> Result<ExecutionReceipt, ExecutionError<E::Error>> {
     let report = executor.execute(action).map_err(ExecutionError::Executor)?;
-    let knowledge_revision = ingest_observations(
+    let (knowledge_revision, _) = ingest_observations(
         &report.observations,
         &format!("execution:{}", action.name),
         knowledge,

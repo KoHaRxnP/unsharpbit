@@ -224,10 +224,7 @@ pub fn run_goal<E>(
     limits: crate::SearchLimits,
     max_steps: usize,
     knowledge: &mut KnowledgeBase,
-) -> Result<
-    RunOutcome,
-    RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>,
->
+) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
 where
     E: Executor + SnapshotProvider,
 {

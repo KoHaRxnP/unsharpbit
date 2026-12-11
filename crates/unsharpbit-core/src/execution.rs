@@ -98,6 +98,14 @@ impl RunEvidenceContext {
     }
 }
 
+/// Configuration shared by a ledger-backed planning session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LedgerRunOptions {
+    pub limits: crate::SearchLimits,
+    pub max_steps: usize,
+    pub context: RunEvidenceContext,
+}
+
 /// Failure while executing an action or recording its observation.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ExecutionError<E> {
@@ -376,14 +384,14 @@ where
             });
         }
 
-        if step == max_steps {
+        if step == options.max_steps {
             return Ok(RunOutcome::StepLimitReached {
                 steps: receipts.len(),
                 receipts,
             });
         }
 
-        let search = crate::breadth_first_search(&observed_state, goal, actions, limits)
+        let search = crate::breadth_first_search(&observed_state, goal, actions, options.limits)
             .map_err(RunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
@@ -445,19 +453,18 @@ pub fn run_goal_with_ledger<E>(
     executor: &mut E,
     goal: &crate::Goal,
     actions: &[Action],
-    limits: crate::SearchLimits,
-    max_steps: usize,
+    options: &LedgerRunOptions,
     knowledge: &mut KnowledgeBase,
     ledger: &mut EvidenceLedger,
-    context: &RunEvidenceContext,
 ) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
 where
     E: Executor + SnapshotProvider,
 {
+    let context = &options.context;
     context.validate().map_err(RunError::Knowledge)?;
     let mut receipts = Vec::new();
 
-    for step in 0..=max_steps {
+    for step in 0..=options.max_steps {
         let snapshot = executor.snapshot().map_err(RunError::Snapshot)?;
         let snapshot_context =
             context.evidence_context(format!("{}:snapshot:{step}", context.run_id));
@@ -1003,11 +1010,13 @@ mod tests {
             &mut world,
             &goal,
             &actions,
-            crate::SearchLimits::default(),
-            2,
+            &LedgerRunOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 2,
+                context,
+            },
             &mut knowledge,
             &mut ledger,
-            &context,
         )
         .unwrap();
 
@@ -1045,11 +1054,13 @@ mod tests {
             &mut world,
             &crate::Goal::new(["goal"]),
             &[],
-            crate::SearchLimits::default(),
-            1,
+            &LedgerRunOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 1,
+                context,
+            },
             &mut knowledge,
             &mut ledger,
-            &context,
         );
         assert_eq!(
             result,

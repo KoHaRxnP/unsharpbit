@@ -334,6 +334,20 @@ impl<'ast> Visit<'ast> for RustIndexVisitor<'_> {
         syn::visit::visit_item_macro(self, item);
     }
 
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        let type_name = match item.self_ty.as_ref() {
+            syn::Type::Path(path) => path.path.segments.last().map(|part| part.ident.to_string()),
+            _ => None,
+        };
+        if let Some(type_name) = type_name {
+            self.module_stack.push(type_name);
+            syn::visit::visit_item_impl(self, item);
+            self.module_stack.pop();
+        } else {
+            syn::visit::visit_item_impl(self, item);
+        }
+    }
+
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
         self.add_symbol(&item.sig.ident.to_string(), SymbolKind::Method, item.span(),
             matches!(item.vis, syn::Visibility::Public(_)));

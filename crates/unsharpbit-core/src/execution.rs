@@ -74,7 +74,10 @@ pub struct RunEvidenceContext {
 
 impl RunEvidenceContext {
     pub fn new(run_id: impl Into<String>, resource: Option<String>) -> Self {
-        Self { run_id: run_id.into(), resource }
+        Self {
+            run_id: run_id.into(),
+            resource,
+        }
     }
 
     fn validate(&self) -> Result<(), KnowledgeError> {
@@ -119,7 +122,8 @@ pub fn execute_and_record<E: Executor>(
         knowledge,
         None,
         EvidenceContext::default(),
-    ).map_err(ExecutionError::Knowledge)?;
+    )
+    .map_err(ExecutionError::Knowledge)?;
 
     Ok(ExecutionReceipt {
         action_name: action.name.clone(),
@@ -156,7 +160,8 @@ pub fn execute_and_record_with_ledger<E: Executor>(
         knowledge,
         Some(ledger),
         evidence_context,
-    ).map_err(ExecutionError::Knowledge)?;
+    )
+    .map_err(ExecutionError::Knowledge)?;
 
     Ok(ExecutionReceipt {
         action_name: action.name.clone(),
@@ -181,9 +186,8 @@ fn ingest_observations(
     let mut ledger_revision = None;
 
     for observation in observations {
-        knowledge_revision = Some(
-            updated_knowledge.observe(observation.statement.clone(), source.to_owned())?,
-        );
+        knowledge_revision =
+            Some(updated_knowledge.observe(observation.statement.clone(), source.to_owned())?);
         if let Some(updated) = updated_ledger.as_mut() {
             ledger_revision = Some(updated.append(
                 observation.statement.clone(),

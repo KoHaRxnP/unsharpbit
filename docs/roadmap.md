@@ -18,7 +18,7 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
 | M3 — Finite-State Search | Core algorithms and initial Pareto reduction complete; assurance and full memory measurements open | BFS, UCS, A*, and state-indexed Pareto labels are implemented. Differential tests and abstract Lean preservation results exist; end-to-end and allocator-level measurements remain. Rust search code is not yet proven to refine Lean. |
-| M4 — Execution & Verification | Initial simulator loop implemented; general environment integration and verification open | A bounded BFS → simulated execution → observed-state verification → replanning loop now reaches explicitly observed goals in a deterministic in-memory world. Real environment executors, persistence, and broader verification remain open. |
+| M4 — Execution & Verification | Generic snapshot-driven loop implemented; real environment integration and broader verification open | A bounded BFS → execution → authoritative environment snapshot → observed-state verification → replanning loop now works through generic executor and snapshot traits. Real OS/browser adapters, persistence, and broader verification remain open. |
 | M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
 
@@ -221,6 +221,18 @@ Exit criteria:
 
 This is an initial vertical slice over the deterministic simulator. It does not yet implement generic executor state snapshots, robust divergence recovery from arbitrary tools, rollback, parallel execution, or real operating-system/browser actions. The current divergence comparison is diagnostic; the key safety property is that every next planning decision uses a fresh snapshot of actual simulated facts.
 
+#### M4.3 — Generic environment snapshots and divergence recovery
+
+- [x] Define a snapshot-provider contract separate from action execution.
+- [x] Generalize the bounded goal loop to accept any executor that can provide authoritative snapshots.
+- [x] Rebuild each planning state exclusively from the latest environment snapshot; never advance the planner using predicted effects.
+- [x] Keep execution reports and environment snapshots as separate evidence channels.
+- [x] Support separate execution and snapshot error types.
+- [x] Add a deliberately divergent executor test: an action reports success but produces a different observed state, and the loop replans through an alternate action sequence to reach the goal.
+- [x] Preserve the deterministic simulator as a convenience implementation of the generic interfaces.
+
+The generic loop demonstrates recovery from a modeled prediction mismatch, not recovery from every class of real-world failure. Snapshot semantics are intentionally conservative: a missing statement is not automatically recorded as a proven negation. No real OS, browser, or process executor is connected yet.
+
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
@@ -293,4 +305,4 @@ These requirements apply to every milestone:
 
 M3.3's remaining allocator-level memory and end-to-end search measurements remain open. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile also remains open.
 
-These measurement tasks are no longer a gate to beginning M4. The immediate next work is to generalize the simulator loop around an explicit environment snapshot contract, then test divergence and recovery with a deliberately non-deterministic test executor. Predictions must remain separate from observations. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.
+These measurement tasks are no longer a gate to beginning M4. The immediate next work is to define explicit verification claims and evidence policies on top of generic snapshots. Then introduce a constrained, read-only environment adapter (repository metadata and file inspection first) before permitting mutations. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

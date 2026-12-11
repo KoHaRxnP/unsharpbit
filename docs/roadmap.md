@@ -178,7 +178,8 @@ Exit criteria:
 - [x] Define the abstract model and prove the corresponding separation properties in Lean 4.
 - [x] Connect execution/tool observations to the knowledge index through a typed adapter (initial synchronous interface; multiple observations per report).
 - [x] Add an append-only in-memory evidence ledger, separate from the current-state knowledge index; durable persistence remains open.
-- [x] Add explicit execution/resource scoping and revision cutoffs to verification so stale evidence is not silently reused.\n- [ ] Define conflict resolution and source-trust policies before supporting concurrent or external knowledge sources.
+- [x] Add explicit execution/resource scoping and revision cutoffs to verification so stale evidence is not silently reused.
+- [ ] Define conflict resolution and source-trust policies before supporting concurrent or external knowledge sources.
 
 The current Rust and Lean models are parallel implementations; no refinement proof connects them. The execution adapter is a synchronous interface with a stub-tested implementation boundary, not yet a real OS, browser, or process executor.
 
@@ -248,23 +249,16 @@ The verification API can consume either an explicit evidence slice or the append
 
 #### M4.5 — Evidence history and scoped verification
 
-- [x] Separate the latest-state KnowledgeBase index from an append-only in-memory EvidenceLedger.\n- [x] Assign monotonically increasing ledger revisions and retain prior evidence events.\n- [x] Attach optional execution IDs and resource/version identifiers to each event.\n- [x] Reject empty context identifiers and preserve ledger state on invalid input.\n- [x] Add verification scopes for execution, resource, and revision cutoffs.\n- [x] Return provenance context with each ledger-backed verification result.\n- [x] Test that evidence from an older run/resource cannot satisfy a newer run's verification.\n- [ ] Add durable persistence, concurrent writer semantics, source trust, and conflict resolution.\n\nThe ledger is append-only within process memory only. It is not a database, a cryptographic audit log, or a durability guarantee.\n\n### M5 — Adaptive Computation
+- [x] Separate the latest-state KnowledgeBase index from an append-only in-memory EvidenceLedger.
+- [x] Assign monotonically increasing ledger revisions and retain prior evidence events.
+- [x] Attach optional execution IDs and resource/version identifiers to each event.
+- [x] Reject empty context identifiers and preserve ledger state on invalid input.
+- [x] Add verification scopes for execution, resource, and revision cutoffs.
+- [x] Return provenance context with each ledger-backed verification result.
+- [x] Test that evidence from an older run/resource cannot satisfy a newer run's verification.
+- [ ] Add durable persistence, concurrent writer semantics, source trust, and conflict resolution.
 
-**Goal:** improve predictions and computation strategies using measured experience.
-
-Work:
-- Record prediction-versus-observation discrepancies.
-- Represent uncertainty and confidence without treating estimates as facts.
-- Evaluate model updates against held-out or reproducible cases.
-- Improve action selection and search ordering using evidence from prior runs.
-- Compare adaptive strategies against fixed baselines.
-- Investigate learned components only when they provide measurable improvements.
-
-Exit criteria:
-- Adaptation is driven by recorded outcomes and measurable criteria.
-- The system can distinguish model improvement from memorizing individual examples.
-- Regression tests prevent an update from silently degrading established behavior.
-- Learned components remain optional and replaceable.
+The ledger is append-only within process memory only. It is not a database, a cryptographic audit log, or a durability guarantee.
 
 ### M5 — Adaptive Computation
 

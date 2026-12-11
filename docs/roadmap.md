@@ -233,6 +233,19 @@ This is an initial vertical slice over the deterministic simulator. It does not 
 
 The generic loop demonstrates recovery from a modeled prediction mismatch, not recovery from every class of real-world failure. Snapshot semantics are intentionally conservative: a missing statement is not automatically recorded as a proven negation. No real OS, browser, or process executor is connected yet.
 
+#### M4.4 — Explicit evidence-backed verification
+
+- [x] Represent verification claims with stable identifiers and explicit evidence requirements.
+- [x] Support observed-only, known (observed or inferred), and recorded-evidence policies.
+- [x] Reject empty specifications, empty identifiers/statements, and duplicate claim identifiers.
+- [x] Report verified, missing-evidence, and insufficient-evidence outcomes separately.
+- [x] Preserve evidence source and revision in every successful or insufficient-evidence result.
+- [x] Select the latest supplied evidence record per statement; never interpret absence as proven negation.
+- [x] Convert the initial conjunctive Goal into observed-only verification claims.
+- [x] Add Lean definitions and theorems showing predictions/inferences cannot satisfy observed-only requirements and unknown evidence cannot satisfy known requirements.
+
+The verification API consumes an explicit evidence slice; callers must define its freshness boundary. The current KnowledgeBase is a latest-record index, not an immutable audit log. No claim is made that arbitrary test output proves an entire software specification. Verification policies are explicit and deliberately conservative.
+
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.

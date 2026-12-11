@@ -881,4 +881,137 @@ mod tests {
         );
         assert_eq!(knowledge.revision(), 0);
     }
+    #[test]
+    fn ledger_ingestion_records_every_observation_with_execution_context() {
+        let mut executor = StubExecutor {
+            report: Ok(ExecutionReport {
+                status: ExecutionStatus::Succeeded,
+                observations: vec![
+                    ExecutionObservation { statement: "artifact exists".into() },
+                    ExecutionObservation { statement: "checksum matches".into() },
+                ],
+            }),
+        };
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        let context = RunEvidenceContext::new("build-42", Some("repo@abc123".into()));
+
+        let receipt = execute_and_record_with_ledger(
+            &mut executor, &action(), &mut knowledge, &mut ledger, &context, "build-42:step:1"
+        ).unwrap();
+
+        assert_eq!(receipt.execution_id.as_deref(), Some("build-42:step:1"));
+        assert_eq!(receipt.ledger_revision, Some(2));
+        assert_eq!(ledger.entries().len(), 2);
+        assert!(ledger.entries().iter().all(|entry| {
+            entry.context.execution_id.as_deref() == Some("build-42:step:1")
+                && entry.context.resource.as_deref() == Some("repo@abc123")
+                && entry.record.kind == EvidenceKind::Observation
+        }));
+        assert!(knowledge.is_observed("artifact exists"));
+        assert!(knowledge.is_observed("checksum matches"));
+    }
+
+    #[test]
+    fn invalid_evidence_leaves_both_indexes_unchanged() {
+        let mut executor = StubExecutor {
+            report: Ok(ExecutionReport {
+                status: ExecutionStatus::PartiallyCompleted,
+                observations: vec![
+                    ExecutionObservation { statement: "valid first".into() },
+                    ExecutionObservation { statement: " ".into() },
+                ],
+            }),
+        };
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        let context = RunEvidenceContext::new("run-1", None);
+
+        assert_eq!(
+            execute_and_record_with_ledger(
+                &mut executor, &action(), &mut knowledge, &mut ledger, &context, "run-1:step:1"
+            ),
+            Err(ExecutionError::Knowledge(KnowledgeError::EmptyStatement))
+        );
+        assert_eq!(knowledge.revision(), 0);
+        assert_eq!(ledger.revision(), 0);
+        assert!(ledger.entries().is_empty());
+    }
+
+    #[test]
+    fn failed_execution_observations_are_still_recorded_in_ledger() {
+        let mut executor = StubExecutor {
+            report: Ok(ExecutionReport {
+                status: ExecutionStatus::Failed,
+                observations: vec![ExecutionObservation { statement: "permission denied".into() }],
+            }),
+        };
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        let context = RunEvidenceContext::new("run-failed", Some("repo@abc".into()));
+
+        let receipt = execute_and_record_with_ledger(
+            &mut executor, &action(), &mut knowledge, &mut ledger, &context, "run-failed:step:1"
+        ).unwrap();
+
+        assert_eq!(receipt.status, ExecutionStatus::Failed);
+        assert_eq!(ledger.entries().len(), 1);
+        assert!(knowledge.is_observed("permission denied"));
+    }
+
+    #[test]
+    fn ledger_backed_goal_loop_records_snapshots_and_action_receipts() {
+        let mut world = SimulatedWorld::new(["source exists"]);
+        let actions = [Action::new(
+            "build",
+            ["source exists"],
+            [crate::Fact::inferred("artifact complete")],
+        )];
+        let goal = crate::Goal::new(["artifact complete"]);
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        let context = RunEvidenceContext::new("task-7", Some("repo@commit-a".into()));
+
+        let outcome = run_goal_with_ledger(
+            &mut world, &goal, &actions, crate::SearchLimits::default(), 2,
+            &mut knowledge, &mut ledger, &context,
+        ).unwrap();
+
+        let RunOutcome::GoalReached { steps, receipts } = outcome else {
+            panic!("expected observed goal");
+        };
+        assert_eq!(steps, 1);
+        assert_eq!(receipts[0].execution_id.as_deref(), Some("task-7:step:1"));
+        assert_eq!(receipts[0].ledger_revision, Some(2));
+        assert!(ledger.entries().iter().any(|entry| {
+            entry.context.execution_id.as_deref() == Some("task-7:snapshot:0")
+                && entry.record.statement == "source exists"
+        }));
+        assert!(ledger.entries().iter().any(|entry| {
+            entry.context.execution_id.as_deref() == Some("task-7:step:1")
+                && entry.record.statement == "artifact complete"
+        }));
+        assert!(ledger.entries().iter().any(|entry| {
+            entry.context.execution_id.as_deref() == Some("task-7:snapshot:1")
+                && entry.record.statement == "artifact complete"
+        }));
+        assert!(ledger.entries().iter().all(|entry| {
+            entry.context.resource.as_deref() == Some("repo@commit-a")
+        }));
+    }
+
+    #[test]
+    fn ledger_backed_goal_loop_rejects_empty_run_identifier() {
+        let mut world = SimulatedWorld::new(std::iter::empty::<String>());
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        let context = RunEvidenceContext::new(" ", None);
+        let result = run_goal_with_ledger(
+            &mut world, &crate::Goal::new(["goal"]), &[], crate::SearchLimits::default(), 1,
+            &mut knowledge, &mut ledger, &context,
+        );
+        assert_eq!(result, Err(RunError::Knowledge(KnowledgeError::EmptyExecutionId)));
+        assert!(ledger.entries().is_empty());
+    }
+
 }

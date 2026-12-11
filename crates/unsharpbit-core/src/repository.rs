@@ -366,7 +366,9 @@ impl RepositoryAdapter {
         let commit = if let Some(reference) = head.strip_prefix("ref: ") {
             let relative = Path::new(reference);
             if relative.as_os_str().is_empty()
-                || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+                || relative
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_)))
             {
                 None
             } else {

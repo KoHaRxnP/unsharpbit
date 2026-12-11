@@ -6,6 +6,12 @@ license.workspace = true
 repository.workspace = true
 description = "Foundational goal, state, action, and transition types for Unsharpbit"
 
+[dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full", "visit"] }
+toml = "0.8"
+
 [lints]
 workspace = true
 

@@ -177,8 +177,8 @@ Exit criteria:
 - [x] Ensure predictions and unknown records cannot satisfy observed or known evidence predicates.
 - [x] Define the abstract model and prove the corresponding separation properties in Lean 4.
 - [x] Connect execution/tool observations to the knowledge index through a typed adapter (initial synchronous interface; one observation per report).
-- [ ] Add persistence and historical evidence retention without conflating it with the current-state index.
-- [ ] Define conflict, freshness, and source-trust policies before supporting concurrent or external knowledge sources.
+- [x] Add an append-only in-memory evidence ledger, separate from the current-state knowledge index; durable persistence remains open.
+- [x] Add explicit execution/resource scoping and revision cutoffs to verification so stale evidence is not silently reused.\n- [ ] Define conflict resolution and source-trust policies before supporting concurrent or external knowledge sources.
 
 The current Rust and Lean models are parallel implementations; no refinement proof connects them. The execution adapter is a synchronous interface with a stub-tested implementation boundary, not yet a real OS, browser, or process executor.
 
@@ -244,9 +244,9 @@ The generic loop demonstrates recovery from a modeled prediction mismatch, not r
 - [x] Convert the initial conjunctive Goal into observed-only verification claims.
 - [x] Add Lean definitions and theorems showing predictions/inferences cannot satisfy observed-only requirements and unknown evidence cannot satisfy known requirements.
 
-The verification API consumes an explicit evidence slice; callers must define its freshness boundary. The current KnowledgeBase is a latest-record index, not an immutable audit log. No claim is made that arbitrary test output proves an entire software specification. Verification policies are explicit and deliberately conservative.
+The verification API can consume either an explicit evidence slice or the append-only in-memory EvidenceLedger. VerificationScope can constrain execution ID, resource/version, and maximum ledger revision. The ledger is not durable storage or tamper-proof; callers must provide meaningful stable identifiers. No claim is made that arbitrary test output proves an entire software specification.
 
-### M5 — Adaptive Computation
+#### M4.5 — Evidence history and scoped verification\n\n- [x] Separate the latest-state KnowledgeBase index from an append-only in-memory EvidenceLedger.\n- [x] Assign monotonically increasing ledger revisions and retain prior evidence events.\n- [x] Attach optional execution IDs and resource/version identifiers to each event.\n- [x] Reject empty context identifiers and preserve ledger state on invalid input.\n- [x] Add verification scopes for execution, resource, and revision cutoffs.\n- [x] Return provenance context with each ledger-backed verification result.\n- [x] Test that evidence from an older run/resource cannot satisfy a newer run's verification.\n- [ ] Add durable persistence, concurrent writer semantics, source trust, and conflict resolution.\n\nThe ledger is append-only within process memory only. It is not a database, a cryptographic audit log, or a durability guarantee.\n\n### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
 

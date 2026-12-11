@@ -233,7 +233,10 @@ mod tests {
         ]);
         assert!(!report.is_verified());
         assert_eq!(report.failed_claims().count(), 1);
-        assert_eq!(report.results[0].evidence_source.as_deref(), Some("test:fixture"));
+        assert_eq!(
+            report.results[0].evidence_source.as_deref(),
+            Some("test:fixture")
+        );
         assert_eq!(report.results[0].evidence_revision, Some(4));
     }
 
@@ -264,15 +267,18 @@ mod tests {
             Err(VerificationSpecError::EmptyClaims)
         );
         assert_eq!(
-            VerificationSpec::new([VerificationClaim {
-                id: "same".into(),
-                statement: "a".into(),
-                requirement: EvidenceRequirement::Observed,
-            }, VerificationClaim {
-                id: "same".into(),
-                statement: "b".into(),
-                requirement: EvidenceRequirement::Observed,
-            }]),
+            VerificationSpec::new([
+                VerificationClaim {
+                    id: "same".into(),
+                    statement: "a".into(),
+                    requirement: EvidenceRequirement::Observed,
+                },
+                VerificationClaim {
+                    id: "same".into(),
+                    statement: "b".into(),
+                    requirement: EvidenceRequirement::Observed,
+                }
+            ]),
             Err(VerificationSpecError::DuplicateClaimId)
         );
     }

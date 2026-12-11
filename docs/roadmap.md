@@ -176,7 +176,7 @@ Exit criteria:
 - [x] Give each record a deterministic revision and define latest-record replacement semantics.
 - [x] Ensure predictions and unknown records cannot satisfy observed or known evidence predicates.
 - [x] Define the abstract model and prove the corresponding separation properties in Lean 4.
-- [x] Connect execution/tool observations to the knowledge index through a typed adapter (initial synchronous interface; one observation per report).
+- [x] Connect execution/tool observations to the knowledge index through a typed adapter (initial synchronous interface; multiple observations per report).
 - [x] Add an append-only in-memory evidence ledger, separate from the current-state knowledge index; durable persistence remains open.
 - [x] Add explicit execution/resource scoping and revision cutoffs to verification so stale evidence is not silently reused.\n- [ ] Define conflict resolution and source-trust policies before supporting concurrent or external knowledge sources.
 
@@ -246,7 +246,9 @@ The generic loop demonstrates recovery from a modeled prediction mismatch, not r
 
 The verification API can consume either an explicit evidence slice or the append-only in-memory EvidenceLedger. VerificationScope can constrain execution ID, resource/version, and maximum ledger revision. The ledger is not durable storage or tamper-proof; callers must provide meaningful stable identifiers. No claim is made that arbitrary test output proves an entire software specification.
 
-#### M4.5 — Evidence history and scoped verification\n\n- [x] Separate the latest-state KnowledgeBase index from an append-only in-memory EvidenceLedger.\n- [x] Assign monotonically increasing ledger revisions and retain prior evidence events.\n- [x] Attach optional execution IDs and resource/version identifiers to each event.\n- [x] Reject empty context identifiers and preserve ledger state on invalid input.\n- [x] Add verification scopes for execution, resource, and revision cutoffs.\n- [x] Return provenance context with each ledger-backed verification result.\n- [x] Test that evidence from an older run/resource cannot satisfy a newer run's verification.\n- [ ] Add durable persistence, concurrent writer semantics, source trust, and conflict resolution.\n\nThe ledger is append-only within process memory only. It is not a database, a cryptographic audit log, or a durability guarantee.\n\n### M5 — Adaptive Computation
+#### M4.5 — Evidence history and scoped verification
+
+- [x] Separate the latest-state KnowledgeBase index from an append-only in-memory EvidenceLedger.\n- [x] Assign monotonically increasing ledger revisions and retain prior evidence events.\n- [x] Attach optional execution IDs and resource/version identifiers to each event.\n- [x] Reject empty context identifiers and preserve ledger state on invalid input.\n- [x] Add verification scopes for execution, resource, and revision cutoffs.\n- [x] Return provenance context with each ledger-backed verification result.\n- [x] Test that evidence from an older run/resource cannot satisfy a newer run's verification.\n- [ ] Add durable persistence, concurrent writer semantics, source trust, and conflict resolution.\n\nThe ledger is append-only within process memory only. It is not a database, a cryptographic audit log, or a durability guarantee.\n\n### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
 
@@ -264,17 +266,59 @@ Exit criteria:
 - Regression tests prevent an update from silently degrading established behavior.
 - Learned components remain optional and replaceable.
 
+### M5 — Adaptive Computation
+
+**Goal:** improve predictions and computation strategies using measured experience.
+
+Work:
+- Record prediction-versus-observation discrepancies.
+- Represent uncertainty and confidence without treating estimates as facts.
+- Evaluate model updates against held-out or reproducible cases.
+- Improve action selection and search ordering using evidence from prior runs.
+- Compare adaptive strategies against fixed baselines.
+- Investigate learned components only when they provide measurable improvements.
+
+Exit criteria:
+- Adaptation is driven by recorded outcomes and measurable criteria.
+- The system can distinguish model improvement from memorizing individual examples.
+- Regression tests prevent an update from silently degrading established behavior.
+- Learned components remain optional and replaceable.
+
+### M5.5 — Hierarchical Representation and Abstraction
+
+**Goal:** make large environments tractable without flattening every detail into one search state or discarding information needed to achieve a goal.
+
+This is a research and evaluation phase between adaptive computation and the coding domain, not a commitment to a large new subsystem or to neural representation learning.
+
+Work:
+- Distinguish the concrete environment from task-relevant state projections.
+- Investigate hierarchical representations, such as repository → subsystem → component → symbol or file.
+- Define explicit mappings between concrete and abstract descriptions, including how an abstract item can be refined into concrete evidence.
+- Study goal-preserving and constraint-preserving abstraction: an abstraction must not silently erase distinctions needed to decide whether a goal or safety constraint holds.
+- Investigate incremental updates so a local change does not require rebuilding every representation.
+- Measure representation construction cost, query cost, memory use, and the quality of decisions made at each abstraction level.
+- Compare abstraction against a concrete baseline on the same tasks; record cases where abstraction loses necessary detail.
+
+Exit criteria:
+- At least one practical environment representation supports multiple levels of detail and drill-down to concrete evidence.
+- The preservation conditions and known information loss of each abstraction are documented.
+- Benchmarks demonstrate when abstraction improves resource use and when it does not.
+- No general correctness or optimality guarantee is claimed unless its assumptions and preservation relation are established.
+
 ### M6 — Coding Domain
 
 **Goal:** apply the goal-oriented computation model to software engineering tasks.
 
 Work:
-- Represent repositories, files, symbols, build configuration, and tool outputs as relevant environment state.
+- Represent repositories, files, symbols, build configuration, dependencies, and tool outputs at task-relevant levels of detail; do not load an entire repository into every planning state.
 - Define coding goals as explicit, reviewable conditions and constraints.
+- Keep natural-language goal interpretation separate from execution: produce a Draft Goal with assumptions, ambiguities, and missing information, obtain human confirmation where needed, and only then construct an Executable Goal.
 - Integrate controlled operations such as reading, editing, compiling, testing, and version-control actions.
-- Collect compiler, test, static-analysis, and review results as evidence.
+- Acquire external technical knowledge from documentation, specifications, repository sources, and tool outputs while retaining source, version, and observation provenance.
+- Collect compiler, test, static-analysis, usability, and human-review results as evidence, with their evaluation methods and limitations made explicit.
 - Plan and execute multi-step changes, observe their effects, and replan after failures.
 - Track provenance so that generated changes and verification evidence can be inspected.
+- Evaluate practical utility using task success, reliability, human intervention, elapsed time, compute/memory use, and human time saved where it can be measured responsibly.
 
 Exit criteria:
 - A bounded coding task can be expressed as a goal, planned, executed, and evaluated through the same core model.
@@ -293,6 +337,7 @@ Research directions:
 - Scheduling under compute, memory, and time budgets.
 - Checkpointing, recovery, and long-running execution.
 - Evaluation on increasingly large repositories and multi-stage tasks.
+- Measure practical utility, including task completion, regressions, human intervention, resource consumption, and estimated human time saved; do not use a single metric as a proxy for intelligence.
 
 Exit criteria:
 - Scaling claims are supported by reproducible benchmarks.
@@ -313,9 +358,11 @@ These requirements apply to every milestone:
 7. **Small coherent architecture:** split modules or crates only when the separation has a demonstrated benefit.
 8. **Optional learning:** neural or language models may assist, but are not prerequisites for the core computational model.
 9. **Reproducibility:** preserve deterministic behavior where possible and record the conditions of experiments.
+10. **Representation minimalism:** before adding a new concept or representation layer, establish why existing representations are insufficient; prefer the smallest representation that preserves task-relevant distinctions, and retain a path to inspect concrete evidence.
+11. **Practical utility:** evaluate whether the system actually advances real tasks, not only whether its internal algorithms satisfy formal properties. Report task outcomes, resource costs, failures, and human involvement separately.
 
 ## Immediate next work
 
 M3.3's remaining allocator-level memory and end-to-end search measurements remain open. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile also remains open.
 
-These measurement tasks are no longer a gate to beginning M4. The immediate next work is to define explicit verification claims and evidence policies on top of generic snapshots. Then introduce a constrained, read-only environment adapter (repository metadata and file inspection first) before permitting mutations. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.
+These measurement tasks are no longer a gate to beginning M4. The immediate implementation work remains the M4 evidence-ingestion integration and a constrained, read-only environment adapter (repository metadata and file inspection first). In parallel, document the representation requirements that M5.5 must evaluate; do not prematurely implement a generic abstraction framework before a concrete environment and benchmark exist. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

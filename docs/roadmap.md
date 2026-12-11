@@ -260,6 +260,18 @@ The verification API can consume either an explicit evidence slice or the append
 
 The ledger is append-only within process memory only. It is not a database, a cryptographic audit log, or a durability guarantee.
 
+#### M4.6 — Evidence ingestion integration
+
+- [x] Add an execution API that atomically records adapter observations in both the current KnowledgeBase and append-only EvidenceLedger.
+- [x] Keep the existing lightweight execution API available for callers that do not need a ledger.
+- [x] Propagate caller-supplied run, per-step execution, and resource/version identifiers without inventing timestamps.
+- [x] Record environment snapshots as separately identified evidence events.
+- [x] Add a ledger-backed plan/execute/observe/replan loop that verifies goals from fresh snapshots.
+- [x] Preserve observations from failed or partially completed executions without treating their status as success.
+- [x] Test multi-observation ingestion, invalid-batch atomicity, failed execution evidence, snapshot provenance, and stable execution identifiers.
+
+The ledger-backed runner uses caller-provided run IDs and deterministic step labels. It does not provide durable storage, concurrency control, tamper resistance, or a Rust-to-Lean refinement proof. Resource identifiers are caller-supplied and are only as meaningful as the adapter's versioning policy.
+
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
@@ -359,4 +371,4 @@ These requirements apply to every milestone:
 
 M3.3's remaining allocator-level memory and end-to-end search measurements remain open. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile also remains open.
 
-These measurement tasks are no longer a gate to beginning M4. The immediate implementation work remains the M4 evidence-ingestion integration and a constrained, read-only environment adapter (repository metadata and file inspection first). In parallel, document the representation requirements that M5.5 must evaluate; do not prematurely implement a generic abstraction framework before a concrete environment and benchmark exist. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.
+These measurement tasks are no longer a gate to beginning M4. M4.6 now connects action reports and fresh snapshots to the append-only evidence ledger with caller-supplied execution and resource identifiers. The next implementation step is a constrained, read-only repository adapter (repository metadata and file inspection first). In parallel, document the representation requirements that M5.5 must evaluate; do not prematurely implement a generic abstraction framework before a concrete environment and benchmark exist. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.

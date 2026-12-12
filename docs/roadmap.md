@@ -367,7 +367,8 @@ Work:
 - Represent uncertainty and confidence without treating estimates as facts.
 - Evaluate model updates against held-out or reproducible cases.
 - Improve action selection and search ordering using evidence from prior runs.
-- Compare adaptive strategies against fixed baselines.
+- Condition action-outcome experience on the exact observed state; do not transfer evidence across contexts without an explicit generalization rule.
+- Compare adaptive strategies against fixed baselines, including context-free and context-conditioned policies.
 - Investigate learned components only when they provide measurable improvements.
 
 Exit criteria:

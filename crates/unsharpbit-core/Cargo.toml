@@ -23,3 +23,7 @@ harness = false
 [[bench]]
 name = "pareto_label_index"
 harness = false
+
+[[bench]]
+name = "experience_transfer"
+harness = false

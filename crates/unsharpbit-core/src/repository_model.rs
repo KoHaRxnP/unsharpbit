@@ -332,15 +332,27 @@ impl RepositoryModel {
                     let prefix = format!("{}::", module.location.file);
                     result.insert(StructureIdentity {
                         language: analysis.language.clone(),
-                        path: module.path.strip_prefix(&prefix).unwrap_or(&module.path).to_owned(),
+                        path: module
+                            .path
+                            .strip_prefix(&prefix)
+                            .unwrap_or(&module.path)
+                            .to_owned(),
                         source_file: module.location.file.clone(),
                     });
                 }
-                for symbol in analysis.symbols.iter().filter(|symbol| symbol.category == SymbolCategory::Module) {
+                for symbol in analysis
+                    .symbols
+                    .iter()
+                    .filter(|symbol| symbol.category == SymbolCategory::Module)
+                {
                     let prefix = format!("{}::", symbol.location.file);
                     result.insert(StructureIdentity {
                         language: analysis.language.clone(),
-                        path: symbol.path.strip_prefix(&prefix).unwrap_or(&symbol.path).to_owned(),
+                        path: symbol
+                            .path
+                            .strip_prefix(&prefix)
+                            .unwrap_or(&symbol.path)
+                            .to_owned(),
                         source_file: symbol.location.file.clone(),
                     });
                 }
@@ -592,7 +604,11 @@ mod tests {
                 name: "engine".to_owned(),
                 category: SymbolCategory::Module,
                 native_kind: "namespace".to_owned(),
-                location: SourceLocation { file: source.to_owned(), line: Some(1), column: None },
+                location: SourceLocation {
+                    file: source.to_owned(),
+                    line: Some(1),
+                    column: None,
+                },
                 public: None,
             }],
             ..LanguageAnalysis::default()
@@ -603,7 +619,11 @@ mod tests {
             language: Some(LanguageId::Cpp),
             modules: vec![RepositoryModule {
                 path: "engine".to_owned(),
-                location: SourceLocation { file: source.to_owned(), line: Some(2), column: None },
+                location: SourceLocation {
+                    file: source.to_owned(),
+                    line: Some(2),
+                    column: None,
+                },
                 resolved_file: None,
                 resolution: ModuleResolutionStatus::NotApplicable,
                 native_kind: "clang_namespace".to_owned(),

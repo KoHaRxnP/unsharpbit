@@ -275,7 +275,7 @@ fn resolve_module_files(index: &mut RepositoryIndex, entries: &[crate::repositor
         let existing: Vec<String> = candidates
             .iter()
             .filter_map(|candidate| {
-                let normalized = candidate.to_string_lossy().replace('\\\\', "/");
+                let normalized = candidate.to_string_lossy().replace('\\', "/");
                 files.contains(normalized.as_str()).then_some(normalized)
             })
             .collect();

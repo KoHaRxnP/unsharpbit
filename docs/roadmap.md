@@ -301,6 +301,20 @@ This is a local filesystem inspection adapter, not a sandbox or a complete Git/C
 
 The index is a navigational syntax projection, not a Rust compiler frontend. It does not expand macros, evaluate `cfg`, resolve names or types, model generated code, or establish semantic dependencies. Module resolution currently covers conventional paths only; `#[path]`, conditional compilation, generated modules, Cargo target discovery, and full workspace package resolution are not implemented. Module edges represent explicit `mod` declarations only; they are not semantic import or call-graph edges. Parse failures are diagnostics, not evidence that a file is semantically invalid. The index is derived from the adapter's bounded read-only snapshot and does not modify the repository.
 
+#### M4.10 — Conservative Rust import resolution
+
+**Goal:** turn syntax-level `use` declarations into inspectable dependency hints without pretending to reproduce rustc name resolution.
+
+- [x] Expand nested and grouped `use` trees into normalized import paths, retaining aliases and glob imports.
+- [x] Normalize explicit `crate::`, `self::`, and `super::` prefixes against the importing module.
+- [x] Resolve unambiguous local symbol and module targets from the syntax index.
+- [x] Distinguish recognized standard-library crate roots, unresolved paths, and ambiguous local matches.
+- [x] Preserve source file, line, alias, and glob information on every resolved import.
+- [ ] Read Cargo dependency declarations and classify external dependencies using package metadata.
+- [ ] Resolve conditional imports, re-exports across package boundaries, macro-generated imports, and full Rust visibility/name-resolution semantics.
+
+The resolver is deliberately conservative. It does not invoke rustc, expand macros, evaluate `cfg`, or prove that an import compiles. Only standard-library crate roots are currently classified as external; other non-local paths remain unresolved until Cargo dependency metadata is incorporated. Import edges are source-level hints, not a complete semantic dependency or call graph.
+
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.

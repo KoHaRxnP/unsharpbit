@@ -142,6 +142,7 @@ fn parse_entry(entry: &Value, root: &Path) -> Result<CompileCommand, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "entry is missing a string file".to_owned())?;
     let file = normalize_repository_path(root, &directory, file)
+        .filter(|path| !path.is_empty())
         .ok_or_else(|| "translation unit is outside the repository or invalid".to_owned())?;
 
     let arguments = if let Some(arguments) = object.get("arguments").and_then(Value::as_array) {
@@ -333,9 +334,6 @@ fn normalize_repository_path(root: &Path, base: &str, value: &str) -> Option<Str
             }
             Component::RootDir | Component::Prefix(_) => return None,
         }
-    }
-    if parts.is_empty() {
-        return None;
     }
     Some(parts.join("/"))
 }

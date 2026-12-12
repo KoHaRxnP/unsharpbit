@@ -162,6 +162,39 @@ pub struct DependencyComparison {
     pub status_differences: Vec<DependencyStatusDifference>,
 }
 
+/// The kind and direction of a difference between two frontend projections.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectionDifferenceKind {
+    SymbolOnlyLeft,
+    SymbolOnlyRight,
+    StructureOnlyLeft,
+    StructureOnlyRight,
+    DependencyOnlyLeft,
+    DependencyOnlyRight,
+    DependencyStatusMismatch,
+}
+
+/// One normalized difference emitted by the aggregate comparison.
+/// Exactly one identity field is populated according to `kind`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectionDifference {
+    pub kind: ProjectionDifferenceKind,
+    pub symbol: Option<SymbolIdentity>,
+    pub structure: Option<StructureIdentity>,
+    pub dependency: Option<DependencyIdentity>,
+    pub left_status: Option<DependencyStatus>,
+    pub right_status: Option<DependencyStatus>,
+}
+
+/// All cross-frontend comparisons and their normalized difference stream.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RepositoryComparison {
+    pub symbols: SymbolComparison,
+    pub structure: StructureComparison,
+    pub dependencies: DependencyComparison,
+    pub differences: Vec<ProjectionDifference>,
+}
+
 /// A module, namespace, package, or equivalent source container.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryModule {
@@ -468,6 +501,93 @@ impl RepositoryModel {
         }
 
         comparison
+    }
+
+    /// Compare all currently modeled projection dimensions and provide a
+    /// single deterministic stream of differences for reporting or triage.
+    pub fn compare(&self, other: &Self) -> RepositoryComparison {
+        let symbols = self.compare_symbols(other);
+        let structure = self.compare_structure(other);
+        let dependencies = self.compare_dependencies(other);
+        let mut differences = Vec::new();
+
+        for symbol in &symbols.left_only {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::SymbolOnlyLeft,
+                symbol: Some(symbol.clone()),
+                structure: None,
+                dependency: None,
+                left_status: None,
+                right_status: None,
+            });
+        }
+        for symbol in &symbols.right_only {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::SymbolOnlyRight,
+                symbol: Some(symbol.clone()),
+                structure: None,
+                dependency: None,
+                left_status: None,
+                right_status: None,
+            });
+        }
+        for item in &structure.left_only {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::StructureOnlyLeft,
+                symbol: None,
+                structure: Some(item.clone()),
+                dependency: None,
+                left_status: None,
+                right_status: None,
+            });
+        }
+        for item in &structure.right_only {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::StructureOnlyRight,
+                symbol: None,
+                structure: Some(item.clone()),
+                dependency: None,
+                left_status: None,
+                right_status: None,
+            });
+        }
+        for item in &dependencies.left_only {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::DependencyOnlyLeft,
+                symbol: None,
+                structure: None,
+                dependency: Some(item.clone()),
+                left_status: None,
+                right_status: None,
+            });
+        }
+        for item in &dependencies.right_only {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::DependencyOnlyRight,
+                symbol: None,
+                structure: None,
+                dependency: Some(item.clone()),
+                left_status: None,
+                right_status: None,
+            });
+        }
+        for item in &dependencies.status_differences {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::DependencyStatusMismatch,
+                symbol: None,
+                structure: None,
+                dependency: Some(item.identity.clone()),
+                left_status: Some(item.left_status),
+                right_status: Some(item.right_status),
+            });
+        }
+
+        RepositoryComparison {
+            symbols,
+            structure,
+            dependencies,
+            differences,
+        }
     }
 
     pub fn dependencies(&self) -> impl Iterator<Item = &RepositoryDependency> {
@@ -789,6 +909,78 @@ mod tests {
         assert_eq!(
             comparison.right_only[0].target.as_deref(),
             Some("platform.hpp")
+        );
+    }
+
+    #[test]
+    fn aggregate_comparison_emits_deterministic_typed_differences() {
+        let mut left = RepositoryModel::default();
+        left.add_analysis(LanguageAnalysis {
+            language: Some(LanguageId::Cpp),
+            symbols: vec![RepositorySymbol {
+                path: "src/main.cpp::engine::Device".to_owned(),
+                name: "Device".to_owned(),
+                category: SymbolCategory::Type,
+                native_kind: "class".to_owned(),
+                location: SourceLocation {
+                    file: "src/main.cpp".to_owned(),
+                    line: Some(2),
+                    column: None,
+                },
+                public: None,
+            }],
+            dependencies: vec![RepositoryDependency {
+                kind: DependencyKind::Import,
+                status: DependencyStatus::Resolved,
+                source: "main".to_owned(),
+                target: Some("engine.hpp".to_owned()),
+                location: Some(SourceLocation {
+                    file: "src/main.cpp".to_owned(),
+                    line: Some(1),
+                    column: None,
+                }),
+                native_kind: Some("include".to_owned()),
+            }],
+            ..LanguageAnalysis::default()
+        });
+
+        let mut right = RepositoryModel::default();
+        right.add_analysis(LanguageAnalysis {
+            language: Some(LanguageId::Cpp),
+            dependencies: vec![RepositoryDependency {
+                kind: DependencyKind::Import,
+                status: DependencyStatus::Declared,
+                source: "main".to_owned(),
+                target: Some("engine.hpp".to_owned()),
+                location: Some(SourceLocation {
+                    file: "src/main.cpp".to_owned(),
+                    line: Some(4),
+                    column: None,
+                }),
+                native_kind: Some("clang_include".to_owned()),
+            }],
+            ..LanguageAnalysis::default()
+        });
+
+        let comparison = left.compare(&right);
+        assert_eq!(comparison.symbols.left_only.len(), 1);
+        assert_eq!(comparison.dependencies.status_differences.len(), 1);
+        assert_eq!(comparison.differences.len(), 2);
+        assert_eq!(
+            comparison.differences[0].kind,
+            ProjectionDifferenceKind::SymbolOnlyLeft
+        );
+        assert_eq!(
+            comparison.differences[1].kind,
+            ProjectionDifferenceKind::DependencyStatusMismatch
+        );
+        assert_eq!(
+            comparison.differences[1].left_status,
+            Some(DependencyStatus::Resolved)
+        );
+        assert_eq!(
+            comparison.differences[1].right_status,
+            Some(DependencyStatus::Declared)
         );
     }
 

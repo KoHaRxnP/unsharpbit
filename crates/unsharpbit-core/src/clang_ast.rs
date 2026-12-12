@@ -279,7 +279,7 @@ fn symbol_category(kind: &str) -> Option<SymbolCategory> {
         | "EnumDecl"
         | "TypedefDecl"
         | "TypeAliasDecl" => SymbolCategory::Type,
-        "VarDecl" => SymbolCategory::Variable,
+        "VarDecl" | "FieldDecl" | "ParmVarDecl" => SymbolCategory::Variable,
         "EnumConstantDecl" => SymbolCategory::Constant,
         _ => return None,
     })
@@ -388,7 +388,15 @@ mod tests {
                 "inner":[
                     {"kind":"NamespaceDecl","name":"engine","loc":{"line":1,"col":1},"inner":[
                         {"kind":"CXXRecordDecl","name":"Device","completeDefinition":true,"loc":{"line":2,"col":7},"inner":[
-                            {"kind":"CXXMethodDecl","name":"start","loc":{"line":3,"col":9}}
+                            {"kind":"FieldDecl","name":"ready","loc":{"line":2,"col":15}},
+                            {"kind":"CXXMethodDecl","name":"start","loc":{"line":3,"col":9},"inner":[
+                                {"kind":"ParmVarDecl","name":"mode","loc":{"line":3,"col":15}},
+                                {"kind":"CompoundStmt","inner":[
+                                    {"kind":"DeclStmt","inner":[
+                                        {"kind":"VarDecl","name":"temporary","loc":{"line":4,"col":7}}
+                                    ]}
+                                ]}
+                            ]}
                         ]},
                         {"kind":"FunctionDecl","name":"create","loc":{"line":5,"col":5}}
                     ]},
@@ -410,6 +418,17 @@ mod tests {
         }));
         assert!(result.symbols.iter().any(|symbol| {
             symbol.path == "engine::Device::start" && symbol.category == SymbolCategory::Function
+        }));
+        assert!(result.symbols.iter().any(|symbol| {
+            symbol.path == "engine::Device::ready" && symbol.category == SymbolCategory::Variable
+        }));
+        assert!(result.symbols.iter().any(|symbol| {
+            symbol.path == "engine::Device::start::mode"
+                && symbol.category == SymbolCategory::Variable
+        }));
+        assert!(result.symbols.iter().any(|symbol| {
+            symbol.path == "engine::Device::start::temporary"
+                && symbol.category == SymbolCategory::Variable
         }));
         assert!(result
             .symbols

@@ -39,3 +39,17 @@ This is a deliberately constructed counterexample to unqualified global transfer
 - A useful generalizing model must represent which state features support a prediction, expose its evidence and uncertainty, and be evaluated on held-out combinations.
 
 The fixture is synthetic, tiny, and deterministic. It does not measure real-world task success, calibration, causal relevance, runtime benefit, or general intelligence. The next adaptive step should be a feature-conditioned model evaluated against this baseline on controlled held-out combinations; feature correlations must not be described as causal effects.
+
+## Feature-level evidence prototype
+
+The core now also exposes `FeatureExperienceModel`. It records an executor-reported outcome separately against each distinct observed fact and can return the evidence for the subset of features present in a later observation. The benchmark adds a held-out combination with a previously unseen region but a feature (`network=stable`) observed during training.
+
+This is intentionally an evidence interface, not an action-ranking algorithm:
+
+- It does not decide which features are relevant.
+- It does not combine feature rates into a single success probability.
+- It does not treat correlated features as independent or causal.
+- A single execution contributes to every feature present in that observation, so feature aggregates are overlapping evidence, not independent samples.
+- An absent feature has no evidence; it is not evidence of failure.
+
+The prototype demonstrates that evidence can be retrieved across an unseen combination when a feature value overlaps. It does **not** establish that the overlapping feature is predictive in general. Feature selection and safe aggregation require separate evaluation before they should influence action selection.

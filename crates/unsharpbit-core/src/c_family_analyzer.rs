@@ -359,9 +359,18 @@ fn extract_declarations(tokens: &[Token], file: &str, analysis: &mut LanguageAna
 
         let next = tokens.get(index + 1).map(|token| token.text.as_str());
         let declaration = match token.text.as_str() {
-            "class" | "struct" | "union" | "enum" => next
+            "class" | "struct" | "union" => next
                 .filter(|name| is_identifier(name))
                 .map(|name| (name, SymbolCategory::Type, token.text.as_str())),
+            "enum" => {
+                let name = if matches!(next, Some("class" | "struct")) {
+                    tokens.get(index + 2).map(|item| item.text.as_str())
+                } else {
+                    next
+                };
+                name.filter(|name| is_identifier(name))
+                    .map(|name| (name, SymbolCategory::Type, "enum"))
+            }
             "namespace" => next
                 .filter(|name| is_identifier(name))
                 .map(|name| (name, SymbolCategory::Module, "namespace")),

@@ -299,12 +299,9 @@ fn parse_entry(
         index += 1;
     }
 
-    include_paths.dedup();
-    defines.sort();
-    defines.dedup();
-    undefines.sort();
-    undefines.dedup();
-
+    // Preserve option order: include search order and macro redefinitions are
+    // semantically significant to a compiler, even though this frontend does
+    // not execute preprocessing.
     Ok(CompileCommand {
         directory,
         file,

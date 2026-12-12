@@ -511,7 +511,6 @@ fn flatten_use_tree(tree: &syn::UseTree, prefix: &str, output: &mut Vec<ImportPa
     }
 }
 
-
 fn package_record(path: &str, manifest: &toml::Value) -> PackageRecord {
     let package = manifest.get("package");
     let workspace = manifest.get("workspace");

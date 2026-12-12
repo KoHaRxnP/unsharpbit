@@ -100,6 +100,13 @@ The lexical C/C++ frontend is deliberately conservative. It does not evaluate co
 
 The compilation-database reader accepts standard JSON arrays with either `arguments` or a conservatively tokenized `command` string. It extracts common compiler options but does not implement shell expansion, response files, or every compiler-specific option grammar. It never executes recorded commands. Include resolution uses repository-local paths from the compilation database and the source file's directory. External include directories are not read; unresolved or ambiguous relationships remain explicit.
 
+
+### Comparing frontend projections
+
+`RepositoryModel::compare_symbols` compares two projections by language, normalized qualified path, symbol category, and source file. It intentionally ignores line numbers, which may differ because frontends attach a declaration to different tokens. A leading source-file prefix in a frontend's qualified path is normalized away. The result separates shared, left-only, and right-only identities; it does not decide which frontend is correct.
+
+The comparison is useful for measuring overlap and investigating discrepancies on the same translation unit. It is not a precision/recall score unless an independently reviewed reference set exists. Differences may reflect parser coverage, projection policy, source-location fallback, or genuinely different modeling choices. For example, the lexical frontend currently projects C++ namespaces as symbols while the Clang importer represents them as modules, so that item appears as lexical-only in a symbol-only comparison. Module comparison and richer semantic matching remain future work.
+
 ### Pre-generated Clang AST ingestion
 
 `ClangAstAnalyzer` imports AST JSON snapshots that callers explicitly select through `ClangAstInput` pairs (source translation unit and AST artifact). The AST artifact must be readable through the bounded `RepositoryAdapter`; the importer does not invoke Clang, a compiler, a build system, or a shell. It projects namespaces, common function and type declarations, class members, parameters, function-local variables, and constants while retaining Clang node kinds in `native_kind` and qualifying nested declarations by their lexical scope.

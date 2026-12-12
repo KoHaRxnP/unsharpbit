@@ -8,8 +8,8 @@ use crate::{
     repository::{RepositoryAdapter, RepositoryEntryKind},
     repository_model::{
         AnalysisDiagnostic, DependencyKind, DependencyStatus, LanguageAnalysis, LanguageAnalyzer,
-        LanguageId, RepositoryDependency, RepositoryModelError, RepositorySymbol,
-        SourceLocation, SymbolCategory,
+        LanguageId, RepositoryDependency, RepositoryModelError, RepositorySymbol, SourceLocation,
+        SymbolCategory,
     },
 };
 use std::collections::BTreeSet;
@@ -359,17 +359,15 @@ fn extract_declarations(tokens: &[Token], file: &str, analysis: &mut LanguageAna
 
         let next = tokens.get(index + 1).map(|token| token.text.as_str());
         let declaration = match token.text.as_str() {
-            "class" | "struct" | "union" => next
-                .filter(|name| is_identifier(name))
-                .map(|name| {
-                    let native_kind = match token.text.as_str() {
-                        "class" => "class",
-                        "struct" => "struct",
-                        "union" => "union",
-                        _ => "type",
-                    };
-                    (name, SymbolCategory::Type, native_kind)
-                }),
+            "class" | "struct" | "union" => next.filter(|name| is_identifier(name)).map(|name| {
+                let native_kind = match token.text.as_str() {
+                    "class" => "class",
+                    "struct" => "struct",
+                    "union" => "union",
+                    _ => "type",
+                };
+                (name, SymbolCategory::Type, native_kind)
+            }),
             "enum" => {
                 let name = if matches!(next, Some("class" | "struct")) {
                     tokens.get(index + 2).map(|item| item.text.as_str())

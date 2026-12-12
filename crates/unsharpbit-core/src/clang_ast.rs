@@ -459,7 +459,7 @@ mod tests {
         fs::create_dir_all(fixture.0.join("src")).unwrap();
         fs::write(
             fixture.0.join("src/engine.cpp"),
-            "namespace engine { class Device { public: void start(); }; }\\n",
+            "namespace engine { class Device { public: void start(); }; }\n",
         )
         .unwrap();
         fs::write(
@@ -488,7 +488,10 @@ mod tests {
         assert!(comparison.shared.iter().any(|symbol| {
             symbol.path == "engine::Device::start" && symbol.category == SymbolCategory::Function
         }));
-        assert!(comparison.left_only.is_empty());
+        assert!(comparison.left_only.iter().any(|symbol| {
+            symbol.path == "engine" && symbol.category == SymbolCategory::Module
+        }));
+        assert_eq!(comparison.left_only.len(), 1);
         assert!(comparison.right_only.is_empty());
     }
 

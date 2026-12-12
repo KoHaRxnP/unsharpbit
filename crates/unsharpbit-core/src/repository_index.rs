@@ -77,6 +77,7 @@ pub struct ImportRecord {
     pub source_file: String,
     pub line: usize,
     pub declaration: String,
+    pub paths: Vec<ImportPath>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -445,7 +446,7 @@ fn normalize_import_path(module_path: &str, path: &str) -> Option<String> {
                 parts.pop()?;
             }
         }
-        _ => {}
+        _ => parts.clear(),
     }
     parts.extend(imported);
     if parts.is_empty() {

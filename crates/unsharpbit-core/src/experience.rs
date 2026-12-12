@@ -33,6 +33,144 @@ impl ActionExperience {
     }
 }
 
+
+/// Outcome counts associated with one exact observed feature.
+///
+/// This is descriptive evidence, not a causal effect or a calibrated
+/// prediction. A single attempt may contribute to several feature records.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FeatureExperience {
+    pub attempts: u64,
+    pub successes: u64,
+    pub failures: u64,
+    pub inconclusive: u64,
+}
+
+impl FeatureExperience {
+    /// Empirical success fraction for this feature; not a probability
+    /// that transfers automatically to arbitrary states.
+    pub fn success_rate(&self) -> Option<(u64, u64)> {
+        (self.attempts > 0).then_some((self.successes, self.attempts))
+    }
+}
+
+/// Per-feature evidence for an action, restricted to features observed in
+/// the current state. Results are sorted by feature name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActionFeatureEvidence {
+    pub action_name: String,
+    pub features: Vec<(String, FeatureExperience)>,
+}
+
+impl ActionFeatureEvidence {
+    /// Return the observed empirical rate for one feature, if present.
+    pub fn success_rate_for(&self, feature: &str) -> Option<(u64, u64)> {
+        self.features
+            .iter()
+            .find(|(name, _)| name == feature)
+            .and_then(|(_, experience)| experience.success_rate())
+    }
+}
+
+/// Feature-level outcome evidence. Every observed fact is tracked separately;
+/// this exposes evidence for inspection without silently combining correlated
+/// features into one score.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FeatureExperienceModel {
+    features: BTreeMap<(String, String), FeatureExperience>,
+}
+
+impl FeatureExperienceModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one executor-reported outcome against each distinct observed
+    /// feature. Empty feature strings are ignored. A single outcome can
+    /// therefore appear in multiple feature aggregates.
+    pub fn record(
+        &mut self,
+        action_name: impl Into<String>,
+        observed_features: impl IntoIterator<Item = String>,
+        outcome: ActionOutcome,
+    ) -> Result<(), ExperienceError> {
+        let action_name = action_name.into();
+        if action_name.trim().is_empty() {
+            return Err(ExperienceError::EmptyActionName);
+        }
+
+        let features: std::collections::BTreeSet<String> = observed_features
+            .into_iter()
+            .filter(|feature| !feature.trim().is_empty())
+            .collect();
+
+        // Compute all updates before mutating so counter overflow is atomic.
+        let mut updates = Vec::with_capacity(features.len());
+        for feature in features {
+            let key = (action_name.clone(), feature.clone());
+            let current = self.features.get(&key).copied().unwrap_or_default();
+            let mut next = current;
+            next.attempts = current
+                .attempts
+                .checked_add(1)
+                .ok_or(ExperienceError::CounterOverflow)?;
+            match outcome {
+                ActionOutcome::Succeeded => {
+                    next.successes = current
+                        .successes
+                        .checked_add(1)
+                        .ok_or(ExperienceError::CounterOverflow)?;
+                }
+                ActionOutcome::Failed => {
+                    next.failures = current
+                        .failures
+                        .checked_add(1)
+                        .ok_or(ExperienceError::CounterOverflow)?;
+                }
+                ActionOutcome::Inconclusive => {
+                    next.inconclusive = current
+                        .inconclusive
+                        .checked_add(1)
+                        .ok_or(ExperienceError::CounterOverflow)?;
+                }
+            }
+            updates.push((key, next));
+        }
+        for (key, experience) in updates {
+            self.features.insert(key, experience);
+        }
+        Ok(())
+    }
+
+    /// Return only evidence for features present in the current observation.
+    /// Missing features produce no evidence; they are not treated as failures.
+    pub fn evidence_for_action(
+        &self,
+        action_name: &str,
+        observed_features: impl IntoIterator<Item = String>,
+    ) -> ActionFeatureEvidence {
+        let features = observed_features
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|feature| {
+                self.features
+                    .get(&(action_name.to_owned(), feature.clone()))
+                    .copied()
+                    .map(|experience| (feature, experience))
+            })
+            .collect();
+        ActionFeatureEvidence {
+            action_name: action_name.to_owned(),
+            features,
+        }
+    }
+
+    pub fn feature_count(&self) -> usize {
+        self.features.len()
+    }
+}
+
 /// Errors while adding experience.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExperienceError {

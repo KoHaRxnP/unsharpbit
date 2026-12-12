@@ -350,6 +350,7 @@ fn repository_relative_path(path: &str, repository_root: &std::path::Path) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repository_model::LanguageAnalyzer;
     use std::{
         fs,
         path::PathBuf,

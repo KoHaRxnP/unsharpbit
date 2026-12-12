@@ -62,6 +62,18 @@ pub struct ModuleEdge {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportEdge {
+    pub from_module: String,
+    pub imported_path: String,
+    pub target_path: String,
+    pub source_file: String,
+    pub target_file: String,
+    pub line: usize,
+    pub alias: Option<String>,
+    pub glob: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SymbolRecord {
     pub path: String,
     pub name: String,
@@ -119,6 +131,7 @@ pub struct RepositoryIndex {
     pub packages: Vec<PackageRecord>,
     pub modules: Vec<ModuleRecord>,
     pub module_edges: Vec<ModuleEdge>,
+    pub import_edges: Vec<ImportEdge>,
     pub symbols: Vec<SymbolRecord>,
     pub imports: Vec<ImportRecord>,
     pub diagnostics: Vec<IndexDiagnostic>,
@@ -245,6 +258,14 @@ impl RepositoryIndex {
                 b.line,
                 &b.path,
                 &b.alias,
+            ))
+        });
+        index.import_edges.sort_by(|a, b| {
+            (&a.source_file, a.line, &a.imported_path, &a.target_path).cmp(&(
+                &b.source_file,
+                b.line,
+                &b.imported_path,
+                &b.target_path,
             ))
         });
         index
@@ -425,6 +446,45 @@ fn resolve_imports(index: &mut RepositoryIndex) {
         }
     }
     index.resolved_imports = resolved;
+    index.import_edges = index
+        .resolved_imports
+        .iter()
+        .filter_map(|import| {
+            if !matches!(
+                import.resolution,
+                ImportResolution::LocalSymbol | ImportResolution::LocalModule
+            ) {
+                return None;
+            }
+            let target_path = import.target.as_ref()?;
+            let target_file = match import.resolution {
+                ImportResolution::LocalSymbol => index
+                    .symbols
+                    .iter()
+                    .find(|symbol| symbol.path == *target_path)?
+                    .source_file
+                    .clone(),
+                ImportResolution::LocalModule => {
+                    let module = index.modules.iter().find(|module| module.path == *target_path)?;
+                    module
+                        .resolved_file
+                        .clone()
+                        .unwrap_or_else(|| module.source_file.clone())
+                }
+                _ => return None,
+            };
+            Some(ImportEdge {
+                from_module: import.module_path.clone(),
+                imported_path: import.path.clone(),
+                target_path: target_path.clone(),
+                source_file: import.source_file.clone(),
+                target_file,
+                line: import.line,
+                alias: import.alias.clone(),
+                glob: import.glob,
+            })
+        })
+        .collect();
 }
 
 fn normalize_import_path(module_path: &str, path: &str) -> Option<String> {
@@ -839,6 +899,16 @@ mod tests {
                 && item.path == "crate::nested"
                 && item.resolution == ImportResolution::LocalModule
                 && item.target.as_deref() == Some("nested")
+        }));
+        assert!(first.import_edges.iter().any(|edge| {
+            edge.from_module == "consumer"
+                && edge.imported_path == "crate::nested"
+                && edge.target_path == "nested"
+                && edge.target_file == "src/lib.rs"
+        }));
+        assert!(first.import_edges.iter().any(|edge| {
+            edge.imported_path == "crate::nested::State"
+                && edge.target_path == "nested::State"
         }));
         assert!(first.resolved_imports.iter().any(|item| {
             item.path == "crate::missing::Thing" && item.resolution == ImportResolution::Unresolved

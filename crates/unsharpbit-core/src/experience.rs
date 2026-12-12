@@ -535,6 +535,71 @@ mod tests {
     }
 
     #[test]
+    fn feature_evidence_transfers_only_matching_observed_features() {
+        let mut model = FeatureExperienceModel::new();
+        model
+            .record(
+                "deploy",
+                ["load=low".to_owned(), "zone=east".to_owned()],
+                ActionOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record(
+                "deploy",
+                ["load=low".to_owned(), "zone=west".to_owned()],
+                ActionOutcome::Failed,
+            )
+            .unwrap();
+
+        let evidence = model.evidence_for_action(
+            "deploy",
+            ["load=low".to_owned(), "zone=north".to_owned()],
+        );
+        assert_eq!(evidence.features.len(), 1);
+        assert_eq!(
+            evidence.features[0],
+            (
+                "load=low".to_owned(),
+                FeatureExperience {
+                    attempts: 2,
+                    successes: 1,
+                    failures: 1,
+                    inconclusive: 0,
+                }
+            )
+        );
+        assert_eq!(evidence.success_rate_for("load=low"), Some((1, 2)));
+        assert_eq!(evidence.success_rate_for("zone=north"), None);
+    }
+
+    #[test]
+    fn feature_evidence_keeps_inconclusive_outcomes_separate() {
+        let mut model = FeatureExperienceModel::new();
+        model
+            .record(
+                "build",
+                ["toolchain=stable".to_owned()],
+                ActionOutcome::Inconclusive,
+            )
+            .unwrap();
+
+        let evidence = model.evidence_for_action(
+            "build",
+            ["toolchain=stable".to_owned()],
+        );
+        assert_eq!(
+            evidence.features[0].1,
+            FeatureExperience {
+                attempts: 1,
+                successes: 0,
+                failures: 0,
+                inconclusive: 1,
+            }
+        );
+    }
+
+    #[test]
     fn empty_names_are_rejected_without_mutating_the_model() {
         let mut model = ExperienceModel::new();
         assert_eq!(

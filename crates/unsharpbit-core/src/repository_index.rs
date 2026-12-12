@@ -987,7 +987,7 @@ mod tests {
         fs::create_dir_all(temp.0.join("src")).unwrap();
         fs::write(
             temp.0.join("Cargo.toml"),
-            "[package]\nname = \"sample\"\nversion = \"1.2.3\"\n",
+            "[package]\nname = \"sample\"\nversion = \"1.2.3\"\n[dependencies]\nserde = \"1\"\nrenamed = { package = \"actual-crate\", version = \"2\" }\n[dev-dependencies]\ntempfile = \"3\"\n[build-dependencies]\ncc = \"1\"\n[target.'cfg(unix)'.dependencies]\nunix-only = \"0.1\"\n",
         )
         .unwrap();
         fs::write(temp.0.join("src/lib.rs"),
@@ -999,6 +999,22 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.packages[0].name.as_deref(), Some("sample"));
         assert_eq!(first.packages[0].version.as_deref(), Some("1.2.3"));
+        assert!(first.packages[0].dependencies.iter().any(|dependency| {
+            dependency.name == "renamed"
+                && dependency.package == "actual-crate"
+                && dependency.version_requirement.as_deref() == Some("2")
+                && dependency.kind == "normal"
+        }));
+        assert!(first.packages[0].dependencies.iter().any(|dependency| {
+            dependency.name == "tempfile" && dependency.kind == "development"
+        }));
+        assert!(first.packages[0].dependencies.iter().any(|dependency| {
+            dependency.name == "cc" && dependency.kind == "build"
+        }));
+        assert!(first.packages[0].dependencies.iter().any(|dependency| {
+            dependency.name == "unix-only"
+                && dependency.target.as_deref() == Some("cfg(unix)")
+        }));
         assert!(first
             .imports
             .iter()
@@ -1119,6 +1135,68 @@ mod tests {
             .diagnostics
             .iter()
             .any(|item| item.message.contains("multiple source files")));
+    }
+
+    #[test]
+    fn resolves_explicit_path_attributes_for_root_and_inline_modules() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("src/inline")).unwrap();
+        fs::write(
+            temp.0.join("Cargo.toml"),
+            "[package]\nname = \"paths\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.0.join("src/lib.rs"),
+            "#[path = \"implementation/custom.rs\"] mod chosen;\\nmod inline { #[path = \"nested_impl.rs\"] mod nested; }",
+        )
+        .unwrap();
+        fs::create_dir_all(temp.0.join("src/implementation")).unwrap();
+        fs::write(
+            temp.0.join("src/implementation/custom.rs"),
+            "pub struct Chosen;",
+        )
+        .unwrap();
+        fs::write(
+            temp.0.join("src/inline/nested_impl.rs"),
+            "pub struct Nested;",
+        )
+        .unwrap();
+
+        let index = RepositoryIndex::build(&RepositoryAdapter::open(&temp.0).unwrap()).unwrap();
+        let chosen = index.modules.iter().find(|module| module.path == "chosen").unwrap();
+        assert_eq!(chosen.explicit_path.as_deref(), Some("implementation/custom.rs"));
+        assert_eq!(chosen.resolution, ModuleResolution::Resolved);
+        assert_eq!(
+            chosen.resolved_file.as_deref(),
+            Some("src/implementation/custom.rs")
+        );
+
+        let nested = index
+            .modules
+            .iter()
+            .find(|module| module.path == "inline::nested")
+            .unwrap();
+        assert_eq!(nested.explicit_path.as_deref(), Some("nested_impl.rs"));
+        assert_eq!(nested.resolution, ModuleResolution::Resolved);
+        assert_eq!(
+            nested.resolved_file.as_deref(),
+            Some("src/inline/nested_impl.rs")
+        );
+    }
+
+    #[test]
+    fn rejects_path_overrides_that_escape_repository_root() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("src")).unwrap();
+        fs::write(temp.0.join("src/lib.rs"), "#[path = \"../../outside.rs\"] mod outside;")
+            .unwrap();
+        let index = RepositoryIndex::build(&RepositoryAdapter::open(&temp.0).unwrap()).unwrap();
+        let outside = index.modules.iter().find(|module| module.path == "outside").unwrap();
+        assert_eq!(outside.resolution, ModuleResolution::Missing);
+        assert!(index.diagnostics.iter().any(|diagnostic| {
+            diagnostic.message.contains("no source file at its #[path] override")
+        }));
     }
 
     #[test]

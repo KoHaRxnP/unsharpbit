@@ -535,16 +535,17 @@ impl RepositoryModel {
                 .analyses
                 .iter()
                 .flat_map(|analysis| {
-                    analysis.diagnostics.iter().map(move |diagnostic| {
-                        DiagnosticIdentity {
+                    analysis
+                        .diagnostics
+                        .iter()
+                        .map(move |diagnostic| DiagnosticIdentity {
                             language: analysis.language.clone(),
                             source_file: diagnostic
                                 .location
                                 .as_ref()
                                 .map(|location| location.file.clone()),
                             message: diagnostic.message.clone(),
-                        }
-                    })
+                        })
                 })
                 .collect()
         }
@@ -1081,13 +1082,21 @@ mod tests {
         let mut left = RepositoryModel::default();
         left.add_analysis(LanguageAnalysis {
             language: Some(LanguageId::Cpp),
-            diagnostics: vec![diagnostic("src/main.cpp", Some(3), "unsupported declaration")],
+            diagnostics: vec![diagnostic(
+                "src/main.cpp",
+                Some(3),
+                "unsupported declaration",
+            )],
             ..LanguageAnalysis::default()
         });
         let mut right = RepositoryModel::default();
         right.add_analysis(LanguageAnalysis {
             language: Some(LanguageId::Cpp),
-            diagnostics: vec![diagnostic("src/main.cpp", Some(8), "different parser warning")],
+            diagnostics: vec![diagnostic(
+                "src/main.cpp",
+                Some(8),
+                "different parser warning",
+            )],
             ..LanguageAnalysis::default()
         });
 
@@ -1096,8 +1105,14 @@ mod tests {
         assert_eq!(comparison.diagnostics.left_only.len(), 1);
         assert_eq!(comparison.diagnostics.right_only.len(), 1);
         assert_eq!(comparison.differences.len(), 2);
-        assert_eq!(comparison.differences[0].kind, ProjectionDifferenceKind::DiagnosticOnlyLeft);
-        assert_eq!(comparison.differences[1].kind, ProjectionDifferenceKind::DiagnosticOnlyRight);
+        assert_eq!(
+            comparison.differences[0].kind,
+            ProjectionDifferenceKind::DiagnosticOnlyLeft
+        );
+        assert_eq!(
+            comparison.differences[1].kind,
+            ProjectionDifferenceKind::DiagnosticOnlyRight
+        );
         assert!(comparison.differences[0].diagnostic.is_some());
         assert!(comparison.differences[0].symbol.is_none());
     }

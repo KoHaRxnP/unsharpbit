@@ -107,6 +107,14 @@ The compilation-database reader accepts standard JSON arrays with either `argume
 
 Snapshots can be compared only when repository ID and revision match. This prevents accidental comparison of results from different repository states, but does not prove that frontend scopes are equivalent. Callers must check scope and configuration compatibility before interpreting differences. A projection remains static source-analysis evidence: it is not promoted into the runtime `KnowledgeBase` as an observation, and it says nothing by itself about program behavior, correctness, or successful execution. The snapshot envelope is an initial provenance boundary, not durable storage or cryptographic attestation.
 
+
+
+### Scoped symbol queries
+
+The shared `RepositoryModel` exposes `symbols_named`, `symbols_in_file`, and `symbols_under_path` for exact-name, source-file, and hierarchical qualified-path lookup. Path-prefix matching observes the language-level `::` separator, so a query for `engine` does not accidentally match `engine_room`. These APIs return references into the existing projection and do not construct a second index or duplicate symbol data.
+
+An empty query result means only that the supplied analyses emitted no matching symbol. It is not a repository-wide negative fact: frontends may have partial or unknown coverage, may not support a syntax form, or may not have analyzed the relevant file. Consumers should retain the enclosing snapshot's frontend ID, scope, language, and coverage alongside query results, and inspect diagnostics when interpreting gaps. This is a navigation primitive, not a semantic name resolver.
+
 ### Comparing frontend projections
 
 `RepositoryModel::compare_symbols` compares two projections by language, normalized qualified path, symbol category, and source file. It intentionally ignores line numbers, which may differ because frontends attach a declaration to different tokens. A leading source-file prefix in a frontend's qualified path is normalized away. The result separates shared, left-only, and right-only identities; it does not decide which frontend is correct. `RepositoryModel::compare_structure` separately compares module-like containers. It treats a `SymbolCategory::Module` symbol (for example, a namespace from the lexical C++ frontend) as equivalent to a `RepositoryModule` (for example, a namespace from the Clang importer), matching by language, normalized path, and source file while ignoring line numbers and representation kind.

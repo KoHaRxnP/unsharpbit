@@ -33,7 +33,6 @@ impl ActionExperience {
     }
 }
 
-
 /// Outcome counts associated with one exact observed feature.
 ///
 /// This is descriptive evidence, not a causal effect or a calibrated
@@ -552,10 +551,8 @@ mod tests {
             )
             .unwrap();
 
-        let evidence = model.evidence_for_action(
-            "deploy",
-            ["load=low".to_owned(), "zone=north".to_owned()],
-        );
+        let evidence =
+            model.evidence_for_action("deploy", ["load=low".to_owned(), "zone=north".to_owned()]);
         assert_eq!(evidence.features.len(), 1);
         assert_eq!(
             evidence.features[0],
@@ -584,10 +581,7 @@ mod tests {
             )
             .unwrap();
 
-        let evidence = model.evidence_for_action(
-            "build",
-            ["toolchain=stable".to_owned()],
-        );
+        let evidence = model.evidence_for_action("build", ["toolchain=stable".to_owned()]);
         assert_eq!(
             evidence.features[0].1,
             FeatureExperience {

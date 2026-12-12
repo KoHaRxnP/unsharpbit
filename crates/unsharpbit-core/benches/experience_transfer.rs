@@ -47,17 +47,16 @@ fn main() {
         exact
             .record_in_context("safe", context("low"), safe_outcome)
             .unwrap();
-        let region = if attempt.is_multiple_of(2) { "east" } else { "west" };
-        let observed = [
-            "network=stable".to_owned(),
-            format!("region={region}"),
-        ];
+        let region = if attempt.is_multiple_of(2) {
+            "east"
+        } else {
+            "west"
+        };
+        let observed = ["network=stable".to_owned(), format!("region={region}")];
         features
             .record("fast", observed.clone(), fast_outcome)
             .unwrap();
-        features
-            .record("safe", observed, safe_outcome)
-            .unwrap();
+        features.record("safe", observed, safe_outcome).unwrap();
     }
 
     let fixed_choice = &actions[0];

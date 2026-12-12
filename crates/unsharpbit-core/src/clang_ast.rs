@@ -12,48 +12,62 @@ use crate::{
 };
 use serde_json::Value;
 
+/// One pre-generated AST snapshot and the source translation unit it represents.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClangAstInput {
+    pub source_file: String,
+    pub ast_file: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct ClangAstAnalyzer {
     language: LanguageId,
-    ast_files: Vec<String>,
+    inputs: Vec<ClangAstInput>,
 }
 
 impl ClangAstAnalyzer {
-    /// Construct an importer for explicitly selected, repository-relative AST files.
-    pub fn new<I, S>(language: LanguageId, ast_files: I) -> Result<Self, String>
+    /// Construct an importer for explicitly selected source/AST path pairs.
+    pub fn new<I, S, T>(language: LanguageId, inputs: I) -> Result<Self, String>
     where
-        I: IntoIterator<Item = S>,
+        I: IntoIterator<Item = (S, T)>,
         S: Into<String>,
+        T: Into<String>,
     {
         if !matches!(language, LanguageId::C | LanguageId::Cpp) {
             return Err("Clang AST importer supports only C and C++".to_owned());
         }
-        let mut ast_files: Vec<String> = ast_files.into_iter().map(Into::into).collect();
-        if ast_files.is_empty() {
-            return Err("at least one AST JSON file must be selected".to_owned());
+        let mut inputs: Vec<ClangAstInput> = inputs
+            .into_iter()
+            .map(|(source_file, ast_file)| ClangAstInput {
+                source_file: source_file.into(),
+                ast_file: ast_file.into(),
+            })
+            .collect();
+        if inputs.is_empty() {
+            return Err("at least one AST input must be selected".to_owned());
         }
-        ast_files.sort();
-        ast_files.dedup();
-        for path in &ast_files {
-            let candidate = std::path::Path::new(path);
-            if candidate.as_os_str().is_empty()
-                || candidate.is_absolute()
-                || candidate
-                    .components()
-                    .any(|part| !matches!(part, std::path::Component::Normal(_)))
-            {
-                return Err(format!(
-                    "AST path must be a normalized repository-relative path: {path}"
-                ));
+        inputs.sort_by(|left, right| {
+            (&left.source_file, &left.ast_file).cmp(&(&right.source_file, &right.ast_file))
+        });
+        inputs.dedup();
+        for input in &inputs {
+            for path in [&input.source_file, &input.ast_file] {
+                let candidate = std::path::Path::new(path);
+                if candidate.as_os_str().is_empty()
+                    || candidate.is_absolute()
+                    || candidate.components().any(|part| {
+                        !matches!(part, std::path::Component::Normal(_))
+                    })
+                {
+                    return Err(format!(
+                        "Clang AST source and artifact paths must be normalized repository-relative paths: {path}"
+                    ));
+                }
             }
         }
-        Ok(Self {
-            language,
-            ast_files,
-        })
+        Ok(Self { language, inputs })
     }
 }
-
 impl crate::repository_model::LanguageAnalyzer for ClangAstAnalyzer {
     fn language(&self) -> LanguageId {
         self.language.clone()
@@ -67,7 +81,8 @@ impl crate::repository_model::LanguageAnalyzer for ClangAstAnalyzer {
             language: Some(self.language.clone()),
             ..LanguageAnalysis::default()
         };
-        for ast_path in &self.ast_files {
+        for input in &self.inputs {
+            let ast_path = &input.ast_file;
             let bytes = match adapter.read_file(ast_path) {
                 Ok(bytes) => bytes,
                 Err(error) => {
@@ -125,7 +140,7 @@ impl crate::repository_model::LanguageAnalyzer for ClangAstAnalyzer {
             };
             walk_node(
                 &value,
-                ast_path,
+                &input.source_file,
                 &[],
                 adapter.root(),
                 &mut budget,
@@ -382,7 +397,7 @@ mod tests {
         )
         .unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let analyzer = ClangAstAnalyzer::new(LanguageId::Cpp, ["ast.json"]).unwrap();
+        let analyzer = ClangAstAnalyzer::new(LanguageId::Cpp, [("src/engine.cpp", "ast.json")]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
 
         assert!(result.modules.iter().any(|module| {
@@ -403,9 +418,9 @@ mod tests {
 
     #[test]
     fn rejects_non_c_family_languages_and_unsafe_paths() {
-        assert!(ClangAstAnalyzer::new(LanguageId::Rust, ["ast.json"]).is_err());
-        assert!(ClangAstAnalyzer::new(LanguageId::Cpp, ["../outside.json"]).is_err());
-        assert!(ClangAstAnalyzer::new(LanguageId::C, ["/tmp/ast.json"]).is_err());
+        assert!(ClangAstAnalyzer::new(LanguageId::Rust, [("src/main.c", "ast.json")]).is_err());
+        assert!(ClangAstAnalyzer::new(LanguageId::Cpp, [("src/main.cpp", "../outside.json")]).is_err());
+        assert!(ClangAstAnalyzer::new(LanguageId::C, [("src/main.c", "/tmp/ast.json")]).is_err());
     }
 
     #[test]
@@ -413,11 +428,15 @@ mod tests {
         let fixture = Fixture::new();
         fs::write(
             fixture.0.join("ast.json"),
-            r#"{"kind":"TranslationUnitDecl","inner":[{"kind":"FunctionDecl","name":"entry","loc":{"file":"src/main.c","line":12,"col":3}}]}"#,
+            format!(
+                r#"{{"kind":"TranslationUnitDecl","inner":[{{"kind":"FunctionDecl","name":"entry","loc":{{"file":"{}","line":12,"col":3}}}}]}}"#,
+                fixture.0.join("src/main.c").display()
+            ),
         )
         .unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let analyzer = ClangAstAnalyzer::new(LanguageId::C, ["ast.json"]).unwrap();
+        let analyzer =
+            ClangAstAnalyzer::new(LanguageId::C, [("src/main.c", "ast.json")]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
 
         let entry = result
@@ -435,7 +454,7 @@ mod tests {
         let fixture = Fixture::new();
         fs::write(fixture.0.join("bad.json"), "{not-json").unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let analyzer = ClangAstAnalyzer::new(LanguageId::C, ["bad.json"]).unwrap();
+        let analyzer = ClangAstAnalyzer::new(LanguageId::C, [("src/bad.c", "bad.json")]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
         assert!(result.symbols.is_empty());
         assert!(result
@@ -460,7 +479,7 @@ mod tests {
         )
         .unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let analyzer = ClangAstAnalyzer::new(LanguageId::C, ["large.json"]).unwrap();
+        let analyzer = ClangAstAnalyzer::new(LanguageId::C, [("src/large.c", "large.json")]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
         assert!(result
             .diagnostics

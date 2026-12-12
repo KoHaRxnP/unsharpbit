@@ -281,6 +281,87 @@ pub struct LanguageAnalysis {
     pub diagnostics: Vec<AnalysisDiagnostic>,
 }
 
+/// Declared completeness of one frontend's explicitly stated analysis scope.
+/// This is a caller-supplied coverage claim, not an independently verified fact.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrontendCoverage {
+    CompleteForDeclaredScope,
+    Partial,
+    Unknown,
+}
+
+/// Provenance and scope attached to one frontend projection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrontendProvenance {
+    /// Stable caller-defined identifier for the analyzer and its configuration.
+    pub frontend_id: String,
+    pub language: LanguageId,
+    /// Human-readable boundary, such as a source directory or file pattern.
+    pub scope: String,
+    pub coverage: FrontendCoverage,
+}
+
+/// A repository projection tied to a specific repository revision and frontend.
+/// The revision is an opaque caller-provided identifier, not inferred from output.
+/// This envelope prevents parser output from being promoted to runtime observation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryAnalysisSnapshot {
+    pub repository_id: String,
+    pub repository_revision: String,
+    pub frontend: FrontendProvenance,
+    pub model: RepositoryModel,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SnapshotComparisonError {
+    EmptyRepositoryId,
+    EmptyRepositoryRevision,
+    EmptyFrontendId,
+    EmptyFrontendScope,
+    DifferentRepositories,
+    DifferentRevisions,
+}
+
+impl RepositoryAnalysisSnapshot {
+    pub fn new(
+        repository_id: impl Into<String>,
+        repository_revision: impl Into<String>,
+        frontend: FrontendProvenance,
+        model: RepositoryModel,
+    ) -> Result<Self, SnapshotComparisonError> {
+        let repository_id = repository_id.into();
+        let repository_revision = repository_revision.into();
+        if repository_id.trim().is_empty() {
+            return Err(SnapshotComparisonError::EmptyRepositoryId);
+        }
+        if repository_revision.trim().is_empty() {
+            return Err(SnapshotComparisonError::EmptyRepositoryRevision);
+        }
+        if frontend.frontend_id.trim().is_empty() {
+            return Err(SnapshotComparisonError::EmptyFrontendId);
+        }
+        if frontend.scope.trim().is_empty() {
+            return Err(SnapshotComparisonError::EmptyFrontendScope);
+        }
+        Ok(Self { repository_id, repository_revision, frontend, model })
+    }
+
+    /// Compare projections only when they refer to the same repository state.
+    /// The caller must still ensure that their declared scopes are comparable.
+    pub fn compare(
+        &self,
+        other: &Self,
+    ) -> Result<RepositoryComparison, SnapshotComparisonError> {
+        if self.repository_id != other.repository_id {
+            return Err(SnapshotComparisonError::DifferentRepositories);
+        }
+        if self.repository_revision != other.repository_revision {
+            return Err(SnapshotComparisonError::DifferentRevisions);
+        }
+        Ok(self.model.compare(&other.model))
+    }
+}
+
 /// Aggregated, language-neutral repository projection.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RepositoryModel {
@@ -1069,6 +1150,45 @@ mod tests {
         assert_eq!(
             comparison.differences[1].right_status,
             Some(DependencyStatus::Declared)
+        );
+    }
+
+    #[test]
+    fn repository_snapshots_preserve_provenance_and_reject_revision_mismatch() {
+        let frontend = |frontend_id: &str| FrontendProvenance {
+            frontend_id: frontend_id.to_owned(),
+            language: LanguageId::Cpp,
+            scope: "src/**/*.cpp".to_owned(),
+            coverage: FrontendCoverage::Partial,
+        };
+        let left = RepositoryAnalysisSnapshot::new(
+            "repo:demo", "commit:abc", frontend("lexical-cpp"), RepositoryModel::default(),
+        ).unwrap();
+        let same_revision = RepositoryAnalysisSnapshot::new(
+            "repo:demo", "commit:abc", frontend("clang-ast"), RepositoryModel::default(),
+        ).unwrap();
+        assert_eq!(left.compare(&same_revision), Ok(RepositoryComparison::default()));
+        let newer = RepositoryAnalysisSnapshot::new(
+            "repo:demo", "commit:def", frontend("clang-ast"), RepositoryModel::default(),
+        ).unwrap();
+        assert_eq!(left.compare(&newer), Err(SnapshotComparisonError::DifferentRevisions));
+        let other_repo = RepositoryAnalysisSnapshot::new(
+            "repo:other", "commit:abc", frontend("clang-ast"), RepositoryModel::default(),
+        ).unwrap();
+        assert_eq!(left.compare(&other_repo), Err(SnapshotComparisonError::DifferentRepositories));
+    }
+
+    #[test]
+    fn repository_snapshot_rejects_missing_provenance_fields() {
+        let frontend = FrontendProvenance {
+            frontend_id: " ".to_owned(),
+            language: LanguageId::Rust,
+            scope: "src/".to_owned(),
+            coverage: FrontendCoverage::Unknown,
+        };
+        assert_eq!(
+            RepositoryAnalysisSnapshot::new("repo", "rev", frontend, RepositoryModel::default()),
+            Err(SnapshotComparisonError::EmptyFrontendId),
         );
     }
 

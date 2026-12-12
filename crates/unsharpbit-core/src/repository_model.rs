@@ -487,6 +487,75 @@ impl RepositoryModel {
             .collect()
     }
 
+    /// Iterate over all module and namespace records emitted by frontends.
+    pub fn modules(&self) -> impl Iterator<Item = &RepositoryModule> {
+        self.analyses.iter().flat_map(|analysis| &analysis.modules)
+    }
+
+    /// Find modules at or below a language-level path prefix.
+    pub fn modules_under_path(&self, prefix: &str) -> Vec<&RepositoryModule> {
+        let prefix = prefix.trim_end_matches("::");
+        self.modules()
+            .filter(|module| {
+                module.path == prefix
+                    || module
+                        .path
+                        .strip_prefix(prefix)
+                        .is_some_and(|suffix| suffix.starts_with("::"))
+            })
+            .collect()
+    }
+
+    /// Iterate over dependency relationships emitted by all frontends.
+    pub fn dependencies(&self) -> impl Iterator<Item = &RepositoryDependency> {
+        self.analyses
+            .iter()
+            .flat_map(|analysis| &analysis.dependencies)
+    }
+
+    /// Find dependencies whose source location belongs to the requested file.
+    /// Location-free manifest or package records are intentionally excluded.
+    pub fn dependencies_in_file(&self, file: &str) -> Vec<&RepositoryDependency> {
+        self.dependencies()
+            .filter(|dependency| {
+                dependency
+                    .location
+                    .as_ref()
+                    .is_some_and(|location| location.file == file)
+            })
+            .collect()
+    }
+
+    /// Find dependencies with the requested resolution status.
+    pub fn dependencies_with_status(
+        &self,
+        status: DependencyStatus,
+    ) -> Vec<&RepositoryDependency> {
+        self.dependencies()
+            .filter(|dependency| dependency.status == status)
+            .collect()
+    }
+
+    /// Iterate over diagnostics emitted by all frontends.
+    pub fn diagnostics(&self) -> impl Iterator<Item = &AnalysisDiagnostic> {
+        self.analyses
+            .iter()
+            .flat_map(|analysis| &analysis.diagnostics)
+    }
+
+    /// Find diagnostics attached to the requested source file.
+    /// Diagnostics without a source location are not included.
+    pub fn diagnostics_in_file(&self, file: &str) -> Vec<&AnalysisDiagnostic> {
+        self.diagnostics()
+            .filter(|diagnostic| {
+                diagnostic
+                    .location
+                    .as_ref()
+                    .is_some_and(|location| location.file == file)
+            })
+            .collect()
+    }
+
     /// Compare symbol projections without treating line-number differences as
     /// distinct declarations. A source-file prefix in frontend paths is
     /// normalized away when present, allowing lexical and AST frontends to be
@@ -1411,6 +1480,69 @@ mod tests {
         assert_eq!(model.symbols_in_file("src/engine.rs").len(), 2);
         assert_eq!(model.symbols_under_path("crate::engine").len(), 2);
         assert!(model.symbols_under_path("crate::missing").is_empty());
+    }
+
+    #[test]
+    fn repository_queries_cover_modules_dependencies_and_diagnostics() {
+        let location = |file: &str| SourceLocation {
+            file: file.to_owned(),
+            line: Some(1),
+            column: None,
+        };
+        let mut model = RepositoryModel::default();
+        model.add_analysis(LanguageAnalysis {
+            language: Some(LanguageId::Cpp),
+            modules: vec![
+                RepositoryModule {
+                    path: "engine".to_owned(),
+                    location: location("src/engine.cpp"),
+                    resolved_file: None,
+                    resolution: ModuleResolutionStatus::NotApplicable,
+                    native_kind: "namespace".to_owned(),
+                },
+                RepositoryModule {
+                    path: "engine::detail".to_owned(),
+                    location: location("src/engine.cpp"),
+                    resolved_file: None,
+                    resolution: ModuleResolutionStatus::NotApplicable,
+                    native_kind: "namespace".to_owned(),
+                },
+            ],
+            dependencies: vec![
+                RepositoryDependency {
+                    kind: DependencyKind::Import,
+                    status: DependencyStatus::Resolved,
+                    source: "engine".to_owned(),
+                    target: Some("engine.hpp".to_owned()),
+                    location: Some(location("src/engine.cpp")),
+                    native_kind: Some("include".to_owned()),
+                },
+                RepositoryDependency {
+                    kind: DependencyKind::Package,
+                    status: DependencyStatus::Declared,
+                    source: "workspace".to_owned(),
+                    target: Some("fmt".to_owned()),
+                    location: None,
+                    native_kind: Some("manifest".to_owned()),
+                },
+            ],
+            diagnostics: vec![AnalysisDiagnostic {
+                location: Some(location("src/engine.cpp")),
+                message: "unsupported syntax".to_owned(),
+            }],
+            ..LanguageAnalysis::default()
+        });
+
+        assert_eq!(model.modules_under_path("engine").len(), 2);
+        assert_eq!(model.dependencies_in_file("src/engine.cpp").len(), 1);
+        assert_eq!(
+            model
+                .dependencies_with_status(DependencyStatus::Declared)
+                .len(),
+            1
+        );
+        assert_eq!(model.diagnostics_in_file("src/engine.cpp").len(), 1);
+        assert!(model.diagnostics_in_file("src/missing.cpp").is_empty());
     }
 
     #[test]

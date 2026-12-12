@@ -452,6 +452,41 @@ impl RepositoryModel {
         self.analyses.iter().flat_map(|analysis| &analysis.symbols)
     }
 
+    /// Find symbols by exact source-level name across all analyzed languages.
+    ///
+    /// An empty result means only that no matching symbol was emitted by the
+    /// supplied analyses; it is not proof that the name is absent from the
+    /// repository, especially when frontend coverage is partial or unknown.
+    pub fn symbols_named(&self, name: &str) -> Vec<&RepositorySymbol> {
+        self.symbols()
+            .filter(|symbol| symbol.name == name)
+            .collect()
+    }
+
+    /// Find symbols whose declaration location belongs to the requested file.
+    pub fn symbols_in_file(&self, file: &str) -> Vec<&RepositorySymbol> {
+        self.symbols()
+            .filter(|symbol| symbol.location.file == file)
+            .collect()
+    }
+
+    /// Find symbols at or below a language-level path prefix.
+    ///
+    /// A separator boundary is required, so querying "engine" does not match
+    /// unrelated paths such as "engine_room".
+    pub fn symbols_under_path(&self, prefix: &str) -> Vec<&RepositorySymbol> {
+        let prefix = prefix.trim_end_matches("::");
+        self.symbols()
+            .filter(|symbol| {
+                symbol.path == prefix
+                    || symbol
+                        .path
+                        .strip_prefix(prefix)
+                        .is_some_and(|suffix| suffix.starts_with("::"))
+            })
+            .collect()
+    }
+
     /// Compare symbol projections without treating line-number differences as
     /// distinct declarations. A source-file prefix in frontend paths is
     /// normalized away when present, allowing lexical and AST frontends to be
@@ -1345,6 +1380,37 @@ mod tests {
         assert!(model.symbols().any(|symbol| symbol.name == "Device"));
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn repository_queries_filter_by_name_file_and_hierarchical_path() {
+        let symbol = |path: &str, name: &str, file: &str| RepositorySymbol {
+            path: path.to_owned(),
+            name: name.to_owned(),
+            category: SymbolCategory::Function,
+            native_kind: "function".to_owned(),
+            location: SourceLocation {
+                file: file.to_owned(),
+                line: Some(1),
+                column: None,
+            },
+            public: None,
+        };
+        let mut model = RepositoryModel::default();
+        model.add_analysis(LanguageAnalysis {
+            language: Some(LanguageId::Rust),
+            symbols: vec![
+                symbol("crate::engine::start", "start", "src/engine.rs"),
+                symbol("crate::engine::stop", "stop", "src/engine.rs"),
+                symbol("crate::engine_room::open", "open", "src/engine_room.rs"),
+            ],
+            ..LanguageAnalysis::default()
+        });
+
+        assert_eq!(model.symbols_named("start").len(), 1);
+        assert_eq!(model.symbols_in_file("src/engine.rs").len(), 2);
+        assert_eq!(model.symbols_under_path("crate::engine").len(), 2);
+        assert!(model.symbols_under_path("crate::missing").is_empty());
     }
 
     #[test]

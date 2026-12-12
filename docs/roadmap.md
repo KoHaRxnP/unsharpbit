@@ -340,11 +340,11 @@ The current implementation parses manifest TOML and does not invoke Cargo. Depen
 - [x] Define a `LanguageAnalyzer` boundary that consumes the bounded, read-only repository adapter.
 - [x] Adapt the existing Rust syntax index as the first frontend without removing its richer Rust-specific API.
 - [x] Add extension-based language identification as a routing hint, not as authoritative language detection.
-- [ ] Add analyzer frontends incrementally, beginning with a second language selected by a concrete coding task and benchmark.
+- [x] Add initial C and C++ analyzer frontends for common declarations, namespaces, macros, and preprocessor include relationships; preserve their lexical/heuristic confidence limits.
 - [ ] Add cross-language package/import relationships only where the relevant frontend can provide evidence; keep unresolved and ambiguous states explicit.
 - [ ] Evaluate whether common concepts preserve the distinctions needed by real repository tasks before expanding the shared schema.
 
-The shared model is a navigational projection, not a universal compiler IR or a claim that similarly named constructs in different languages are semantically equivalent. The current executable frontend is Rust only. C/C++, Python, JavaScript/TypeScript, Java, C#, Go, and Lean 4 are recognized as planned targets by the language identifier, but no analyzer for those languages is implemented yet. File extensions are hints and can be ambiguous (for example, header files); build metadata and content-aware detection will be needed. The analyzer boundary must remain read-only and must not execute repository-controlled build scripts by default.
+The shared model is a navigational projection, not a universal compiler IR or a claim that similarly named constructs in different languages are semantically equivalent. Rust and an initial lexical C/C++ frontend are implemented. The C/C++ frontend extracts common declarations, namespaces, macros, and include relationships; it does not perform compiler-grade parsing, preprocessing, type/name resolution, or build-system interpretation. Quoted includes are matched against the bounded repository snapshot, while system includes remain declared external dependencies. Python, JavaScript/TypeScript, Java, C#, Go, and Lean 4 are recognized as planned targets but have no analyzers yet. File extensions remain hints and can be ambiguous (notably `.h`); build metadata and content-aware detection will be needed. The analyzer boundary must remain read-only and must not execute repository-controlled build scripts by default.
 
 ### M5 — Adaptive Computation
 

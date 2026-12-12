@@ -53,6 +53,15 @@ pub enum SymbolKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModuleEdge {
+    pub from_module: String,
+    pub to_module: String,
+    pub source_file: String,
+    pub target_file: String,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SymbolRecord {
     pub path: String,
     pub name: String,
@@ -80,6 +89,7 @@ pub struct IndexDiagnostic {
 pub struct RepositoryIndex {
     pub packages: Vec<PackageRecord>,
     pub modules: Vec<ModuleRecord>,
+    pub module_edges: Vec<ModuleEdge>,
     pub symbols: Vec<SymbolRecord>,
     pub imports: Vec<ImportRecord>,
     pub diagnostics: Vec<IndexDiagnostic>,
@@ -159,6 +169,21 @@ impl RepositoryIndex {
         }
 
         resolve_module_files(&mut index, &snapshot.entries);
+        index.module_edges = index.modules.iter().filter_map(|module| {
+            let target_file = module.resolved_file.as_ref()?;
+            let parent = module.path.rsplit_once("::").map(|(parent, _)| parent).unwrap_or("");
+            Some(ModuleEdge {
+                from_module: parent.to_owned(),
+                to_module: module.path.clone(),
+                source_file: module.source_file.clone(),
+                target_file: target_file.clone(),
+                line: module.line,
+            })
+        }).collect();
+        index.module_edges.sort_by(|a, b| {
+            (&a.from_module, &a.to_module, &a.source_file, a.line)
+                .cmp(&(&b.from_module, &b.to_module, &b.source_file, b.line))
+        });
         index
             .packages
             .sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
@@ -187,6 +212,14 @@ impl RepositoryIndex {
         self.symbols
             .iter()
             .filter(move |symbol| symbol.path == path)
+    }
+
+    /// Return source modules that declare a direct module edge to the given file.
+    pub fn direct_module_dependents<'a>(
+        &'a self,
+        file: &'a str,
+    ) -> impl Iterator<Item = &'a ModuleEdge> {
+        self.module_edges.iter().filter(move |edge| edge.target_file == file)
     }
 }
 
@@ -589,6 +622,12 @@ mod tests {
         let nested = index.modules.iter().find(|item| item.path == "child::nested").unwrap();
         assert_eq!(nested.resolution, ModuleResolution::Resolved);
         assert_eq!(nested.resolved_file.as_deref(), Some("src/child/nested.rs"));
+        assert!(index.module_edges.iter().any(|edge| {
+            edge.from_module == "child"
+                && edge.to_module == "child::nested"
+                && edge.target_file == "src/child/nested.rs"
+        }));
+        assert!(index.direct_module_dependents("src/child.rs").any(|edge| edge.to_module == "child"));
 
         let absent = index.modules.iter().find(|item| item.path == "absent").unwrap();
         assert_eq!(absent.resolution, ModuleResolution::Ambiguous);

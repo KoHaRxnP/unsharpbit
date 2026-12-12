@@ -169,20 +169,32 @@ impl RepositoryIndex {
         }
 
         resolve_module_files(&mut index, &snapshot.entries);
-        index.module_edges = index.modules.iter().filter_map(|module| {
-            let target_file = module.resolved_file.as_ref()?;
-            let parent = module.path.rsplit_once("::").map(|(parent, _)| parent).unwrap_or("");
-            Some(ModuleEdge {
-                from_module: parent.to_owned(),
-                to_module: module.path.clone(),
-                source_file: module.source_file.clone(),
-                target_file: target_file.clone(),
-                line: module.line,
+        index.module_edges = index
+            .modules
+            .iter()
+            .filter_map(|module| {
+                let target_file = module.resolved_file.as_ref()?;
+                let parent = module
+                    .path
+                    .rsplit_once("::")
+                    .map(|(parent, _)| parent)
+                    .unwrap_or("");
+                Some(ModuleEdge {
+                    from_module: parent.to_owned(),
+                    to_module: module.path.clone(),
+                    source_file: module.source_file.clone(),
+                    target_file: target_file.clone(),
+                    line: module.line,
+                })
             })
-        }).collect();
+            .collect();
         index.module_edges.sort_by(|a, b| {
-            (&a.from_module, &a.to_module, &a.source_file, a.line)
-                .cmp(&(&b.from_module, &b.to_module, &b.source_file, b.line))
+            (&a.from_module, &a.to_module, &a.source_file, a.line).cmp(&(
+                &b.from_module,
+                &b.to_module,
+                &b.source_file,
+                b.line,
+            ))
         });
         index
             .packages
@@ -219,7 +231,9 @@ impl RepositoryIndex {
         &'a self,
         file: &'a str,
     ) -> impl Iterator<Item = &'a ModuleEdge> {
-        self.module_edges.iter().filter(move |edge| edge.target_file == file)
+        self.module_edges
+            .iter()
+            .filter(move |edge| edge.target_file == file)
     }
 }
 
@@ -234,7 +248,10 @@ impl From<RepositoryError> for RepositoryIndexError {
     }
 }
 
-fn resolve_module_files(index: &mut RepositoryIndex, entries: &[crate::repository::RepositoryEntry]) {
+fn resolve_module_files(
+    index: &mut RepositoryIndex,
+    entries: &[crate::repository::RepositoryEntry],
+) {
     use std::collections::BTreeSet;
 
     let files: BTreeSet<&str> = entries
@@ -251,18 +268,27 @@ fn resolve_module_files(index: &mut RepositoryIndex, entries: &[crate::repositor
 
         let source = Path::new(&module.source_file);
         let parent = source.parent().unwrap_or_else(|| Path::new(""));
-        let source_name = source.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let source_name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
         let file_module = file_module_path(&module.source_file).join("::");
-        let mut base = if source_name == "lib.rs" || source_name == "main.rs" || source_name == "mod.rs" {
-            parent.to_path_buf()
-        } else {
-            parent.join(source.file_stem().unwrap_or_default())
-        };
-        let parent_module = module.path.rsplit_once("::").map(|(parent, _)| parent).unwrap_or("");
+        let mut base =
+            if source_name == "lib.rs" || source_name == "main.rs" || source_name == "mod.rs" {
+                parent.to_path_buf()
+            } else {
+                parent.join(source.file_stem().unwrap_or_default())
+            };
+        let parent_module = module
+            .path
+            .rsplit_once("::")
+            .map(|(parent, _)| parent)
+            .unwrap_or("");
         let inline_suffix = if file_module.is_empty() {
             parent_module
         } else {
-            parent_module.strip_prefix(&file_module)
+            parent_module
+                .strip_prefix(&file_module)
                 .and_then(|suffix| suffix.strip_prefix("::"))
                 .unwrap_or("")
         };
@@ -271,7 +297,10 @@ fn resolve_module_files(index: &mut RepositoryIndex, entries: &[crate::repositor
         }
         let name = module.path.rsplit("::").next().unwrap_or(&module.path);
 
-        let candidates = [base.join(format!("{name}.rs")), base.join(name).join("mod.rs")];
+        let candidates = [
+            base.join(format!("{name}.rs")),
+            base.join(name).join("mod.rs"),
+        ];
         let existing: Vec<String> = candidates
             .iter()
             .filter_map(|candidate| {
@@ -289,14 +318,20 @@ fn resolve_module_files(index: &mut RepositoryIndex, entries: &[crate::repositor
                 module.resolution = ModuleResolution::Missing;
                 index.diagnostics.push(IndexDiagnostic {
                     source_file: module.source_file.clone(),
-                    message: format!("module declaration '{}' has no conventional source file", module.path),
+                    message: format!(
+                        "module declaration '{}' has no conventional source file",
+                        module.path
+                    ),
                 });
             }
             _ => {
                 module.resolution = ModuleResolution::Ambiguous;
                 index.diagnostics.push(IndexDiagnostic {
                     source_file: module.source_file.clone(),
-                    message: format!("module declaration '{}' matches multiple source files", module.path),
+                    message: format!(
+                        "module declaration '{}' matches multiple source files",
+                        module.path
+                    ),
                 });
             }
         }
@@ -621,19 +656,35 @@ mod tests {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("src/child")).unwrap();
         fs::create_dir_all(temp.0.join("src/inline")).unwrap();
-        fs::write(temp.0.join("src/lib.rs"), "mod child;\\nmod absent;\\nmod inline { mod nested; }").unwrap();
+        fs::write(
+            temp.0.join("src/lib.rs"),
+            "mod child;\\nmod absent;\\nmod inline { mod nested; }",
+        )
+        .unwrap();
         fs::write(temp.0.join("src/child.rs"), "pub fn run() {}\\nmod nested;").unwrap();
         fs::write(temp.0.join("src/child/nested.rs"), "pub struct Nested;").unwrap();
-        fs::write(temp.0.join("src/inline/nested.rs"), "pub struct InlineNested;").unwrap();
+        fs::write(
+            temp.0.join("src/inline/nested.rs"),
+            "pub struct InlineNested;",
+        )
+        .unwrap();
         fs::write(temp.0.join("src/absent.rs"), "pub fn one() {}").unwrap();
         fs::write(temp.0.join("src/absent/mod.rs"), "pub fn two() {}").unwrap();
 
         let index = RepositoryIndex::build(&RepositoryAdapter::open(&temp.0).unwrap()).unwrap();
-        let child = index.modules.iter().find(|item| item.path == "child").unwrap();
+        let child = index
+            .modules
+            .iter()
+            .find(|item| item.path == "child")
+            .unwrap();
         assert_eq!(child.resolution, ModuleResolution::Resolved);
         assert_eq!(child.resolved_file.as_deref(), Some("src/child.rs"));
 
-        let nested = index.modules.iter().find(|item| item.path == "child::nested").unwrap();
+        let nested = index
+            .modules
+            .iter()
+            .find(|item| item.path == "child::nested")
+            .unwrap();
         assert_eq!(nested.resolution, ModuleResolution::Resolved);
         assert_eq!(nested.resolved_file.as_deref(), Some("src/child/nested.rs"));
         assert!(index.module_edges.iter().any(|edge| {
@@ -641,15 +692,31 @@ mod tests {
                 && edge.to_module == "child::nested"
                 && edge.target_file == "src/child/nested.rs"
         }));
-        assert!(index.direct_module_dependents("src/child.rs").any(|edge| edge.to_module == "child"));
+        assert!(index
+            .direct_module_dependents("src/child.rs")
+            .any(|edge| edge.to_module == "child"));
 
-        let inline_nested = index.modules.iter().find(|item| item.path == "inline::nested").unwrap();
+        let inline_nested = index
+            .modules
+            .iter()
+            .find(|item| item.path == "inline::nested")
+            .unwrap();
         assert_eq!(inline_nested.resolution, ModuleResolution::Resolved);
-        assert_eq!(inline_nested.resolved_file.as_deref(), Some("src/inline/nested.rs"));
+        assert_eq!(
+            inline_nested.resolved_file.as_deref(),
+            Some("src/inline/nested.rs")
+        );
 
-        let absent = index.modules.iter().find(|item| item.path == "absent").unwrap();
+        let absent = index
+            .modules
+            .iter()
+            .find(|item| item.path == "absent")
+            .unwrap();
         assert_eq!(absent.resolution, ModuleResolution::Ambiguous);
-        assert!(index.diagnostics.iter().any(|item| item.message.contains("multiple source files")));
+        assert!(index
+            .diagnostics
+            .iter()
+            .any(|item| item.message.contains("multiple source files")));
     }
 
     #[test]

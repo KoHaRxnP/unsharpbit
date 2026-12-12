@@ -596,6 +596,7 @@ impl RepositoryModel {
                 symbol: None,
                 structure: Some(item.clone()),
                 dependency: None,
+                diagnostic: None,
                 left_status: None,
                 right_status: None,
             });
@@ -606,6 +607,7 @@ impl RepositoryModel {
                 symbol: None,
                 structure: Some(item.clone()),
                 dependency: None,
+                diagnostic: None,
                 left_status: None,
                 right_status: None,
             });
@@ -627,6 +629,7 @@ impl RepositoryModel {
                 symbol: None,
                 structure: None,
                 dependency: Some(item.clone()),
+                diagnostic: None,
                 left_status: None,
                 right_status: None,
             });

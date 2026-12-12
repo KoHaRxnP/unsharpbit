@@ -357,7 +357,7 @@ The shared model is a navigational projection, not a universal compiler IR or a 
 - Record successful, failed, and inconclusive outcomes from execution receipts. Timeouts and partial completion remain inconclusive rather than being mislabeled.
 - Aggregate experience by stable action name.
 - Put untried candidates before tried candidates, then order tried candidates by empirical success fraction with stable tie-breaking.
-- Feed the resulting order into the existing search as its deterministic tie-break order. A test demonstrates that experience changes which equal-length plan is selected without changing plan length.
+- Feed the resulting order into the existing search as its deterministic tie-break order. `run_goal_with_experience` records each execution receipt and accepts a caller-owned model, so outcomes can influence later planning calls and survive across runs for as long as the caller retains the model. A test demonstrates that experience changes which equal-length plan is selected without changing plan length.
 
 This is not yet a general learning system. The model is in-memory, context-free, and sensitive to action naming; it does not infer causal effects, update transition predictions, learn new representations, or establish that an action will succeed in a new context. The empirical fraction is a ranking heuristic, not a calibrated probability. The experiment is intended to create a measurable baseline before adding more sophisticated adaptation.
 

@@ -6,7 +6,7 @@
 use crate::{
     repository::RepositoryAdapter,
     repository_model::{
-        AnalysisDiagnostic, LanguageAnalysis, LanguageId, ModuleResolutionStatus,
+        AnalysisDiagnostic, LanguageAnalysis, LanguageAnalyzer, LanguageId, ModuleResolutionStatus,
         RepositoryModelError, RepositoryModule, RepositorySymbol, SourceLocation, SymbolCategory,
     },
 };
@@ -242,6 +242,7 @@ fn walk_node(
                 child,
                 translation_unit,
                 &child_scope,
+                repository_root,
                 budget,
                 analysis,
                 depth + 1,
@@ -405,6 +406,24 @@ mod tests {
         assert!(ClangAstAnalyzer::new(LanguageId::Rust, ["ast.json"]).is_err());
         assert!(ClangAstAnalyzer::new(LanguageId::Cpp, ["../outside.json"]).is_err());
         assert!(ClangAstAnalyzer::new(LanguageId::C, ["/tmp/ast.json"]).is_err());
+    }
+
+    #[test]
+    fn maps_absolute_clang_source_locations_back_into_repository() {
+        let fixture = Fixture::new();
+        fs::write(
+            fixture.0.join("ast.json"),
+            r#"{"kind":"TranslationUnitDecl","inner":[{"kind":"FunctionDecl","name":"entry","loc":{"file":"src/main.c","line":12,"col":3}}]}"#,
+        )
+        .unwrap();
+        let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
+        let analyzer = ClangAstAnalyzer::new(LanguageId::C, ["ast.json"]).unwrap();
+        let result = analyzer.analyze(&adapter).unwrap();
+
+        let entry = result.symbols.iter().find(|symbol| symbol.name == "entry").unwrap();
+        assert_eq!(entry.location.file, "src/main.c");
+        assert_eq!(entry.location.line, Some(12));
+        assert_eq!(entry.location.column, Some(3));
     }
 
     #[test]

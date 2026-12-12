@@ -415,9 +415,7 @@ impl RepositoryModel {
     pub fn compare_dependencies(&self, other: &Self) -> DependencyComparison {
         use std::collections::BTreeMap;
 
-        fn identities(
-            model: &RepositoryModel,
-        ) -> BTreeMap<DependencyIdentity, DependencyStatus> {
+        fn identities(model: &RepositoryModel) -> BTreeMap<DependencyIdentity, DependencyStatus> {
             let mut result = BTreeMap::new();
             for analysis in &model.analyses {
                 for dependency in &analysis.dependencies {
@@ -450,11 +448,13 @@ impl RepositoryModel {
                         right_status: *right_status,
                     });
                     if left_status != right_status {
-                        comparison.status_differences.push(DependencyStatusDifference {
-                            identity: identity.clone(),
-                            left_status: *left_status,
-                            right_status: *right_status,
-                        });
+                        comparison
+                            .status_differences
+                            .push(DependencyStatusDifference {
+                                identity: identity.clone(),
+                                left_status: *left_status,
+                                right_status: *right_status,
+                            });
                     }
                 }
                 None => comparison.left_only.push(identity.clone()),
@@ -775,12 +775,21 @@ mod tests {
         let comparison = left.compare_dependencies(&right);
         assert_eq!(comparison.shared.len(), 1);
         assert_eq!(comparison.shared[0].left_status, DependencyStatus::Resolved);
-        assert_eq!(comparison.shared[0].right_status, DependencyStatus::Declared);
+        assert_eq!(
+            comparison.shared[0].right_status,
+            DependencyStatus::Declared
+        );
         assert_eq!(comparison.status_differences.len(), 1);
         assert_eq!(comparison.left_only.len(), 1);
-        assert_eq!(comparison.left_only[0].target.as_deref(), Some("optional.hpp"));
+        assert_eq!(
+            comparison.left_only[0].target.as_deref(),
+            Some("optional.hpp")
+        );
         assert_eq!(comparison.right_only.len(), 1);
-        assert_eq!(comparison.right_only[0].target.as_deref(), Some("platform.hpp"));
+        assert_eq!(
+            comparison.right_only[0].target.as_deref(),
+            Some("platform.hpp")
+        );
     }
 
     #[test]

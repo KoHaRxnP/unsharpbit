@@ -1,4 +1,4 @@
-use unsharpbit_core::experience::{ActionOutcome, ExperienceModel};
+use unsharpbit_core::experience::{ActionOutcome, ExperienceModel, FeatureExperienceModel};
 use unsharpbit_core::{Action, Fact};
 
 const HELD_OUT_CASES: usize = 1_000;
@@ -28,12 +28,13 @@ fn main() {
     let actions = [action("safe"), action("fast")];
     let mut global = ExperienceModel::new();
     let mut exact = ExperienceModel::new();
+    let mut features = FeatureExperienceModel::new();
 
     // Training contains only low-load cases. The fast action is consistently
     // successful; safe has mixed outcomes, so the global model prefers fast.
     for attempt in 0..4 {
         let fast_outcome = ActionOutcome::Succeeded;
-        let safe_outcome = if attempt < 2 {
+        let safe_outcome = if succeeds("safe", "low", attempt) {
             ActionOutcome::Succeeded
         } else {
             ActionOutcome::Failed
@@ -45,6 +46,17 @@ fn main() {
             .unwrap();
         exact
             .record_in_context("safe", context("low"), safe_outcome)
+            .unwrap();
+        let region = if attempt.is_multiple_of(2) { "east" } else { "west" };
+        let observed = [
+            "network=stable".to_owned(),
+            format!("region={region}"),
+        ];
+        features
+            .record("fast", observed.clone(), fast_outcome)
+            .unwrap();
+        features
+            .record("safe", observed, safe_outcome)
             .unwrap();
     }
 
@@ -64,6 +76,21 @@ fn main() {
     }
 
     println!("policy,training_contexts,held_out_cases,selected_action,successes,success_rate");
+    // The held-out state shares one observed feature with training but has
+    // a new region. These are evidence records, not an automatically chosen
+    // action ranking or causal attribution.
+    let held_out_features = ["network=stable".to_owned(), "region=north".to_owned()];
+    for action_name in ["fast", "safe"] {
+        let evidence = features.evidence_for_action(action_name, held_out_features.clone());
+        for (feature, stats) in evidence.features {
+            println!(
+                "feature-evidence,2,1,{action_name},{},{:.3}",
+                feature,
+                stats.successes as f64 / stats.attempts as f64
+            );
+        }
+    }
+
     for (name, selected, successes) in [
         ("fixed-order", fixed_choice.name.as_str(), fixed_successes),
         (

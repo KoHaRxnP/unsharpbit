@@ -160,6 +160,49 @@ pub struct RepositoryModel {
 }
 
 impl RepositoryModel {
+    /// Select the built-in frontends suggested by the source files in the
+    /// bounded snapshot, then analyze the repository with those frontends.
+    ///
+    /// Extension-based selection is intentionally heuristic. In particular,
+    /// `.h` files are routed to C by default; projects needing a different
+    /// interpretation should select frontends explicitly.
+    pub fn analyze_detected(
+        adapter: &RepositoryAdapter,
+    ) -> Result<Self, RepositoryModelError> {
+        let snapshot = adapter.inspect().map_err(|error| RepositoryModelError::Frontend {
+            language: LanguageId::Other("repository".to_owned()),
+            message: format!("repository snapshot failed: {error:?}"),
+        })?;
+        let mut has_rust = false;
+        let mut has_c = false;
+        let mut has_cpp = false;
+        for entry in snapshot.entries.iter().filter(|entry| {
+            entry.kind == crate::repository::RepositoryEntryKind::File
+        }) {
+            match LanguageId::from_path(&entry.path) {
+                Some(LanguageId::Rust) => has_rust = true,
+                Some(LanguageId::C) => has_c = true,
+                Some(LanguageId::Cpp) => has_cpp = true,
+                _ => {}
+            }
+        }
+
+        let rust = RustAnalyzer;
+        let c = crate::c_family_analyzer::CAnalyzer;
+        let cpp = crate::c_family_analyzer::CppAnalyzer;
+        let mut analyzers: Vec<&dyn LanguageAnalyzer> = Vec::new();
+        if has_rust {
+            analyzers.push(&rust);
+        }
+        if has_c {
+            analyzers.push(&c);
+        }
+        if has_cpp {
+            analyzers.push(&cpp);
+        }
+        Self::analyze(adapter, &analyzers)
+    }
+
     /// Run the supplied language frontends against the same bounded snapshot.
     pub fn analyze(
         adapter: &RepositoryAdapter,
@@ -458,6 +501,38 @@ mod tests {
         }));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn detected_analysis_combines_rust_c_and_cpp_frontends() {
+        use std::{
+            fs,
+            path::PathBuf,
+            sync::atomic::{AtomicUsize, Ordering},
+        };
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root: PathBuf = std::env::temp_dir().join(format!(
+            "unsharpbit-multilang-model-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "pub struct RustType;\n").unwrap();
+        fs::write(root.join("src/main.c"), "int c_entry(void);\n").unwrap();
+        fs::write(root.join("src/engine.cpp"), "namespace engine { class Device {}; }\n").unwrap();
+
+        let adapter = RepositoryAdapter::open(&root).unwrap();
+        let model = RepositoryModel::analyze_detected(&adapter).unwrap();
+
+        assert_eq!(
+            model.analyses.iter().filter_map(|analysis| analysis.language.clone()).collect::<Vec<_>>(),
+            [LanguageId::Rust, LanguageId::C, LanguageId::Cpp]
+        );
+        assert!(model.symbols().any(|symbol| symbol.name == "RustType"));
+        assert!(model.symbols().any(|symbol| symbol.name == "c_entry"));
+        assert!(model.symbols().any(|symbol| symbol.name == "Device"));
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

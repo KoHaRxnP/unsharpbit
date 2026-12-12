@@ -243,8 +243,24 @@ fn walk_node(
             });
             if matches!(
                 kind,
-                "CXXRecordDecl" | "RecordDecl" | "ClassTemplateSpecializationDecl"
-            ) && object.get("completeDefinition").and_then(Value::as_bool) == Some(true)
+                "CXXRecordDecl"
+                    | "RecordDecl"
+                    | "ClassTemplateSpecializationDecl"
+                    | "EnumDecl"
+                    | "FunctionDecl"
+                    | "CXXMethodDecl"
+                    | "CXXConstructorDecl"
+                    | "CXXDestructorDecl"
+                    | "CXXConversionDecl"
+            ) && (matches!(
+                kind,
+                "EnumDecl"
+                    | "FunctionDecl"
+                    | "CXXMethodDecl"
+                    | "CXXConstructorDecl"
+                    | "CXXDestructorDecl"
+                    | "CXXConversionDecl"
+            ) || object.get("completeDefinition").and_then(Value::as_bool) == Some(true))
             {
                 child_scope.push(name.to_owned());
             }

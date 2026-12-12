@@ -67,7 +67,9 @@ impl CompilationDatabase {
                     diagnostics: vec![CompileDatabaseDiagnostic {
                         database_path: None,
                         entry: None,
-                        message: format!("could not inspect repository for compilation databases: {error:?}"),
+                        message: format!(
+                            "could not inspect repository for compilation databases: {error:?}"
+                        ),
                     }],
                 };
             }
@@ -151,7 +153,11 @@ impl CompilationDatabase {
     }
 }
 
-fn parse_entry(entry: &Value, root: &Path, database_directory: &str) -> Result<CompileCommand, String> {
+fn parse_entry(
+    entry: &Value,
+    root: &Path,
+    database_directory: &str,
+) -> Result<CompileCommand, String> {
     let object = entry
         .as_object()
         .ok_or_else(|| "entry must be a JSON object".to_owned())?;

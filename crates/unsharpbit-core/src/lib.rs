@@ -10,6 +10,7 @@ pub mod execution;
 pub mod knowledge;
 pub mod repository;
 pub mod repository_index;
+pub mod repository_model;
 pub mod verification;
 
 /// Epistemic status of a statement recorded in a state.

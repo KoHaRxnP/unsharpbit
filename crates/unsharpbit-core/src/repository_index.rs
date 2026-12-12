@@ -17,6 +17,16 @@ pub struct PackageRecord {
     pub version: Option<String>,
     pub is_workspace_root: bool,
     pub workspace_members: Vec<String>,
+    pub dependencies: Vec<CargoDependencyRecord>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CargoDependencyRecord {
+    pub name: String,
+    pub package: String,
+    pub version_requirement: Option<String>,
+    pub kind: String,
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -25,7 +35,9 @@ pub struct ModuleRecord {
     pub source_file: String,
     pub line: usize,
     pub inline: bool,
-    /// Candidate source file selected from Rust's conventional module paths.
+    /// Explicit path supplied by a #[path = "..."] attribute.
+    pub explicit_path: Option<String>,
+    /// Candidate source file selected from Rust's module paths.
     pub resolved_file: Option<String>,
     pub resolution: ModuleResolution,
 }
@@ -308,6 +320,36 @@ impl From<RepositoryError> for RepositoryIndexError {
     }
 }
 
+fn explicit_module_path(attribute: &syn::Attribute) -> Option<String> {
+    let syn::Meta::NameValue(value) = &attribute.meta else {
+        return None;
+    };
+    if !value.path.is_ident("path") {
+        return None;
+    }
+    let syn::Expr::Lit(expression) = &value.value else {
+        return None;
+    };
+    let syn::Lit::Str(path) = &expression.lit else {
+        return None;
+    };
+    Some(path.value())
+}
+
+fn normalize_repository_path(path: &Path) -> Option<String> {
+    use std::path::Component;
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            Component::ParentDir => { parts.pop()?; }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
 fn resolve_module_files(
     index: &mut RepositoryIndex,
     entries: &[crate::repository::RepositoryEntry],
@@ -357,16 +399,28 @@ fn resolve_module_files(
         }
         let name = module.path.rsplit("::").next().unwrap_or(&module.path);
 
-        let candidates = [
-            base.join(format!("{name}.rs")),
-            base.join(name).join("mod.rs"),
-        ];
+        let candidates = if let Some(explicit_path) = &module.explicit_path {
+            let explicit_path = explicit_path.replace('\\', "/");
+            let explicit = Path::new(&explicit_path);
+            if explicit.is_absolute() {
+                index.diagnostics.push(IndexDiagnostic {
+                    source_file: module.source_file.clone(),
+                    message: format!("module '{}' has an absolute #[path] override", module.path),
+                });
+                module.resolution = ModuleResolution::Missing;
+                continue;
+            }
+            vec![base.join(explicit)]
+        } else {
+            vec![
+                base.join(format!("{name}.rs")),
+                base.join(name).join("mod.rs"),
+            ]
+        };
         let existing: Vec<String> = candidates
             .iter()
-            .filter_map(|candidate| {
-                let normalized = candidate.to_string_lossy().replace('\\', "/");
-                files.contains(normalized.as_str()).then_some(normalized)
-            })
+            .filter_map(|candidate| normalize_repository_path(candidate))
+            .filter(|normalized| files.contains(normalized.as_str()))
             .collect();
 
         match existing.as_slice() {
@@ -378,10 +432,11 @@ fn resolve_module_files(
                 module.resolution = ModuleResolution::Missing;
                 index.diagnostics.push(IndexDiagnostic {
                     source_file: module.source_file.clone(),
-                    message: format!(
-                        "module declaration '{}' has no conventional source file",
-                        module.path
-                    ),
+                    message: if module.explicit_path.is_some() {
+                        format!("module declaration '{}' has no source file at its #[path] override", module.path)
+                    } else {
+                        format!("module declaration '{}' has no conventional source file", module.path)
+                    },
                 });
             }
             _ => {
@@ -577,6 +632,7 @@ fn flatten_use_tree(tree: &syn::UseTree, prefix: &str, output: &mut Vec<ImportPa
 fn package_record(path: &str, manifest: &toml::Value) -> PackageRecord {
     let package = manifest.get("package");
     let workspace = manifest.get("workspace");
+    let dependencies = cargo_dependencies(manifest);
     let members = workspace
         .and_then(|value| value.get("members"))
         .and_then(toml::Value::as_array)
@@ -600,6 +656,74 @@ fn package_record(path: &str, manifest: &toml::Value) -> PackageRecord {
             .map(str::to_owned),
         is_workspace_root: workspace.is_some(),
         workspace_members: members,
+        dependencies,
+    }
+}
+
+fn cargo_dependencies(manifest: &toml::Value) -> Vec<CargoDependencyRecord> {
+    let mut dependencies = Vec::new();
+    for (section, kind) in [
+        ("dependencies", "normal"),
+        ("dev-dependencies", "development"),
+        ("build-dependencies", "build"),
+    ] {
+        append_dependency_table(manifest.get(section), kind, None, &mut dependencies);
+    }
+    if let Some(targets) = manifest.get("target").and_then(toml::Value::as_table) {
+        for (target, config) in targets {
+            for (section, kind) in [
+                ("dependencies", "normal"),
+                ("dev-dependencies", "development"),
+                ("build-dependencies", "build"),
+            ] {
+                append_dependency_table(
+                    config.get(section),
+                    kind,
+                    Some(target.clone()),
+                    &mut dependencies,
+                );
+            }
+        }
+    }
+    dependencies.sort_by(|a, b| {
+        (&a.kind, &a.target, &a.name, &a.package).cmp(&(
+            &b.kind, &b.target, &b.name, &b.package,
+        ))
+    });
+    dependencies
+}
+
+fn append_dependency_table(
+    value: Option<&toml::Value>,
+    kind: &str,
+    target: Option<String>,
+    output: &mut Vec<CargoDependencyRecord>,
+) {
+    let Some(table) = value.and_then(toml::Value::as_table) else {
+        return;
+    };
+    for (name, specification) in table {
+        let package = specification
+            .get("package")
+            .and_then(toml::Value::as_str)
+            .unwrap_or(name)
+            .to_owned();
+        let version_requirement = specification
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| {
+                specification
+                    .get("version")
+                    .and_then(toml::Value::as_str)
+                    .map(str::to_owned)
+            });
+        output.push(CargoDependencyRecord {
+            name: name.clone(),
+            package,
+            version_requirement,
+            kind: kind.to_owned(),
+            target: target.clone(),
+        });
     }
 }
 
@@ -657,6 +781,7 @@ impl<'ast> Visit<'ast> for RustIndexVisitor<'_> {
             source_file: self.source_file.to_owned(),
             line: item.span().start().line,
             inline: item.content.is_some(),
+            explicit_path: item.attrs.iter().find_map(explicit_module_path),
             resolved_file: None,
             resolution: if item.content.is_some() {
                 ModuleResolution::Inline

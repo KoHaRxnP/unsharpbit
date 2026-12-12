@@ -70,7 +70,6 @@ Rust and initial C/C++ frontends are implemented. Rust projects the existing Rus
 
 The following remain intended targets without analyzer implementations:
 
-- C and C++
 - Python
 - JavaScript and TypeScript
 - Java and C#

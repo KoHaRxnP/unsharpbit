@@ -420,7 +420,11 @@ mod tests {
         let analyzer = ClangAstAnalyzer::new(LanguageId::C, ["ast.json"]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
 
-        let entry = result.symbols.iter().find(|symbol| symbol.name == "entry").unwrap();
+        let entry = result
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "entry")
+            .unwrap();
         assert_eq!(entry.location.file, "src/main.c");
         assert_eq!(entry.location.line, Some(12));
         assert_eq!(entry.location.column, Some(3));

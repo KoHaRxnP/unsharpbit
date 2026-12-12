@@ -5,6 +5,7 @@
 //! unresolved relationships and reporting heuristic limitations.
 
 use crate::{
+    compilation_database::{CompilationDatabase, CompileCommand, IncludeSearchKind},
     repository::{RepositoryAdapter, RepositoryEntryKind},
     repository_model::{
         AnalysisDiagnostic, DependencyKind, DependencyStatus, LanguageAnalysis, LanguageAnalyzer,
@@ -69,10 +70,20 @@ fn analyze_c_family(
         .map(|entry| entry.path.clone())
         .collect();
 
+    let database = CompilationDatabase::load(adapter);
     let mut analysis = LanguageAnalysis {
         language: Some(language.clone()),
         ..LanguageAnalysis::default()
     };
+    for diagnostic in &database.diagnostics {
+        analysis.diagnostics.push(AnalysisDiagnostic {
+            location: Some(location("compile_commands.json", 1)),
+            message: format!(
+                "compilation database entry {:?}: {}",
+                diagnostic.entry, diagnostic.message
+            ),
+        });
+    }
 
     for path in files.iter().filter(|path| is_source_for(path, &language)) {
         let bytes = match adapter.read_file(path) {
@@ -96,7 +107,17 @@ fn analyze_c_family(
             }
         };
 
-        extract_includes(source, path, &files, &mut analysis);
+        let commands = database.commands_for(path);
+        if commands.len() > 1 {
+            analysis.diagnostics.push(AnalysisDiagnostic {
+                location: Some(location(path, 1)),
+                message: format!(
+                    "{} compilation database entries apply to this translation unit; include resolution considers each configuration",
+                    commands.len()
+                ),
+            });
+        }
+        extract_includes(source, path, &files, &commands, &mut analysis);
         extract_macros(source, path, &mut analysis);
         let tokens = tokenize(source);
         extract_declarations(&tokens, path, &mut analysis);
@@ -145,6 +166,7 @@ fn extract_includes(
     source: &str,
     file: &str,
     files: &BTreeSet<String>,
+    commands: &[&CompileCommand],
     analysis: &mut LanguageAnalysis,
 ) {
     for (index, line) in source.lines().enumerate() {
@@ -173,24 +195,12 @@ fn extract_includes(
             continue;
         };
 
-        let relative_candidate = normalize_relative_path(
-            std::path::Path::new(file)
-                .parent()
-                .unwrap_or_else(|| std::path::Path::new(""))
-                .join(header)
-                .as_path(),
-        );
-        let root_candidate = normalize_relative_path(std::path::Path::new(header));
-        let found = relative_candidate
-            .as_deref()
-            .into_iter()
-            .chain(root_candidate.as_deref())
-            .find(|candidate| files.contains(*candidate));
-
-        let (status, target) = match found {
-            Some(target) => (DependencyStatus::Resolved, Some(target.to_owned())),
-            None if quoted => (DependencyStatus::Unresolved, Some(header.to_owned())),
-            None => (DependencyStatus::Declared, Some(header.to_owned())),
+        let candidates = resolve_include_targets(file, header, quoted, files, commands);
+        let (status, target) = match candidates.as_slice() {
+            [target] => (DependencyStatus::Resolved, Some(target.clone())),
+            [first, ..] => (DependencyStatus::Ambiguous, Some(first.clone())),
+            [] if quoted => (DependencyStatus::Unresolved, Some(header.to_owned())),
+            [] => (DependencyStatus::Declared, Some(header.to_owned())),
         };
         analysis.dependencies.push(RepositoryDependency {
             kind: DependencyKind::Import,
@@ -205,6 +215,80 @@ fn extract_includes(
             }),
         });
     }
+}
+
+fn resolve_include_targets(
+    file: &str,
+    header: &str,
+    quoted: bool,
+    files: &BTreeSet<String>,
+    commands: &[&CompileCommand],
+) -> Vec<String> {
+    let mut resolved = BTreeSet::new();
+    let fallback;
+    let configurations: Vec<Vec<String>> = if commands.is_empty() {
+        fallback = vec![if quoted {
+            vec![std::path::Path::new(file)
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new(""))
+                .to_string_lossy()
+                .into_owned()]
+        } else {
+            Vec::new()
+        }];
+        fallback
+    } else {
+        commands
+            .iter()
+            .map(|command| {
+                let mut directories = Vec::new();
+                if quoted {
+                    directories.push(
+                        std::path::Path::new(file)
+                            .parent()
+                            .unwrap_or_else(|| std::path::Path::new(""))
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                    directories.extend(
+                        command
+                            .include_paths
+                            .iter()
+                            .filter(|path| path.kind == IncludeSearchKind::Quoted)
+                            .map(|path| path.path.clone()),
+                    );
+                }
+                directories.extend(
+                    command
+                        .include_paths
+                        .iter()
+                        .filter(|path| path.kind == IncludeSearchKind::User)
+                        .map(|path| path.path.clone()),
+                );
+                directories.extend(
+                    command
+                        .include_paths
+                        .iter()
+                        .filter(|path| path.kind == IncludeSearchKind::System)
+                        .map(|path| path.path.clone()),
+                );
+                directories
+            })
+            .collect()
+    };
+
+    for directories in configurations {
+        for directory in directories {
+            let candidate = normalize_relative_path(
+                std::path::Path::new(&directory).join(header).as_path(),
+            );
+            if let Some(candidate) = candidate.filter(|candidate| files.contains(candidate)) {
+                resolved.insert(candidate);
+                break;
+            }
+        }
+    }
+    resolved.into_iter().collect()
 }
 
 fn normalize_relative_path(path: &std::path::Path) -> Option<String> {
@@ -586,6 +670,33 @@ mod tests {
             .iter()
             .any(|dependency| dependency.target.as_deref() == Some("stdio.h")
                 && dependency.status == DependencyStatus::Declared));
+    }
+
+    #[test]
+    fn compilation_database_include_paths_resolve_local_headers() {
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("include/api.h"), "int api_call(void);\\n").unwrap();
+        fs::write(
+            fixture.0.join("src/main.c"),
+            "#include \\"api.h\\"\\nint main(void) { return 0; }\\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.0.join("compile_commands.json"),
+            r#"[{"directory":".","file":"src/main.c","arguments":["clang","-Iinclude","-DDEBUG=1","-std=c11","src/main.c"]}]"#,
+        )
+        .unwrap();
+
+        let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
+        let result = CAnalyzer.analyze(&adapter).unwrap();
+
+        assert!(result.dependencies.iter().any(|dependency| {
+            dependency.target.as_deref() == Some("include/api.h")
+                && dependency.status == DependencyStatus::Resolved
+        }));
+        assert!(!result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.message.contains("compilation database entry")
+        }));
     }
 
     #[test]

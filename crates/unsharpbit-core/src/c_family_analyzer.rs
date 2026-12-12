@@ -675,10 +675,10 @@ mod tests {
     #[test]
     fn compilation_database_include_paths_resolve_local_headers() {
         let fixture = Fixture::new();
-        fs::write(fixture.0.join("include/api.h"), "int api_call(void);\\n").unwrap();
+        fs::write(fixture.0.join("include/api.h"), "int api_call(void);\n").unwrap();
         fs::write(
             fixture.0.join("src/main.c"),
-            "#include \\"api.h\\"\\nint main(void) { return 0; }\\n",
+            "#include \"api.h\"\nint main(void) { return 0; }\n",
         )
         .unwrap();
         fs::write(

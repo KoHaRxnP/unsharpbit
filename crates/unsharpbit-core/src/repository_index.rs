@@ -378,137 +378,139 @@ fn resolve_module_files(
 }
 
 fn package_record(path: &str, manifest: &toml::Value) -> PackageRecord {
+    fn resolve_imports(index: &mut RepositoryIndex) {
+        let mut resolved = Vec::new();
+        for import in &index.imports {
+            for imported in &import.paths {
+                let normalized = normalize_import_path(&import.module_path, &imported.path);
+                let local_path = normalized.as_deref().unwrap_or(&imported.path);
+                let symbol_matches: Vec<_> = index
+                    .symbols
+                    .iter()
+                    .filter(|symbol| symbol.path == local_path)
+                    .collect();
+                let module_matches: Vec<_> = index
+                    .modules
+                    .iter()
+                    .filter(|module| module.path == local_path)
+                    .collect();
 
-fn resolve_imports(index: &mut RepositoryIndex) {
-    let mut resolved = Vec::new();
-    for import in &index.imports {
-        for imported in &import.paths {
-            let normalized = normalize_import_path(&import.module_path, &imported.path);
-            let local_path = normalized.as_deref().unwrap_or(&imported.path);
-            let symbol_matches: Vec<_> = index
-                .symbols
-                .iter()
-                .filter(|symbol| symbol.path == local_path)
-                .collect();
-            let module_matches: Vec<_> = index
-                .modules
-                .iter()
-                .filter(|module| module.path == local_path)
-                .collect();
-
-            let (resolution, target) = if imported.glob && !module_matches.is_empty() {
-                if module_matches.len() == 1 {
-                    (ImportResolution::LocalModule, Some(local_path.to_owned()))
-                } else {
+                let (resolution, target) = if imported.glob && !module_matches.is_empty() {
+                    if module_matches.len() == 1 {
+                        (ImportResolution::LocalModule, Some(local_path.to_owned()))
+                    } else {
+                        (ImportResolution::Ambiguous, None)
+                    }
+                } else if symbol_matches.len() + module_matches.len() > 1 {
                     (ImportResolution::Ambiguous, None)
-                }
-            } else if symbol_matches.len() + module_matches.len() > 1 {
-                (ImportResolution::Ambiguous, None)
-            } else if let Some(symbol) = symbol_matches.first() {
-                (ImportResolution::LocalSymbol, Some(symbol.path.clone()))
-            } else if let Some(module) = module_matches.first() {
-                (ImportResolution::LocalModule, Some(module.path.clone()))
-            } else if is_standard_crate(&imported.path) {
-                (ImportResolution::ExternalCrate, None)
-            } else {
-                (ImportResolution::Unresolved, None)
-            };
+                } else if let Some(symbol) = symbol_matches.first() {
+                    (ImportResolution::LocalSymbol, Some(symbol.path.clone()))
+                } else if let Some(module) = module_matches.first() {
+                    (ImportResolution::LocalModule, Some(module.path.clone()))
+                } else if is_standard_crate(&imported.path) {
+                    (ImportResolution::ExternalCrate, None)
+                } else {
+                    (ImportResolution::Unresolved, None)
+                };
 
-            resolved.push(ResolvedImport {
-                module_path: import.module_path.clone(),
-                source_file: import.source_file.clone(),
-                line: import.line,
-                path: imported.path.clone(),
-                alias: imported.alias.clone(),
-                glob: imported.glob,
-                resolution,
-                target,
-            });
+                resolved.push(ResolvedImport {
+                    module_path: import.module_path.clone(),
+                    source_file: import.source_file.clone(),
+                    line: import.line,
+                    path: imported.path.clone(),
+                    alias: imported.alias.clone(),
+                    glob: imported.glob,
+                    resolution,
+                    target,
+                });
+            }
         }
+        index.resolved_imports = resolved;
     }
-    index.resolved_imports = resolved;
-}
 
-fn normalize_import_path(module_path: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = module_path.split("::").filter(|part| !part.is_empty()).collect();
-    let mut imported = path.split("::").filter(|part| !part.is_empty()).peekable();
-    match imported.peek().copied() {
-        Some("crate") => {
-            imported.next();
-            parts.clear();
-        }
-        Some("self") => {
-            imported.next();
-        }
-        Some("super") => {
-            while imported.peek() == Some(&"super") {
+    fn normalize_import_path(module_path: &str, path: &str) -> Option<String> {
+        let mut parts: Vec<&str> = module_path
+            .split("::")
+            .filter(|part| !part.is_empty())
+            .collect();
+        let mut imported = path.split("::").filter(|part| !part.is_empty()).peekable();
+        match imported.peek().copied() {
+            Some("crate") => {
                 imported.next();
-                parts.pop()?;
+                parts.clear();
             }
+            Some("self") => {
+                imported.next();
+            }
+            Some("super") => {
+                while imported.peek() == Some(&"super") {
+                    imported.next();
+                    parts.pop()?;
+                }
+            }
+            _ => parts.clear(),
         }
-        _ => parts.clear(),
-    }
-    parts.extend(imported);
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("::"))
-    }
-}
-
-fn is_standard_crate(path: &str) -> bool {
-    matches!(
-        path.split("::").next(),
-        Some("std" | "core" | "alloc" | "proc_macro")
-    )
-}
-
-fn flatten_use_tree(tree: &syn::UseTree, prefix: &str, output: &mut Vec<ImportPath>) {
-    match tree {
-        syn::UseTree::Path(path) => {
-            let next = if prefix.is_empty() {
-                path.ident.to_string()
-            } else {
-                format!("{prefix}::{}", path.ident)
-            };
-            flatten_use_tree(&path.tree, &next, output);
+        parts.extend(imported);
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("::"))
         }
-        syn::UseTree::Name(name) => {
-            let path = if prefix.is_empty() {
-                name.ident.to_string()
-            } else {
-                format!("{prefix}::{}", name.ident)
-            };
-            output.push(ImportPath {
-                path,
+    }
+
+    fn is_standard_crate(path: &str) -> bool {
+        matches!(
+            path.split("::").next(),
+            Some("std" | "core" | "alloc" | "proc_macro")
+        )
+    }
+
+    fn flatten_use_tree(tree: &syn::UseTree, prefix: &str, output: &mut Vec<ImportPath>) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                let next = if prefix.is_empty() {
+                    path.ident.to_string()
+                } else {
+                    format!("{prefix}::{}", path.ident)
+                };
+                flatten_use_tree(&path.tree, &next, output);
+            }
+            syn::UseTree::Name(name) => {
+                let path = if prefix.is_empty() {
+                    name.ident.to_string()
+                } else {
+                    format!("{prefix}::{}", name.ident)
+                };
+                output.push(ImportPath {
+                    path,
+                    alias: None,
+                    glob: false,
+                });
+            }
+            syn::UseTree::Rename(rename) => {
+                let path = if prefix.is_empty() {
+                    rename.ident.to_string()
+                } else {
+                    format!("{prefix}::{}", rename.ident)
+                };
+                output.push(ImportPath {
+                    path,
+                    alias: Some(rename.rename.to_string()),
+                    glob: false,
+                });
+            }
+            syn::UseTree::Glob(_) => output.push(ImportPath {
+                path: prefix.to_owned(),
                 alias: None,
-                glob: false,
-            });
-        }
-        syn::UseTree::Rename(rename) => {
-            let path = if prefix.is_empty() {
-                rename.ident.to_string()
-            } else {
-                format!("{prefix}::{}", rename.ident)
-            };
-            output.push(ImportPath {
-                path,
-                alias: Some(rename.rename.to_string()),
-                glob: false,
-            });
-        }
-        syn::UseTree::Glob(_) => output.push(ImportPath {
-            path: prefix.to_owned(),
-            alias: None,
-            glob: true,
-        }),
-        syn::UseTree::Group(group) => {
-            for item in &group.items {
-                flatten_use_tree(item, prefix, output);
+                glob: true,
+            }),
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    flatten_use_tree(item, prefix, output);
+                }
             }
         }
     }
-}
     let package = manifest.get("package");
     let workspace = manifest.get("workspace");
     let members = workspace
@@ -832,8 +834,7 @@ mod tests {
                 && item.target.as_deref() == Some("Widget")
         }));
         assert!(first.resolved_imports.iter().any(|item| {
-            item.path == "crate::missing::Thing"
-                && item.resolution == ImportResolution::Unresolved
+            item.path == "crate::missing::Thing" && item.resolution == ImportResolution::Unresolved
         }));
         assert!(first
             .find_symbol("nested::State")

@@ -454,6 +454,47 @@ mod tests {
     }
 
     #[test]
+    fn lexical_and_clang_ast_frontends_can_be_compared_on_the_same_translation_unit() {
+        let fixture = Fixture::new();
+        fs::create_dir_all(fixture.0.join("src")).unwrap();
+        fs::write(
+            fixture.0.join("src/engine.cpp"),
+            "namespace engine { class Device { public: void start(); }; }\\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.0.join("ast.json"),
+            r#"{"kind":"TranslationUnitDecl","inner":[{"kind":"NamespaceDecl","name":"engine","inner":[{"kind":"CXXRecordDecl","name":"Device","completeDefinition":true,"inner":[{"kind":"CXXMethodDecl","name":"start"}]}]}]}"#,
+        )
+        .unwrap();
+
+        let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
+        let lexical = crate::c_family_analyzer::CppAnalyzer.analyze(&adapter).unwrap();
+        let ast = ClangAstAnalyzer::new(
+            LanguageId::Cpp,
+            [("src/engine.cpp", "ast.json")],
+        )
+        .unwrap()
+        .analyze(&adapter)
+        .unwrap();
+        let mut lexical_model = crate::repository_model::RepositoryModel::default();
+        lexical_model.add_analysis(lexical);
+        let mut ast_model = crate::repository_model::RepositoryModel::default();
+        ast_model.add_analysis(ast);
+
+        let comparison = lexical_model.compare_symbols(&ast_model);
+        assert!(comparison.shared.iter().any(|symbol| {
+            symbol.path == "engine::Device" && symbol.category == SymbolCategory::Type
+        }));
+        assert!(comparison.shared.iter().any(|symbol| {
+            symbol.path == "engine::Device::start"
+                && symbol.category == SymbolCategory::Function
+        }));
+        assert!(comparison.left_only.is_empty());
+        assert!(comparison.right_only.is_empty());
+    }
+
+    #[test]
     fn rejects_non_c_family_languages_and_unsafe_paths() {
         assert!(ClangAstAnalyzer::new(LanguageId::Rust, [("src/main.c", "ast.json")]).is_err());
         assert!(

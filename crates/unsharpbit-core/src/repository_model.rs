@@ -108,6 +108,23 @@ pub struct SymbolComparison {
     pub right_only: Vec<SymbolIdentity>,
 }
 
+/// Identity for a module-like container, independent of whether a frontend
+/// projected it as a module or as a module-category symbol.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct StructureIdentity {
+    pub language: Option<LanguageId>,
+    pub path: String,
+    pub source_file: String,
+}
+
+/// Set difference between module-like structures in two repository models.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct StructureComparison {
+    pub shared: Vec<StructureIdentity>,
+    pub left_only: Vec<StructureIdentity>,
+    pub right_only: Vec<StructureIdentity>,
+}
+
 /// A module, namespace, package, or equivalent source container.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryModule {
@@ -295,6 +312,45 @@ impl RepositoryModel {
         let left = identities(self);
         let right = identities(other);
         SymbolComparison {
+            shared: left.intersection(&right).cloned().collect(),
+            left_only: left.difference(&right).cloned().collect(),
+            right_only: right.difference(&left).cloned().collect(),
+        }
+    }
+
+    /// Compare module-like containers across frontends. A module-category
+    /// symbol (such as a namespace from the lexical C++ frontend) is treated
+    /// equivalently to a RepositoryModule (such as a Clang namespace).
+    /// Line numbers and representation kind are intentionally ignored.
+    pub fn compare_structure(&self, other: &Self) -> StructureComparison {
+        use std::collections::BTreeSet;
+
+        fn identities(model: &RepositoryModel) -> BTreeSet<StructureIdentity> {
+            let mut result = BTreeSet::new();
+            for analysis in &model.analyses {
+                for module in &analysis.modules {
+                    let prefix = format!("{}::", module.location.file);
+                    result.insert(StructureIdentity {
+                        language: analysis.language.clone(),
+                        path: module.path.strip_prefix(&prefix).unwrap_or(&module.path).to_owned(),
+                        source_file: module.location.file.clone(),
+                    });
+                }
+                for symbol in analysis.symbols.iter().filter(|symbol| symbol.category == SymbolCategory::Module) {
+                    let prefix = format!("{}::", symbol.location.file);
+                    result.insert(StructureIdentity {
+                        language: analysis.language.clone(),
+                        path: symbol.path.strip_prefix(&prefix).unwrap_or(&symbol.path).to_owned(),
+                        source_file: symbol.location.file.clone(),
+                    });
+                }
+            }
+            result
+        }
+
+        let left = identities(self);
+        let right = identities(other);
+        StructureComparison {
             shared: left.intersection(&right).cloned().collect(),
             left_only: left.difference(&right).cloned().collect(),
             right_only: right.difference(&left).cloned().collect(),
@@ -523,6 +579,43 @@ mod tests {
             Some(LanguageId::Python)
         );
         assert_eq!(LanguageId::from_path("README.md"), None);
+    }
+
+    #[test]
+    fn structure_comparison_matches_namespace_symbol_to_ast_module() {
+        let source = "src/main.cpp";
+        let mut lexical = RepositoryModel::default();
+        lexical.add_analysis(LanguageAnalysis {
+            language: Some(LanguageId::Cpp),
+            symbols: vec![RepositorySymbol {
+                path: "src/main.cpp::engine".to_owned(),
+                name: "engine".to_owned(),
+                category: SymbolCategory::Module,
+                native_kind: "namespace".to_owned(),
+                location: SourceLocation { file: source.to_owned(), line: Some(1), column: None },
+                public: None,
+            }],
+            ..LanguageAnalysis::default()
+        });
+
+        let mut ast = RepositoryModel::default();
+        ast.add_analysis(LanguageAnalysis {
+            language: Some(LanguageId::Cpp),
+            modules: vec![RepositoryModule {
+                path: "engine".to_owned(),
+                location: SourceLocation { file: source.to_owned(), line: Some(2), column: None },
+                resolved_file: None,
+                resolution: ModuleResolutionStatus::NotApplicable,
+                native_kind: "clang_namespace".to_owned(),
+            }],
+            ..LanguageAnalysis::default()
+        });
+
+        let comparison = lexical.compare_structure(&ast);
+        assert_eq!(comparison.shared.len(), 1);
+        assert_eq!(comparison.shared[0].path, "engine");
+        assert!(comparison.left_only.is_empty());
+        assert!(comparison.right_only.is_empty());
     }
 
     #[test]

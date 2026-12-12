@@ -66,7 +66,7 @@ A missing target is not evidence that no dependency exists. A manifest declarati
 
 ## Current implementation status
 
-Rust and an initial C/C++ frontend are implemented. Rust projects the existing Rust syntax index, including symbols, module declarations, imports, Cargo dependency declarations, and diagnostics. The C/C++ frontend performs conservative lexical extraction of common type/function declarations, namespaces, macros, and preprocessor includes. It resolves quoted includes only against files in the bounded repository snapshot; angle-bracket includes remain declared external dependencies.
+Rust and an initial C/C++ frontend are implemented. Rust projects the existing Rust syntax index, including symbols, module declarations, imports, Cargo dependency declarations, and diagnostics. The C/C++ frontend performs conservative lexical extraction of common type/function declarations, namespaces, macros, and preprocessor includes. It can read a root-level `compile_commands.json` as untrusted metadata and uses repository-local `-I`, `-iquote`, and `-isystem` paths to improve include resolution. It also extracts compiler identity, language mode, standard, target, and macro define/undefine flags in the public compilation-database model. It never executes the recorded command.
 
 The following remain intended targets without analyzer implementations:
 

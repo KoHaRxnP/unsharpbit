@@ -656,6 +656,7 @@ mod tests {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("src/child")).unwrap();
         fs::create_dir_all(temp.0.join("src/inline")).unwrap();
+        fs::create_dir_all(temp.0.join("src/absent")).unwrap();
         fs::write(
             temp.0.join("src/lib.rs"),
             "mod child;\\nmod absent;\\nmod inline { mod nested; }",

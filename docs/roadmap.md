@@ -299,7 +299,7 @@ This is a local filesystem inspection adapter, not a sandbox or a complete Git/C
 - [x] Resolve conservative local `use` imports into symbol/module dependency edges; retain unresolved and ambiguous outcomes explicitly.
 - [ ] Add content fingerprints and incremental invalidation for changed files.
 
-The index is a navigational syntax projection, not a Rust compiler frontend. It does not expand macros, evaluate `cfg`, resolve names or types, model generated code, or establish semantic dependencies. Module resolution currently covers conventional paths only; `#[path]`, conditional compilation, generated modules, Cargo target discovery, and full workspace package resolution are not implemented. Module edges represent explicit `mod` declarations only; they are not semantic import or call-graph edges. Parse failures are diagnostics, not evidence that a file is semantically invalid. The index is derived from the adapter's bounded read-only snapshot and does not modify the repository.
+The index is a navigational syntax projection, not a Rust compiler frontend. It does not expand macros, evaluate `cfg`, resolve names or types, model generated code, or establish semantic dependencies. Module resolution covers conventional paths and explicit `#[path]` overrides; conditional compilation, generated modules, Cargo target discovery, and full workspace package resolution are not implemented. Module edges represent explicit `mod` declarations only; they are not semantic import or call-graph edges. Parse failures are diagnostics, not evidence that a file is semantically invalid. The index is derived from the adapter's bounded read-only snapshot and does not modify the repository.
 
 #### M4.10 — Conservative Rust import resolution
 
@@ -311,10 +311,25 @@ The index is a navigational syntax projection, not a Rust compiler frontend. It 
 - [x] Build explicit local import dependency edges with source and target file provenance.
 - [x] Distinguish recognized standard-library crate roots, unresolved paths, and ambiguous local matches.
 - [x] Preserve source file, line, alias, and glob information on every resolved import.
-- [ ] Read Cargo dependency declarations and classify external dependencies using package metadata.
+- [x] Read direct Cargo dependency declarations, including renamed packages, version requirements, dependency kinds, and target-specific sections.
 - [ ] Resolve conditional imports, re-exports across package boundaries, macro-generated imports, and full Rust visibility/name-resolution semantics.
 
 The resolver is deliberately conservative. It does not invoke rustc, expand macros, evaluate `cfg`, or prove that an import compiles. Only standard-library crate roots are currently classified as external; other non-local paths remain unresolved until Cargo dependency metadata is incorporated. Import edges are source-level hints, not a complete semantic dependency or call graph.
+
+#### M4.11 — Explicit module paths and Cargo dependency metadata
+
+**Goal:** improve repository structure discovery using explicit Rust module path overrides and declared Cargo dependencies.
+
+- [x] Read `#[path = "..."]` on out-of-line module declarations.
+- [x] Resolve explicit module paths relative to the source file's module directory, including nested inline modules.
+- [x] Reject absolute and repository-escaping path overrides instead of reading outside the indexed snapshot.
+- [x] Extract normal, development, and build dependencies from Cargo manifests.
+- [x] Preserve renamed package names, version requirements, and target-specific dependency conditions.
+- [x] Keep dependency records separate from resolved Rust import edges; a manifest declaration is not proof that a source file uses that dependency.
+- [ ] Resolve Cargo workspace inheritance (`workspace = true`), workspace dependency tables, optional features, and target cfg evaluation.
+- [ ] Use Cargo's authoritative metadata output in a separately permissioned adapter, without executing repository build scripts by default.
+
+The current implementation parses manifest TOML and does not invoke Cargo. Dependency extraction is declarative and shallow: it does not resolve workspace inheritance, feature activation, registry sources, lockfile versions, or whether a dependency is actually used. Explicit module path handling is constrained to paths that resolve within the bounded repository snapshot.
 
 ### M5 — Adaptive Computation
 

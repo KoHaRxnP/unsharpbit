@@ -38,14 +38,19 @@ impl ClangAstAnalyzer {
             let candidate = std::path::Path::new(path);
             if candidate.as_os_str().is_empty()
                 || candidate.is_absolute()
-                || candidate.components().any(|part| {
-                    !matches!(part, std::path::Component::Normal(_))
-                })
+                || candidate
+                    .components()
+                    .any(|part| !matches!(part, std::path::Component::Normal(_)))
             {
-                return Err(format!("AST path must be a normalized repository-relative path: {path}"));
+                return Err(format!(
+                    "AST path must be a normalized repository-relative path: {path}"
+                ));
             }
         }
-        Ok(Self { language, ast_files })
+        Ok(Self {
+            language,
+            ast_files,
+        })
     }
 }
 
@@ -139,12 +144,18 @@ impl crate::repository_model::LanguageAnalyzer for ClangAstAnalyzer {
             }
         }
         analysis.symbols.sort_by(|left, right| {
-            (&left.location.file, left.location.line, &left.path)
-                .cmp(&(&right.location.file, right.location.line, &right.path))
+            (&left.location.file, left.location.line, &left.path).cmp(&(
+                &right.location.file,
+                right.location.line,
+                &right.path,
+            ))
         });
         analysis.modules.sort_by(|left, right| {
-            (&left.location.file, left.location.line, &left.path)
-                .cmp(&(&right.location.file, right.location.line, &right.path))
+            (&left.location.file, left.location.line, &left.path).cmp(&(
+                &right.location.file,
+                right.location.line,
+                &right.path,
+            ))
         });
         analysis.diagnostics.sort_by(|left, right| {
             let left = left.location.as_ref().map(|loc| (&loc.file, loc.line));
@@ -179,12 +190,18 @@ fn walk_node(
     let Some(object) = node.as_object() else {
         return;
     };
-    let kind = object.get("kind").and_then(Value::as_str).unwrap_or_default();
+    let kind = object
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if object.get("isImplicit").and_then(Value::as_bool) == Some(true) {
         return;
     }
 
-    let name = object.get("name").and_then(Value::as_str).unwrap_or_default();
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let location = node_location(node, translation_unit, repository_root);
     let mut child_scope = scope.to_vec();
 
@@ -209,8 +226,10 @@ fn walk_node(
                 location,
                 public: None,
             });
-            if matches!(kind, "CXXRecordDecl" | "RecordDecl" | "ClassTemplateSpecializationDecl")
-                && object.get("completeDefinition").and_then(Value::as_bool) == Some(true)
+            if matches!(
+                kind,
+                "CXXRecordDecl" | "RecordDecl" | "ClassTemplateSpecializationDecl"
+            ) && object.get("completeDefinition").and_then(Value::as_bool) == Some(true)
             {
                 child_scope.push(name.to_owned());
             }
@@ -236,10 +255,14 @@ fn walk_node(
 
 fn symbol_category(kind: &str) -> Option<SymbolCategory> {
     Some(match kind {
-        "FunctionDecl" | "CXXMethodDecl" | "CXXConstructorDecl"
-        | "CXXDestructorDecl" | "CXXConversionDecl" => SymbolCategory::Function,
-        "RecordDecl" | "CXXRecordDecl" | "ClassTemplateSpecializationDecl"
-        | "EnumDecl" | "TypedefDecl" | "TypeAliasDecl" => SymbolCategory::Type,
+        "FunctionDecl" | "CXXMethodDecl" | "CXXConstructorDecl" | "CXXDestructorDecl"
+        | "CXXConversionDecl" => SymbolCategory::Function,
+        "RecordDecl"
+        | "CXXRecordDecl"
+        | "ClassTemplateSpecializationDecl"
+        | "EnumDecl"
+        | "TypedefDecl"
+        | "TypeAliasDecl" => SymbolCategory::Type,
         "VarDecl" => SymbolCategory::Variable,
         "EnumConstantDecl" => SymbolCategory::Constant,
         _ => return None,
@@ -262,10 +285,7 @@ fn node_location(
     let location = node
         .get("loc")
         .filter(|value| !value.is_null())
-        .or_else(|| {
-            node.get("range")
-                .and_then(|range| range.get("begin"))
-        });
+        .or_else(|| node.get("range").and_then(|range| range.get("begin")));
     let mut file = fallback_file.to_owned();
     let mut line = None;
     let mut column = None;
@@ -288,17 +308,10 @@ fn node_location(
             .and_then(Value::as_u64)
             .map(|value| value as usize);
     }
-    SourceLocation {
-        file,
-        line,
-        column,
-    }
+    SourceLocation { file, line, column }
 }
 
-fn repository_relative_path(
-    path: &str,
-    repository_root: &std::path::Path,
-) -> Option<String> {
+fn repository_relative_path(path: &str, repository_root: &std::path::Path) -> Option<String> {
     let path = std::path::Path::new(path);
     let relative = if path.is_absolute() {
         path.strip_prefix(repository_root).ok()?
@@ -308,9 +321,7 @@ fn repository_relative_path(
     let mut parts = Vec::new();
     for component in relative.components() {
         match component {
-            std::path::Component::Normal(part) => {
-                parts.push(part.to_string_lossy().into_owned())
-            }
+            std::path::Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir
             | std::path::Component::RootDir
@@ -370,22 +381,22 @@ mod tests {
         )
         .unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let analyzer =
-            ClangAstAnalyzer::new(LanguageId::Cpp, ["ast.json"]).unwrap();
+        let analyzer = ClangAstAnalyzer::new(LanguageId::Cpp, ["ast.json"]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
 
         assert!(result.modules.iter().any(|module| {
-            module.path == "engine"
-                && module.resolution == ModuleResolutionStatus::NotApplicable
+            module.path == "engine" && module.resolution == ModuleResolutionStatus::NotApplicable
         }));
         assert!(result.symbols.iter().any(|symbol| {
             symbol.path == "engine::Device" && symbol.category == SymbolCategory::Type
         }));
         assert!(result.symbols.iter().any(|symbol| {
-            symbol.path == "engine::Device::start"
-                && symbol.category == SymbolCategory::Function
+            symbol.path == "engine::Device::start" && symbol.category == SymbolCategory::Function
         }));
-        assert!(result.symbols.iter().any(|symbol| symbol.path == "engine::create"));
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.path == "engine::create"));
         assert!(result.symbols.iter().any(|symbol| symbol.path == "Handle"));
     }
 
@@ -404,9 +415,10 @@ mod tests {
         let analyzer = ClangAstAnalyzer::new(LanguageId::C, ["bad.json"]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
         assert!(result.symbols.is_empty());
-        assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.message.contains("invalid Clang AST JSON")
-        }));
+        assert!(result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.message.contains("invalid Clang AST JSON") }));
     }
 
     #[test]
@@ -427,8 +439,9 @@ mod tests {
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
         let analyzer = ClangAstAnalyzer::new(LanguageId::C, ["large.json"]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
-        assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.message.contains("node/depth budget")
-        }));
+        assert!(result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.message.contains("node/depth budget") }));
     }
 }

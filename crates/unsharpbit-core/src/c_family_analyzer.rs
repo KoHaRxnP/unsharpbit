@@ -173,15 +173,18 @@ fn extract_includes(
             continue;
         };
 
-        let relative_candidate = std::path::Path::new(file)
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new(""))
-            .join(header)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let root_candidate = header.trim_start_matches("./").to_owned();
-        let found = [relative_candidate.as_str(), root_candidate.as_str()]
+        let relative_candidate = normalize_relative_path(
+            std::path::Path::new(file)
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new(""))
+                .join(header)
+                .as_path(),
+        );
+        let root_candidate = normalize_relative_path(std::path::Path::new(header));
+        let found = relative_candidate
+            .as_deref()
             .into_iter()
+            .chain(root_candidate.as_deref())
             .find(|candidate| files.contains(*candidate));
 
         let (status, target) = match found {
@@ -202,6 +205,22 @@ fn extract_includes(
             }),
         });
     }
+}
+
+fn normalize_relative_path(path: &std::path::Path) -> Option<String> {
+    use std::path::Component;
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(parts.join("/"))
 }
 
 fn extract_macros(source: &str, file: &str, analysis: &mut LanguageAnalysis) {
@@ -400,7 +419,7 @@ fn extract_declarations(tokens: &[Token], file: &str, analysis: &mut LanguageAna
             let name = &tokens[index - 1].text;
             if is_identifier(name)
                 && !is_control_or_operator(name)
-                && brace_depth <= 1
+                && brace_depth <= scopes.len()
                 && looks_like_function_declaration(tokens, index)
             {
                 analysis.symbols.push(RepositorySymbol {

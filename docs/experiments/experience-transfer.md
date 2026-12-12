@@ -53,3 +53,21 @@ This is intentionally an evidence interface, not an action-ranking algorithm:
 - An absent feature has no evidence; it is not evidence of failure.
 
 The prototype demonstrates that evidence can be retrieved across an unseen combination when a feature value overlaps. It does **not** establish that the overlapping feature is predictive in general. Feature selection and safe aggregation require separate evaluation before they should influence action selection.
+
+
+## Sampling uncertainty for feature evidence
+
+The core exposes `FeatureRateEstimate::from_experience` in
+`unsharpbit_core::experience_statistics`. It reports the empirical success
+fraction and a two-sided 95% Wilson score interval for one feature aggregate.
+The estimate also reports inconclusive outcomes separately; they are excluded
+from the rate denominator rather than counted as failures or successes.
+
+The interval assumes that decisive outcomes are independent Bernoulli trials
+from a stable distribution. It does not correct for confounding, feature
+selection, distribution shift, or dependence between observations. In
+particular, one execution is copied into multiple feature aggregates, so
+intervals from different features must not be combined as though they were
+independent evidence. Small samples should visibly produce wide intervals.
+These estimates are descriptive and are not yet used to rank actions or alter
+the planner.

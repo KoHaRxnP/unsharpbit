@@ -339,6 +339,7 @@ pub enum RunError<E, S> {
     Execution(ExecutionError<E>),
     Snapshot(S),
     Knowledge(KnowledgeError),
+    Experience(crate::experience::ExperienceError),
 }
 
 /// Execute a bounded goal-directed loop against any executor with snapshots.
@@ -356,6 +357,35 @@ pub fn run_goal<E>(
     limits: crate::SearchLimits,
     max_steps: usize,
     knowledge: &mut KnowledgeBase,
+) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
+where
+    E: Executor + SnapshotProvider,
+{
+    let mut experience = crate::experience::ExperienceModel::new();
+    run_goal_with_experience(
+        executor,
+        goal,
+        actions,
+        limits,
+        max_steps,
+        knowledge,
+        &mut experience,
+    )
+}
+
+/// Goal loop that retains action-outcome experience across runs.
+///
+/// Each planning iteration ranks candidates using the supplied experience
+/// model before invoking the existing search. Outcomes are learned only from
+/// executor receipts; the next iteration still starts from a fresh snapshot.
+pub fn run_goal_with_experience<E>(
+    executor: &mut E,
+    goal: &crate::Goal,
+    actions: &[Action],
+    limits: crate::SearchLimits,
+    max_steps: usize,
+    knowledge: &mut KnowledgeBase,
+    experience: &mut crate::experience::ExperienceModel,
 ) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
 where
     E: Executor + SnapshotProvider,
@@ -391,7 +421,8 @@ where
             });
         }
 
-        let search = crate::breadth_first_search(&observed_state, goal, actions, limits)
+        let ordered_actions = experience.order_actions(actions);
+        let search = crate::breadth_first_search(&observed_state, goal, &ordered_actions, limits)
             .map_err(RunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
@@ -426,6 +457,9 @@ where
 
         let receipt =
             execute_and_record(executor, next_action, knowledge).map_err(RunError::Execution)?;
+        experience
+            .record_execution(&receipt)
+            .map_err(RunError::Experience)?;
         let succeeded = receipt.status == ExecutionStatus::Succeeded;
         receipts.push(receipt.clone());
 
@@ -665,6 +699,57 @@ mod tests {
         assert_eq!(receipts[1].action_name, "finish from fallback");
         assert!(knowledge.is_observed("fallback available"));
         assert!(knowledge.is_observed("goal reached"));
+    }
+
+    #[test]
+    fn experience_guided_goal_loop_uses_persistent_outcomes_to_break_search_ties() {
+        let mut world = SimulatedWorld::new(std::iter::empty::<String>());
+        let actions = [
+            Action::new(
+                "unreliable",
+                std::iter::empty::<String>(),
+                [crate::Fact::inferred("goal")],
+            ),
+            Action::new(
+                "reliable",
+                std::iter::empty::<String>(),
+                [crate::Fact::inferred("goal")],
+            ),
+        ];
+        let mut experience = crate::experience::ExperienceModel::new();
+        experience
+            .record("unreliable", crate::experience::ActionOutcome::Failed)
+            .unwrap();
+        experience
+            .record("reliable", crate::experience::ActionOutcome::Succeeded)
+            .unwrap();
+        let mut knowledge = KnowledgeBase::new();
+
+        let outcome = run_goal_with_experience(
+            &mut world,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            crate::SearchLimits::default(),
+            2,
+            &mut knowledge,
+            &mut experience,
+        )
+        .unwrap();
+
+        let RunOutcome::GoalReached { steps, receipts } = outcome else {
+            panic!("expected the experience-ranked action to reach the goal");
+        };
+        assert_eq!(steps, 1);
+        assert_eq!(receipts[0].action_name, "reliable");
+        assert_eq!(
+            experience.experience("reliable"),
+            Some(&crate::experience::ActionExperience {
+                attempts: 2,
+                successes: 2,
+                failures: 0,
+                inconclusive: 0,
+            })
+        );
     }
 
     #[test]

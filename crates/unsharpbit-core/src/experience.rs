@@ -104,10 +104,7 @@ impl ExperienceModel {
     ///
     /// Timed-out and partially completed actions are inconclusive; they are
     /// not silently counted as either successes or failures.
-    pub fn record_execution(
-        &mut self,
-        receipt: &ExecutionReceipt,
-    ) -> Result<(), ExperienceError> {
+    pub fn record_execution(&mut self, receipt: &ExecutionReceipt) -> Result<(), ExperienceError> {
         let outcome = match receipt.status {
             ExecutionStatus::Succeeded => ActionOutcome::Succeeded,
             ExecutionStatus::Failed => ActionOutcome::Failed,
@@ -136,8 +133,7 @@ impl ExperienceModel {
                 (0, _) => std::cmp::Ordering::Less,
                 (_, 0) => std::cmp::Ordering::Greater,
                 _ => {
-                    let left_rate =
-                        (left_stats.successes as u128) * (right_stats.attempts as u128);
+                    let left_rate = (left_stats.successes as u128) * (right_stats.attempts as u128);
                     let right_rate =
                         (right_stats.successes as u128) * (left_stats.attempts as u128);
                     right_rate
@@ -163,7 +159,11 @@ mod tests {
     use crate::{breadth_first_search, Goal, SearchLimits, SearchOutcome, State};
 
     fn action(name: &str, effect: &str) -> Action {
-        Action::new(name, std::iter::empty::<String>(), [crate::Fact::inferred(effect)])
+        Action::new(
+            name,
+            std::iter::empty::<String>(),
+            [crate::Fact::inferred(effect)],
+        )
     }
 
     #[test]
@@ -182,7 +182,10 @@ mod tests {
                 inconclusive: 1,
             })
         );
-        assert_eq!(model.experience("build").unwrap().success_rate(), Some((1, 3)));
+        assert_eq!(
+            model.experience("build").unwrap().success_rate(),
+            Some((1, 3))
+        );
     }
 
     #[test]
@@ -224,7 +227,10 @@ mod tests {
 
         let ordered = model.order_actions(&actions);
         assert_eq!(
-            ordered.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(),
+            ordered
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
             ["unknown", "high", "low"]
         );
     }
@@ -236,13 +242,8 @@ mod tests {
         let mut model = ExperienceModel::new();
 
         let initial = model.order_actions(&actions);
-        let first = breadth_first_search(
-            &State::new(),
-            &goal,
-            &initial,
-            SearchLimits::default(),
-        )
-        .unwrap();
+        let first =
+            breadth_first_search(&State::new(), &goal, &initial, SearchLimits::default()).unwrap();
         let SearchOutcome::Found(first) = first else {
             panic!("expected an initial plan");
         };
@@ -251,13 +252,8 @@ mod tests {
         model.record("unreliable", ActionOutcome::Failed).unwrap();
         model.record("reliable", ActionOutcome::Succeeded).unwrap();
         let adapted = model.order_actions(&actions);
-        let second = breadth_first_search(
-            &State::new(),
-            &goal,
-            &adapted,
-            SearchLimits::default(),
-        )
-        .unwrap();
+        let second =
+            breadth_first_search(&State::new(), &goal, &adapted, SearchLimits::default()).unwrap();
         let SearchOutcome::Found(second) = second else {
             panic!("expected an adapted plan");
         };

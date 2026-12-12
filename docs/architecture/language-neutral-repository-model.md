@@ -115,6 +115,18 @@ The shared `RepositoryModel` exposes `symbols_named`, `symbols_in_file`, and `sy
 
 An empty query result means only that the supplied analyses emitted no matching symbol. It is not a repository-wide negative fact: frontends may have partial or unknown coverage, may not support a syntax form, or may not have analyzed the relevant file. Consumers should retain the enclosing snapshot's frontend ID, scope, language, and coverage alongside query results, and inspect diagnostics when interpreting gaps. This is a navigation primitive, not a semantic name resolver.
 
+
+
+### Scoped queries across repository elements
+
+In addition to symbol lookup, `RepositoryModel` exposes iterators and focused queries for modules, dependencies, and diagnostics:
+
+- `modules()` and `modules_under_path(prefix)` enumerate module/namespace projections and query their hierarchical paths using the language-level `::` boundary.
+- `dependencies()`, `dependencies_in_file(file)`, and `dependencies_with_status(status)` expose dependency hints by source file or explicit resolution status. Location-free manifest records are deliberately excluded from file-scoped results.
+- `diagnostics()` and `diagnostics_in_file(file)` expose frontend diagnostics, with location-free diagnostics excluded from file-scoped results.
+
+These are filters over the existing projection, not semantic resolution or a new authoritative index. A missing result does not establish absence: it may reflect frontend coverage, unsupported syntax, an omitted source location, or a scope mismatch. In particular, a dependency marked `Declared`, `Unresolved`, or `Ambiguous` retains that status; queries do not upgrade it. Callers should interpret each result together with its `RepositoryAnalysisSnapshot` provenance and coverage declaration.
+
 ### Comparing frontend projections
 
 `RepositoryModel::compare_symbols` compares two projections by language, normalized qualified path, symbol category, and source file. It intentionally ignores line numbers, which may differ because frontends attach a declaration to different tokens. A leading source-file prefix in a frontend's qualified path is normalized away. The result separates shared, left-only, and right-only identities; it does not decide which frontend is correct. `RepositoryModel::compare_structure` separately compares module-like containers. It treats a `SymbolCategory::Module` symbol (for example, a namespace from the lexical C++ frontend) as equivalent to a `RepositoryModule` (for example, a namespace from the Clang importer), matching by language, normalized path, and source file while ignoring line numbers and representation kind.

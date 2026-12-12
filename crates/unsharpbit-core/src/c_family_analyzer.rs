@@ -8,7 +8,7 @@ use crate::{
     repository::{RepositoryAdapter, RepositoryEntryKind},
     repository_model::{
         AnalysisDiagnostic, DependencyKind, DependencyStatus, LanguageAnalysis, LanguageAnalyzer,
-        LanguageId, RepositoryDependency, RepositoryModelError, RepositoryModule, RepositorySymbol,
+        LanguageId, RepositoryDependency, RepositoryModelError, RepositorySymbol,
         SourceLocation, SymbolCategory,
     },
 };
@@ -361,7 +361,15 @@ fn extract_declarations(tokens: &[Token], file: &str, analysis: &mut LanguageAna
         let declaration = match token.text.as_str() {
             "class" | "struct" | "union" => next
                 .filter(|name| is_identifier(name))
-                .map(|name| (name, SymbolCategory::Type, token.text.as_str())),
+                .map(|name| {
+                    let native_kind = match token.text.as_str() {
+                        "class" => "class",
+                        "struct" => "struct",
+                        "union" => "union",
+                        _ => "type",
+                    };
+                    (name, SymbolCategory::Type, native_kind)
+                }),
             "enum" => {
                 let name = if matches!(next, Some("class" | "struct")) {
                     tokens.get(index + 2).map(|item| item.text.as_str())

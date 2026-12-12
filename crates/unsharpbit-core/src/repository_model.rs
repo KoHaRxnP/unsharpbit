@@ -125,6 +125,43 @@ pub struct StructureComparison {
     pub right_only: Vec<StructureIdentity>,
 }
 
+/// Stable identity for a dependency relationship across frontend projections.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct DependencyIdentity {
+    pub language: Option<LanguageId>,
+    pub kind: DependencyKind,
+    pub source: String,
+    pub target: Option<String>,
+    pub source_file: Option<String>,
+}
+
+/// A dependency relationship present in both projections, with the status
+/// assigned independently by each frontend.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SharedDependency {
+    pub identity: DependencyIdentity,
+    pub left_status: DependencyStatus,
+    pub right_status: DependencyStatus,
+}
+
+/// A dependency relationship whose evidence strength differs by frontend.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyStatusDifference {
+    pub identity: DependencyIdentity,
+    pub left_status: DependencyStatus,
+    pub right_status: DependencyStatus,
+}
+
+/// Set difference and status comparison between two dependency projections.
+/// A shared relationship does not imply that either frontend is correct.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DependencyComparison {
+    pub shared: Vec<SharedDependency>,
+    pub left_only: Vec<DependencyIdentity>,
+    pub right_only: Vec<DependencyIdentity>,
+    pub status_differences: Vec<DependencyStatusDifference>,
+}
+
 /// A module, namespace, package, or equivalent source container.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryModule {
@@ -367,6 +404,70 @@ impl RepositoryModel {
             left_only: left.difference(&right).cloned().collect(),
             right_only: right.difference(&left).cloned().collect(),
         }
+    }
+
+    /// Compare dependency relationships while retaining each frontend's
+    /// evidence status. Source locations are matched by file only; line
+    /// numbers and native syntax labels are intentionally ignored.
+    ///
+    /// Declared, Unresolved, and Ambiguous are not treated as failures: a
+    /// status difference is reported separately from relationship presence.
+    pub fn compare_dependencies(&self, other: &Self) -> DependencyComparison {
+        use std::collections::BTreeMap;
+
+        fn identities(
+            model: &RepositoryModel,
+        ) -> BTreeMap<DependencyIdentity, DependencyStatus> {
+            let mut result = BTreeMap::new();
+            for analysis in &model.analyses {
+                for dependency in &analysis.dependencies {
+                    let identity = DependencyIdentity {
+                        language: analysis.language.clone(),
+                        kind: dependency.kind,
+                        source: dependency.source.clone(),
+                        target: dependency.target.clone(),
+                        source_file: dependency
+                            .location
+                            .as_ref()
+                            .map(|location| location.file.clone()),
+                    };
+                    result.insert(identity, dependency.status);
+                }
+            }
+            result
+        }
+
+        let left = identities(self);
+        let right = identities(other);
+        let mut comparison = DependencyComparison::default();
+
+        for (identity, left_status) in &left {
+            match right.get(identity) {
+                Some(right_status) => {
+                    comparison.shared.push(SharedDependency {
+                        identity: identity.clone(),
+                        left_status: *left_status,
+                        right_status: *right_status,
+                    });
+                    if left_status != right_status {
+                        comparison.status_differences.push(DependencyStatusDifference {
+                            identity: identity.clone(),
+                            left_status: *left_status,
+                            right_status: *right_status,
+                        });
+                    }
+                }
+                None => comparison.left_only.push(identity.clone()),
+            }
+        }
+
+        for identity in right.keys() {
+            if !left.contains_key(identity) {
+                comparison.right_only.push(identity.clone());
+            }
+        }
+
+        comparison
     }
 
     pub fn dependencies(&self) -> impl Iterator<Item = &RepositoryDependency> {
@@ -636,6 +737,50 @@ mod tests {
         assert_eq!(comparison.shared[0].path, "engine");
         assert!(comparison.left_only.is_empty());
         assert!(comparison.right_only.is_empty());
+    }
+
+    #[test]
+    fn dependency_comparison_preserves_status_differences_and_missing_edges() {
+        let make_model = |dependencies: Vec<RepositoryDependency>| {
+            let mut model = RepositoryModel::default();
+            model.add_analysis(LanguageAnalysis {
+                language: Some(LanguageId::Cpp),
+                dependencies,
+                ..LanguageAnalysis::default()
+            });
+            model
+        };
+        let dependency = |source: &str, target: &str, status| RepositoryDependency {
+            kind: DependencyKind::Import,
+            status,
+            source: source.to_owned(),
+            target: Some(target.to_owned()),
+            location: Some(SourceLocation {
+                file: "src/main.cpp".to_owned(),
+                line: Some(1),
+                column: None,
+            }),
+            native_kind: Some("include".to_owned()),
+        };
+
+        let left = make_model(vec![
+            dependency("main", "engine.hpp", DependencyStatus::Resolved),
+            dependency("main", "optional.hpp", DependencyStatus::Unresolved),
+        ]);
+        let right = make_model(vec![
+            dependency("main", "engine.hpp", DependencyStatus::Declared),
+            dependency("main", "platform.hpp", DependencyStatus::Declared),
+        ]);
+
+        let comparison = left.compare_dependencies(&right);
+        assert_eq!(comparison.shared.len(), 1);
+        assert_eq!(comparison.shared[0].left_status, DependencyStatus::Resolved);
+        assert_eq!(comparison.shared[0].right_status, DependencyStatus::Declared);
+        assert_eq!(comparison.status_differences.len(), 1);
+        assert_eq!(comparison.left_only.len(), 1);
+        assert_eq!(comparison.left_only[0].target.as_deref(), Some("optional.hpp"));
+        assert_eq!(comparison.right_only.len(), 1);
+        assert_eq!(comparison.right_only[0].target.as_deref(), Some("platform.hpp"));
     }
 
     #[test]

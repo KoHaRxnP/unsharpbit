@@ -19,7 +19,7 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
 | M3 — Finite-State Search | Core algorithms and initial Pareto reduction complete; assurance and full memory measurements open | BFS, UCS, A*, and state-indexed Pareto labels are implemented. Differential tests and abstract Lean preservation results exist; end-to-end and allocator-level measurements remain. Rust search code is not yet proven to refine Lean. |
 | M4 — Execution & Verification | Generic snapshot-driven loop and initial language-neutral repository model implemented; real environment integration and broader verification open | A bounded BFS → execution → authoritative environment snapshot → observed-state verification → replanning loop works through generic executor and snapshot traits. Repository analysis has a shared model and analyzer boundary, with Rust and initial lexical C/C++ frontends. The C/C++ frontend reads bounded compilation-database metadata to improve local include resolution; an optional importer accepts explicitly selected pre-generated Clang AST JSON without executing build commands; automatic AST generation, richer semantic resolution, and other language frontends remain future work. |
-| M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
+| M5 — Adaptive Computation | Initial experiment implemented; broader adaptation open | An in-memory experience model records executor-reported action outcomes and reorders candidates by empirical success rate while preserving exploration of untried actions. It changes tie-breaking, not the search algorithm or world model. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
 
 ## Roadmap
@@ -349,6 +349,18 @@ The shared model is a navigational projection, not a universal compiler IR or a 
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
+
+#### M5.0 — Outcome-based action ordering (initial baseline)
+
+**Status:** implemented as a deliberately narrow experiment in `crates/unsharpbit-core/src/experience.rs`.
+
+- Record successful, failed, and inconclusive outcomes from execution receipts. Timeouts and partial completion remain inconclusive rather than being mislabeled.
+- Aggregate experience by stable action name.
+- Put untried candidates before tried candidates, then order tried candidates by empirical success fraction with stable tie-breaking.
+- Feed the resulting order into the existing search as its deterministic tie-break order. A test demonstrates that experience changes which equal-length plan is selected without changing plan length.
+
+This is not yet a general learning system. The model is in-memory, context-free, and sensitive to action naming; it does not infer causal effects, update transition predictions, learn new representations, or establish that an action will succeed in a new context. The empirical fraction is a ranking heuristic, not a calibrated probability. The experiment is intended to create a measurable baseline before adding more sophisticated adaptation.
+
 
 Work:
 - Record prediction-versus-observation discrepancies.

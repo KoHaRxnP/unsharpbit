@@ -1,0 +1,277 @@
+//! Small, explicit experience model for adapting action ordering.
+//!
+//! This is an empirical baseline, not a learned world model. It remembers
+//! aggregate outcomes by stable action name and uses them only to break search
+//! ties through action ordering. It does not infer causality or context.
+
+use std::collections::BTreeMap;
+
+use crate::execution::{ExecutionReceipt, ExecutionStatus};
+use crate::Action;
+
+/// Directly reported outcome of one attempted action.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ActionOutcome {
+    Succeeded,
+    Failed,
+    Inconclusive,
+}
+
+/// Aggregate experience for one action name.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ActionExperience {
+    pub attempts: u64,
+    pub successes: u64,
+    pub failures: u64,
+    pub inconclusive: u64,
+}
+
+impl ActionExperience {
+    /// Empirical success fraction. Returns None before the first attempt.
+    pub fn success_rate(&self) -> Option<(u64, u64)> {
+        (self.attempts > 0).then_some((self.successes, self.attempts))
+    }
+}
+
+/// Errors while adding experience.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExperienceError {
+    EmptyActionName,
+    CounterOverflow,
+}
+
+/// In-memory action outcome history, aggregated by stable action name.
+///
+/// Names should uniquely identify actions within the model. Because this
+/// baseline is context-free, callers should not reuse one name for actions
+/// whose reliability changes materially with state, resource, or parameters.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExperienceModel {
+    actions: BTreeMap<String, ActionExperience>,
+}
+
+impl ExperienceModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn experience(&self, action_name: &str) -> Option<&ActionExperience> {
+        self.actions.get(action_name)
+    }
+
+    pub fn record(
+        &mut self,
+        action_name: impl Into<String>,
+        outcome: ActionOutcome,
+    ) -> Result<(), ExperienceError> {
+        let action_name = action_name.into();
+        if action_name.trim().is_empty() {
+            return Err(ExperienceError::EmptyActionName);
+        }
+
+        let current = self.actions.get(&action_name).copied().unwrap_or_default();
+        let attempts = current
+            .attempts
+            .checked_add(1)
+            .ok_or(ExperienceError::CounterOverflow)?;
+        let mut next = current;
+        next.attempts = attempts;
+        match outcome {
+            ActionOutcome::Succeeded => {
+                next.successes = next
+                    .successes
+                    .checked_add(1)
+                    .ok_or(ExperienceError::CounterOverflow)?;
+            }
+            ActionOutcome::Failed => {
+                next.failures = next
+                    .failures
+                    .checked_add(1)
+                    .ok_or(ExperienceError::CounterOverflow)?;
+            }
+            ActionOutcome::Inconclusive => {
+                next.inconclusive = next
+                    .inconclusive
+                    .checked_add(1)
+                    .ok_or(ExperienceError::CounterOverflow)?;
+            }
+        }
+        self.actions.insert(action_name, next);
+        Ok(())
+    }
+
+    /// Learn only from the status explicitly reported by an executor.
+    ///
+    /// Timed-out and partially completed actions are inconclusive; they are
+    /// not silently counted as either successes or failures.
+    pub fn record_execution(
+        &mut self,
+        receipt: &ExecutionReceipt,
+    ) -> Result<(), ExperienceError> {
+        let outcome = match receipt.status {
+            ExecutionStatus::Succeeded => ActionOutcome::Succeeded,
+            ExecutionStatus::Failed => ActionOutcome::Failed,
+            ExecutionStatus::TimedOut | ExecutionStatus::PartiallyCompleted => {
+                ActionOutcome::Inconclusive
+            }
+        };
+        self.record(&receipt.action_name, outcome)
+    }
+
+    /// Return a stable, experience-guided ordering of candidate actions.
+    ///
+    /// Untried actions come first, preserving their input order, so the model
+    /// does not permanently starve unexplored candidates. Tried actions are
+    /// ordered by descending empirical success fraction; ties preserve input
+    /// order. This is a deliberately simple heuristic, not a calibrated
+    /// probability or an optimal exploration policy.
+    pub fn order_actions(&self, actions: &[Action]) -> Vec<Action> {
+        let mut indexed: Vec<_> = actions.iter().enumerate().collect();
+        indexed.sort_by(|(left_index, left), (right_index, right)| {
+            let left_stats = self.actions.get(&left.name).copied().unwrap_or_default();
+            let right_stats = self.actions.get(&right.name).copied().unwrap_or_default();
+
+            match (left_stats.attempts, right_stats.attempts) {
+                (0, 0) => left_index.cmp(right_index),
+                (0, _) => std::cmp::Ordering::Less,
+                (_, 0) => std::cmp::Ordering::Greater,
+                _ => {
+                    let left_rate =
+                        (left_stats.successes as u128) * (right_stats.attempts as u128);
+                    let right_rate =
+                        (right_stats.successes as u128) * (left_stats.attempts as u128);
+                    right_rate
+                        .cmp(&left_rate)
+                        .then_with(|| left_index.cmp(right_index))
+                }
+            }
+        });
+        indexed
+            .into_iter()
+            .map(|(_, action)| action.clone())
+            .collect()
+    }
+
+    pub fn action_count(&self) -> usize {
+        self.actions.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{breadth_first_search, Goal, SearchLimits, SearchOutcome, State};
+
+    fn action(name: &str, effect: &str) -> Action {
+        Action::new(name, std::iter::empty::<String>(), [crate::Fact::inferred(effect)])
+    }
+
+    #[test]
+    fn records_outcomes_without_collapsing_inconclusive_attempts() {
+        let mut model = ExperienceModel::new();
+        model.record("build", ActionOutcome::Succeeded).unwrap();
+        model.record("build", ActionOutcome::Failed).unwrap();
+        model.record("build", ActionOutcome::Inconclusive).unwrap();
+
+        assert_eq!(
+            model.experience("build"),
+            Some(&ActionExperience {
+                attempts: 3,
+                successes: 1,
+                failures: 1,
+                inconclusive: 1,
+            })
+        );
+        assert_eq!(model.experience("build").unwrap().success_rate(), Some((1, 3)));
+    }
+
+    #[test]
+    fn execution_receipts_are_the_source_of_learned_outcomes() {
+        let mut model = ExperienceModel::new();
+        let receipt = ExecutionReceipt {
+            action_name: "deploy".to_owned(),
+            status: ExecutionStatus::TimedOut,
+            knowledge_revision: None,
+            execution_id: None,
+            ledger_revision: None,
+        };
+
+        model.record_execution(&receipt).unwrap();
+
+        assert_eq!(
+            model.experience("deploy"),
+            Some(&ActionExperience {
+                attempts: 1,
+                successes: 0,
+                failures: 0,
+                inconclusive: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn untried_actions_remain_explorable_and_tried_actions_rank_by_success_rate() {
+        let actions = [
+            action("low", "low"),
+            action("unknown", "unknown"),
+            action("high", "high"),
+        ];
+        let mut model = ExperienceModel::new();
+        model.record("low", ActionOutcome::Failed).unwrap();
+        model.record("low", ActionOutcome::Succeeded).unwrap();
+        model.record("high", ActionOutcome::Succeeded).unwrap();
+        model.record("high", ActionOutcome::Succeeded).unwrap();
+
+        let ordered = model.order_actions(&actions);
+        assert_eq!(
+            ordered.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(),
+            ["unknown", "high", "low"]
+        );
+    }
+
+    #[test]
+    fn experience_changes_equal_length_plan_selection() {
+        let actions = [action("unreliable", "goal"), action("reliable", "goal")];
+        let goal = Goal::new(["goal"]);
+        let mut model = ExperienceModel::new();
+
+        let initial = model.order_actions(&actions);
+        let first = breadth_first_search(
+            &State::new(),
+            &goal,
+            &initial,
+            SearchLimits::default(),
+        )
+        .unwrap();
+        let SearchOutcome::Found(first) = first else {
+            panic!("expected an initial plan");
+        };
+        assert_eq!(first.plan.actions[0].name, "unreliable");
+
+        model.record("unreliable", ActionOutcome::Failed).unwrap();
+        model.record("reliable", ActionOutcome::Succeeded).unwrap();
+        let adapted = model.order_actions(&actions);
+        let second = breadth_first_search(
+            &State::new(),
+            &goal,
+            &adapted,
+            SearchLimits::default(),
+        )
+        .unwrap();
+        let SearchOutcome::Found(second) = second else {
+            panic!("expected an adapted plan");
+        };
+        assert_eq!(second.plan.actions[0].name, "reliable");
+        assert_eq!(second.plan.actions.len(), first.plan.actions.len());
+    }
+
+    #[test]
+    fn empty_names_are_rejected_without_mutating_the_model() {
+        let mut model = ExperienceModel::new();
+        assert_eq!(
+            model.record("  ", ActionOutcome::Succeeded),
+            Err(ExperienceError::EmptyActionName)
+        );
+        assert_eq!(model.action_count(), 0);
+    }
+}

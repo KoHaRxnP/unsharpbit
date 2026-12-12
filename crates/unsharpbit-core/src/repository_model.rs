@@ -506,13 +506,6 @@ impl RepositoryModel {
             .collect()
     }
 
-    /// Iterate over dependency relationships emitted by all frontends.
-    pub fn dependencies(&self) -> impl Iterator<Item = &RepositoryDependency> {
-        self.analyses
-            .iter()
-            .flat_map(|analysis| &analysis.dependencies)
-    }
-
     /// Find dependencies whose source location belongs to the requested file.
     /// Location-free manifest or package records are intentionally excluded.
     pub fn dependencies_in_file(&self, file: &str) -> Vec<&RepositoryDependency> {

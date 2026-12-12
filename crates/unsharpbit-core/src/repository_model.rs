@@ -343,15 +343,17 @@ impl RepositoryAnalysisSnapshot {
         if frontend.scope.trim().is_empty() {
             return Err(SnapshotComparisonError::EmptyFrontendScope);
         }
-        Ok(Self { repository_id, repository_revision, frontend, model })
+        Ok(Self {
+            repository_id,
+            repository_revision,
+            frontend,
+            model,
+        })
     }
 
     /// Compare projections only when they refer to the same repository state.
     /// The caller must still ensure that their declared scopes are comparable.
-    pub fn compare(
-        &self,
-        other: &Self,
-    ) -> Result<RepositoryComparison, SnapshotComparisonError> {
+    pub fn compare(&self, other: &Self) -> Result<RepositoryComparison, SnapshotComparisonError> {
         if self.repository_id != other.repository_id {
             return Err(SnapshotComparisonError::DifferentRepositories);
         }
@@ -1162,20 +1164,45 @@ mod tests {
             coverage: FrontendCoverage::Partial,
         };
         let left = RepositoryAnalysisSnapshot::new(
-            "repo:demo", "commit:abc", frontend("lexical-cpp"), RepositoryModel::default(),
-        ).unwrap();
+            "repo:demo",
+            "commit:abc",
+            frontend("lexical-cpp"),
+            RepositoryModel::default(),
+        )
+        .unwrap();
         let same_revision = RepositoryAnalysisSnapshot::new(
-            "repo:demo", "commit:abc", frontend("clang-ast"), RepositoryModel::default(),
-        ).unwrap();
-        assert_eq!(left.compare(&same_revision), Ok(RepositoryComparison::default()));
+            "repo:demo",
+            "commit:abc",
+            frontend("clang-ast"),
+            RepositoryModel::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            left.compare(&same_revision),
+            Ok(RepositoryComparison::default())
+        );
         let newer = RepositoryAnalysisSnapshot::new(
-            "repo:demo", "commit:def", frontend("clang-ast"), RepositoryModel::default(),
-        ).unwrap();
-        assert_eq!(left.compare(&newer), Err(SnapshotComparisonError::DifferentRevisions));
+            "repo:demo",
+            "commit:def",
+            frontend("clang-ast"),
+            RepositoryModel::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            left.compare(&newer),
+            Err(SnapshotComparisonError::DifferentRevisions)
+        );
         let other_repo = RepositoryAnalysisSnapshot::new(
-            "repo:other", "commit:abc", frontend("clang-ast"), RepositoryModel::default(),
-        ).unwrap();
-        assert_eq!(left.compare(&other_repo), Err(SnapshotComparisonError::DifferentRepositories));
+            "repo:other",
+            "commit:abc",
+            frontend("clang-ast"),
+            RepositoryModel::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            left.compare(&other_repo),
+            Err(SnapshotComparisonError::DifferentRepositories)
+        );
     }
 
     #[test]

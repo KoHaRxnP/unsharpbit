@@ -19,7 +19,7 @@ fn succeeds(action_name: &str, load: &str, attempt: usize) -> bool {
     match (action_name, load) {
         ("fast", "low") | ("safe", "high") => true,
         ("fast", "high") => false,
-        ("safe", "low") => attempt % 2 == 0,
+        ("safe", "low") => attempt.is_multiple_of(2),
         _ => false,
     }
 }

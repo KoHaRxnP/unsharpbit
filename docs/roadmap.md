@@ -296,7 +296,7 @@ This is a local filesystem inspection adapter, not a sandbox or a complete Git/C
 - [x] Report missing and ambiguous module source candidates instead of silently choosing one.
 - [x] Build direct module-declaration edges and expose a direct-dependent lookup for impact inspection.
 - [ ] Resolve `#[path]` module overrides and Cargo target roots precisely.
-- [ ] Resolve imports into symbol/module dependency edges; current `use` records remain syntax hints, not name resolution.
+- [x] Resolve conservative local `use` imports into symbol/module dependency edges; retain unresolved and ambiguous outcomes explicitly.
 - [ ] Add content fingerprints and incremental invalidation for changed files.
 
 The index is a navigational syntax projection, not a Rust compiler frontend. It does not expand macros, evaluate `cfg`, resolve names or types, model generated code, or establish semantic dependencies. Module resolution currently covers conventional paths only; `#[path]`, conditional compilation, generated modules, Cargo target discovery, and full workspace package resolution are not implemented. Module edges represent explicit `mod` declarations only; they are not semantic import or call-graph edges. Parse failures are diagnostics, not evidence that a file is semantically invalid. The index is derived from the adapter's bounded read-only snapshot and does not modify the repository.
@@ -308,6 +308,7 @@ The index is a navigational syntax projection, not a Rust compiler frontend. It 
 - [x] Expand nested and grouped `use` trees into normalized import paths, retaining aliases and glob imports.
 - [x] Normalize explicit `crate::`, `self::`, and `super::` prefixes against the importing module.
 - [x] Resolve unambiguous local symbol and module targets from the syntax index.
+- [x] Build explicit local import dependency edges with source and target file provenance.
 - [x] Distinguish recognized standard-library crate roots, unresolved paths, and ambiguous local matches.
 - [x] Preserve source file, line, alias, and glob information on every resolved import.
 - [ ] Read Cargo dependency declarations and classify external dependencies using package metadata.

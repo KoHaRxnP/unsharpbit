@@ -55,9 +55,9 @@ impl ClangAstAnalyzer {
                 let candidate = std::path::Path::new(path);
                 if candidate.as_os_str().is_empty()
                     || candidate.is_absolute()
-                    || candidate.components().any(|part| {
-                        !matches!(part, std::path::Component::Normal(_))
-                    })
+                    || candidate
+                        .components()
+                        .any(|part| !matches!(part, std::path::Component::Normal(_)))
                 {
                     return Err(format!(
                         "Clang AST source and artifact paths must be normalized repository-relative paths: {path}"
@@ -397,7 +397,8 @@ mod tests {
         )
         .unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let analyzer = ClangAstAnalyzer::new(LanguageId::Cpp, [("src/engine.cpp", "ast.json")]).unwrap();
+        let analyzer =
+            ClangAstAnalyzer::new(LanguageId::Cpp, [("src/engine.cpp", "ast.json")]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
 
         assert!(result.modules.iter().any(|module| {
@@ -419,7 +420,9 @@ mod tests {
     #[test]
     fn rejects_non_c_family_languages_and_unsafe_paths() {
         assert!(ClangAstAnalyzer::new(LanguageId::Rust, [("src/main.c", "ast.json")]).is_err());
-        assert!(ClangAstAnalyzer::new(LanguageId::Cpp, [("src/main.cpp", "../outside.json")]).is_err());
+        assert!(
+            ClangAstAnalyzer::new(LanguageId::Cpp, [("src/main.cpp", "../outside.json")]).is_err()
+        );
         assert!(ClangAstAnalyzer::new(LanguageId::C, [("src/main.c", "/tmp/ast.json")]).is_err());
     }
 
@@ -435,8 +438,7 @@ mod tests {
         )
         .unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let analyzer =
-            ClangAstAnalyzer::new(LanguageId::C, [("src/main.c", "ast.json")]).unwrap();
+        let analyzer = ClangAstAnalyzer::new(LanguageId::C, [("src/main.c", "ast.json")]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
 
         let entry = result
@@ -479,7 +481,8 @@ mod tests {
         )
         .unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let analyzer = ClangAstAnalyzer::new(LanguageId::C, [("src/large.c", "large.json")]).unwrap();
+        let analyzer =
+            ClangAstAnalyzer::new(LanguageId::C, [("src/large.c", "large.json")]).unwrap();
         let result = analyzer.analyze(&adapter).unwrap();
         assert!(result
             .diagnostics

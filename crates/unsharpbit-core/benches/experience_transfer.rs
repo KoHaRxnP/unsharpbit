@@ -11,13 +11,15 @@ fn context(load: &str) -> Vec<String> {
     vec![format!("load={load}")]
 }
 
-// Controlled environment: fast succeeds only under low load; safe always
-// succeeds. This is a synthetic evaluation fixture, not a claim about real
-// execution environments.
-fn succeeds(action_name: &str, load: &str) -> bool {
-    match action_name {
-        "fast" => load == "low",
-        "safe" => true,
+// Controlled environment: fast succeeds only under low load. Safe has a
+// 50% success rate under low load and succeeds under high load. The low-load
+// training outcomes below use a fixed alternating sequence, making this a
+// reproducible stochastic-policy fixture rather than a real-world claim.
+fn succeeds(action_name: &str, load: &str, attempt: usize) -> bool {
+    match (action_name, load) {
+        ("fast", "low") | ("safe", "high") => true,
+        ("fast", "high") => false,
+        ("safe", "low") => attempt % 2 == 0,
         _ => false,
     }
 }
@@ -56,9 +58,9 @@ fn main() {
     let mut global_successes = 0;
     let mut exact_successes = 0;
     for _ in 0..HELD_OUT_CASES {
-        fixed_successes += usize::from(succeeds(&fixed_choice.name, "high"));
-        global_successes += usize::from(succeeds(&global_choice.name, "high"));
-        exact_successes += usize::from(succeeds(&exact_choice.name, "high"));
+        fixed_successes += usize::from(succeeds(&fixed_choice.name, "high", 0));
+        global_successes += usize::from(succeeds(&global_choice.name, "high", 0));
+        exact_successes += usize::from(succeeds(&exact_choice.name, "high", 0));
     }
 
     println!("policy,training_contexts,held_out_cases,selected_action,successes,success_rate");

@@ -527,10 +527,7 @@ impl RepositoryModel {
     }
 
     /// Find dependencies with the requested resolution status.
-    pub fn dependencies_with_status(
-        &self,
-        status: DependencyStatus,
-    ) -> Vec<&RepositoryDependency> {
+    pub fn dependencies_with_status(&self, status: DependencyStatus) -> Vec<&RepositoryDependency> {
         self.dependencies()
             .filter(|dependency| dependency.status == status)
             .collect()

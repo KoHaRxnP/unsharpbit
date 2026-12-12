@@ -61,7 +61,7 @@ pub struct SourceLocation {
 }
 
 /// Stable, language-neutral symbol categories.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum SymbolCategory {
     Function,
     Type,
@@ -85,6 +85,27 @@ pub struct RepositorySymbol {
     pub native_kind: String,
     pub location: SourceLocation,
     pub public: Option<bool>,
+}
+
+/// Stable identity used when comparing symbol projections from two analyzers.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct SymbolIdentity {
+    pub language: Option<LanguageId>,
+    pub path: String,
+    pub category: SymbolCategory,
+    pub source_file: String,
+}
+
+/// Set difference between the symbol projections of two repository models.
+///
+/// Matching ignores source line numbers because different frontends may
+/// anchor a declaration at different tokens. The language, normalized path,
+/// category, and source file must still agree.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SymbolComparison {
+    pub shared: Vec<SymbolIdentity>,
+    pub left_only: Vec<SymbolIdentity>,
+    pub right_only: Vec<SymbolIdentity>,
 }
 
 /// A module, namespace, package, or equivalent source container.
@@ -239,6 +260,45 @@ impl RepositoryModel {
 
     pub fn symbols(&self) -> impl Iterator<Item = &RepositorySymbol> {
         self.analyses.iter().flat_map(|analysis| &analysis.symbols)
+    }
+
+    /// Compare symbol projections without treating line-number differences as
+    /// distinct declarations. A source-file prefix in frontend paths is
+    /// normalized away when present, allowing lexical and AST frontends to be
+    /// compared despite their different path conventions.
+    pub fn compare_symbols(&self, other: &Self) -> SymbolComparison {
+        use std::collections::BTreeSet;
+
+        fn identities(model: &RepositoryModel) -> BTreeSet<SymbolIdentity> {
+            model
+                .analyses
+                .iter()
+                .flat_map(|analysis| {
+                    analysis.symbols.iter().map(move |symbol| {
+                        let prefix = format!("{}::", symbol.location.file);
+                        let path = symbol
+                            .path
+                            .strip_prefix(&prefix)
+                            .unwrap_or(&symbol.path)
+                            .to_owned();
+                        SymbolIdentity {
+                            language: analysis.language.clone(),
+                            path,
+                            category: symbol.category,
+                            source_file: symbol.location.file.clone(),
+                        }
+                    })
+                })
+                .collect()
+        }
+
+        let left = identities(self);
+        let right = identities(other);
+        SymbolComparison {
+            shared: left.intersection(&right).cloned().collect(),
+            left_only: left.difference(&right).cloned().collect(),
+            right_only: right.difference(&left).cloned().collect(),
+        }
     }
 
     pub fn dependencies(&self) -> impl Iterator<Item = &RepositoryDependency> {

@@ -279,9 +279,8 @@ fn resolve_include_targets(
 
     for directories in configurations {
         for directory in directories {
-            let candidate = normalize_relative_path(
-                std::path::Path::new(&directory).join(header).as_path(),
-            );
+            let candidate =
+                normalize_relative_path(std::path::Path::new(&directory).join(header).as_path());
             if let Some(candidate) = candidate.filter(|candidate| files.contains(candidate)) {
                 resolved.insert(candidate);
                 break;
@@ -694,9 +693,10 @@ mod tests {
             dependency.target.as_deref() == Some("include/api.h")
                 && dependency.status == DependencyStatus::Resolved
         }));
-        assert!(!result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.message.contains("compilation database entry")
-        }));
+        assert!(!result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.message.contains("compilation database entry") }));
     }
 
     #[test]

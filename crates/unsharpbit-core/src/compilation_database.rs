@@ -113,8 +113,11 @@ impl CompilationDatabase {
             }
         }
         database.commands.sort_by(|left, right| {
-            (&left.file, &left.directory, &left.arguments)
-                .cmp(&(&right.file, &right.directory, &right.arguments))
+            (&left.file, &left.directory, &left.arguments).cmp(&(
+                &right.file,
+                &right.directory,
+                &right.arguments,
+            ))
         });
         database
     }
@@ -188,21 +191,39 @@ fn parse_entry(entry: &Value, root: &Path) -> Result<CompileCommand, String> {
 
         if argument == "-I" {
             consumed_value(IncludeSearchKind::User)?;
-        } else if let Some(value) = argument.strip_prefix("-I").filter(|value| !value.is_empty()) {
+        } else if let Some(value) = argument
+            .strip_prefix("-I")
+            .filter(|value| !value.is_empty())
+        {
             if let Some(path) = normalize_repository_path(root, &directory, value) {
-                include_paths.push(IncludeSearchPath { path, kind: IncludeSearchKind::User });
+                include_paths.push(IncludeSearchPath {
+                    path,
+                    kind: IncludeSearchKind::User,
+                });
             }
         } else if argument == "-iquote" {
             consumed_value(IncludeSearchKind::Quoted)?;
-        } else if let Some(value) = argument.strip_prefix("-iquote").filter(|value| !value.is_empty()) {
+        } else if let Some(value) = argument
+            .strip_prefix("-iquote")
+            .filter(|value| !value.is_empty())
+        {
             if let Some(path) = normalize_repository_path(root, &directory, value) {
-                include_paths.push(IncludeSearchPath { path, kind: IncludeSearchKind::Quoted });
+                include_paths.push(IncludeSearchPath {
+                    path,
+                    kind: IncludeSearchKind::Quoted,
+                });
             }
         } else if argument == "-isystem" {
             consumed_value(IncludeSearchKind::System)?;
-        } else if let Some(value) = argument.strip_prefix("-isystem").filter(|value| !value.is_empty()) {
+        } else if let Some(value) = argument
+            .strip_prefix("-isystem")
+            .filter(|value| !value.is_empty())
+        {
             if let Some(path) = normalize_repository_path(root, &directory, value) {
-                include_paths.push(IncludeSearchPath { path, kind: IncludeSearchKind::System });
+                include_paths.push(IncludeSearchPath {
+                    path,
+                    kind: IncludeSearchKind::System,
+                });
             }
         } else if argument == "-D" {
             index += 1;
@@ -211,7 +232,10 @@ fn parse_entry(entry: &Value, root: &Path) -> Result<CompileCommand, String> {
             } else {
                 return Err("-D is missing its value".to_owned());
             }
-        } else if let Some(value) = argument.strip_prefix("-D").filter(|value| !value.is_empty()) {
+        } else if let Some(value) = argument
+            .strip_prefix("-D")
+            .filter(|value| !value.is_empty())
+        {
             defines.push(value.to_owned());
         } else if argument == "-U" {
             index += 1;
@@ -220,9 +244,16 @@ fn parse_entry(entry: &Value, root: &Path) -> Result<CompileCommand, String> {
             } else {
                 return Err("-U is missing its value".to_owned());
             }
-        } else if let Some(value) = argument.strip_prefix("-U").filter(|value| !value.is_empty()) {
+        } else if let Some(value) = argument
+            .strip_prefix("-U")
+            .filter(|value| !value.is_empty())
+        {
             undefines.push(value.to_owned());
-        } else if argument == "-x" || argument == "-std" || argument == "--target" || argument == "-target" {
+        } else if argument == "-x"
+            || argument == "-std"
+            || argument == "--target"
+            || argument == "-target"
+        {
             index += 1;
             let value = arguments
                 .get(index)
@@ -341,7 +372,11 @@ fn normalize_repository_path(root: &Path, base: &str, value: &str) -> Option<Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     struct Fixture(PathBuf);
 
@@ -392,7 +427,10 @@ mod tests {
     #[test]
     fn parses_quoted_command_without_shell_expansion() {
         let words = split_command("clang -I 'include path' -DNAME=1 src/main.c").unwrap();
-        assert_eq!(words, ["clang", "-I", "include path", "-DNAME=1", "src/main.c"]);
+        assert_eq!(
+            words,
+            ["clang", "-I", "include path", "-DNAME=1", "src/main.c"]
+        );
         assert!(split_command("clang -I 'unterminated").is_err());
     }
 
@@ -402,7 +440,8 @@ mod tests {
         fs::write(
             fixture.0.join("compile_commands.json"),
             r#"[{"directory":"..","file":"outside.c","arguments":["clang","outside.c"]}]"#,
-        ).unwrap();
+        )
+        .unwrap();
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
         let database = CompilationDatabase::load(&adapter);
         assert!(database.commands.is_empty());

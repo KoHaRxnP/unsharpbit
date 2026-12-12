@@ -25,6 +25,17 @@ pub struct ModuleRecord {
     pub source_file: String,
     pub line: usize,
     pub inline: bool,
+    /// Candidate source file selected from Rust's conventional module paths.
+    pub resolved_file: Option<String>,
+    pub resolution: ModuleResolution,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModuleResolution {
+    Inline,
+    Resolved,
+    Missing,
+    Ambiguous,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -147,6 +158,7 @@ impl RepositoryIndex {
             index.imports.extend(visitor.imports);
         }
 
+        resolve_module_files(&mut index, &snapshot.entries);
         index
             .packages
             .sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
@@ -186,6 +198,63 @@ pub enum RepositoryIndexError {
 impl From<RepositoryError> for RepositoryIndexError {
     fn from(error: RepositoryError) -> Self {
         Self::Repository(error)
+    }
+}
+
+fn resolve_module_files(index: &mut RepositoryIndex, entries: &[crate::repository::RepositoryEntry]) {
+    use std::collections::BTreeSet;
+
+    let files: BTreeSet<&str> = entries
+        .iter()
+        .filter(|entry| entry.kind == RepositoryEntryKind::File)
+        .map(|entry| entry.path.as_str())
+        .collect();
+
+    for module in &mut index.modules {
+        if module.inline {
+            module.resolution = ModuleResolution::Inline;
+            continue;
+        }
+
+        let source = Path::new(&module.source_file);
+        let parent = source.parent().unwrap_or_else(|| Path::new(""));
+        let source_name = source.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let base = if source_name == "lib.rs" || source_name == "main.rs" || source_name == "mod.rs" {
+            parent.to_path_buf()
+        } else {
+            parent.join(source.file_stem().unwrap_or_default())
+        };
+        let name = module.path.rsplit("::").next().unwrap_or(&module.path);
+
+        let candidates = [base.join(format!("{name}.rs")), base.join(name).join("mod.rs")];
+        let existing: Vec<String> = candidates
+            .iter()
+            .filter_map(|candidate| {
+                let normalized = candidate.to_string_lossy().replace('\\\\', "/");
+                files.contains(normalized.as_str()).then_some(normalized)
+            })
+            .collect();
+
+        match existing.as_slice() {
+            [file] => {
+                module.resolved_file = Some(file.clone());
+                module.resolution = ModuleResolution::Resolved;
+            }
+            [] => {
+                module.resolution = ModuleResolution::Missing;
+                index.diagnostics.push(IndexDiagnostic {
+                    source_file: module.source_file.clone(),
+                    message: format!("module declaration '{}' has no conventional source file", module.path),
+                });
+            }
+            _ => {
+                module.resolution = ModuleResolution::Ambiguous;
+                index.diagnostics.push(IndexDiagnostic {
+                    source_file: module.source_file.clone(),
+                    message: format!("module declaration '{}' matches multiple source files", module.path),
+                });
+            }
+        }
     }
 }
 
@@ -272,6 +341,12 @@ impl<'ast> Visit<'ast> for RustIndexVisitor<'_> {
             source_file: self.source_file.to_owned(),
             line: item.span().start().line,
             inline: item.content.is_some(),
+            resolved_file: None,
+            resolution: if item.content.is_some() {
+                ModuleResolution::Inline
+            } else {
+                ModuleResolution::Missing
+            },
         });
         self.add_symbol(
             &name,
@@ -494,6 +569,30 @@ mod tests {
             .modules
             .iter()
             .any(|item| item.path == "nested" && item.inline));
+    }
+
+    #[test]
+    fn resolves_out_of_line_modules_and_reports_ambiguous_candidates() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("src/child")).unwrap();
+        fs::write(temp.0.join("src/lib.rs"), "mod child;\\nmod absent;").unwrap();
+        fs::write(temp.0.join("src/child.rs"), "pub fn run() {}\\nmod nested;").unwrap();
+        fs::write(temp.0.join("src/child/nested.rs"), "pub struct Nested;").unwrap();
+        fs::write(temp.0.join("src/absent.rs"), "pub fn one() {}").unwrap();
+        fs::write(temp.0.join("src/absent/mod.rs"), "pub fn two() {}").unwrap();
+
+        let index = RepositoryIndex::build(&RepositoryAdapter::open(&temp.0).unwrap()).unwrap();
+        let child = index.modules.iter().find(|item| item.path == "child").unwrap();
+        assert_eq!(child.resolution, ModuleResolution::Resolved);
+        assert_eq!(child.resolved_file.as_deref(), Some("src/child.rs"));
+
+        let nested = index.modules.iter().find(|item| item.path == "child::nested").unwrap();
+        assert_eq!(nested.resolution, ModuleResolution::Resolved);
+        assert_eq!(nested.resolved_file.as_deref(), Some("src/child/nested.rs"));
+
+        let absent = index.modules.iter().find(|item| item.path == "absent").unwrap();
+        assert_eq!(absent.resolution, ModuleResolution::Ambiguous);
+        assert!(index.diagnostics.iter().any(|item| item.message.contains("multiple source files")));
     }
 
     #[test]

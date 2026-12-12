@@ -167,7 +167,21 @@ impl RepositoryModel {
     ) -> Result<Self, RepositoryModelError> {
         let mut model = Self::default();
         for analyzer in analyzers {
-            model.add_analysis(analyzer.analyze(adapter)?);
+            let expected_language = analyzer.language();
+            let mut analysis = analyzer.analyze(adapter)?;
+            match &analysis.language {
+                Some(actual) if actual != &expected_language => {
+                    return Err(RepositoryModelError::Frontend {
+                        language: expected_language,
+                        message: format!(
+                            "analyzer returned results for {actual:?} instead of its declared language"
+                        ),
+                    });
+                }
+                None => analysis.language = Some(expected_language),
+                Some(_) => {}
+            }
+            model.add_analysis(analysis);
         }
         Ok(model)
     }

@@ -343,7 +343,9 @@ fn normalize_repository_path(path: &Path) -> Option<String> {
         match component {
             Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
             Component::CurDir => {}
-            Component::ParentDir => { parts.pop()?; }
+            Component::ParentDir => {
+                parts.pop()?;
+            }
             Component::RootDir | Component::Prefix(_) => return None,
         }
     }
@@ -433,9 +435,15 @@ fn resolve_module_files(
                 index.diagnostics.push(IndexDiagnostic {
                     source_file: module.source_file.clone(),
                     message: if module.explicit_path.is_some() {
-                        format!("module declaration '{}' has no source file at its #[path] override", module.path)
+                        format!(
+                            "module declaration '{}' has no source file at its #[path] override",
+                            module.path
+                        )
                     } else {
-                        format!("module declaration '{}' has no conventional source file", module.path)
+                        format!(
+                            "module declaration '{}' has no conventional source file",
+                            module.path
+                        )
                     },
                 });
             }
@@ -686,9 +694,7 @@ fn cargo_dependencies(manifest: &toml::Value) -> Vec<CargoDependencyRecord> {
         }
     }
     dependencies.sort_by(|a, b| {
-        (&a.kind, &a.target, &a.name, &a.package).cmp(&(
-            &b.kind, &b.target, &b.name, &b.package,
-        ))
+        (&a.kind, &a.target, &a.name, &a.package).cmp(&(&b.kind, &b.target, &b.name, &b.package))
     });
     dependencies
 }
@@ -708,15 +714,12 @@ fn append_dependency_table(
             .and_then(toml::Value::as_str)
             .unwrap_or(name)
             .to_owned();
-        let version_requirement = specification
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| {
-                specification
-                    .get("version")
-                    .and_then(toml::Value::as_str)
-                    .map(str::to_owned)
-            });
+        let version_requirement = specification.as_str().map(str::to_owned).or_else(|| {
+            specification
+                .get("version")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+        });
         output.push(CargoDependencyRecord {
             name: name.clone(),
             package,
@@ -1008,12 +1011,12 @@ mod tests {
         assert!(first.packages[0].dependencies.iter().any(|dependency| {
             dependency.name == "tempfile" && dependency.kind == "development"
         }));
+        assert!(first.packages[0]
+            .dependencies
+            .iter()
+            .any(|dependency| { dependency.name == "cc" && dependency.kind == "build" }));
         assert!(first.packages[0].dependencies.iter().any(|dependency| {
-            dependency.name == "cc" && dependency.kind == "build"
-        }));
-        assert!(first.packages[0].dependencies.iter().any(|dependency| {
-            dependency.name == "unix-only"
-                && dependency.target.as_deref() == Some("cfg(unix)")
+            dependency.name == "unix-only" && dependency.target.as_deref() == Some("cfg(unix)")
         }));
         assert!(first
             .imports
@@ -1164,8 +1167,15 @@ mod tests {
         .unwrap();
 
         let index = RepositoryIndex::build(&RepositoryAdapter::open(&temp.0).unwrap()).unwrap();
-        let chosen = index.modules.iter().find(|module| module.path == "chosen").unwrap();
-        assert_eq!(chosen.explicit_path.as_deref(), Some("implementation/custom.rs"));
+        let chosen = index
+            .modules
+            .iter()
+            .find(|module| module.path == "chosen")
+            .unwrap();
+        assert_eq!(
+            chosen.explicit_path.as_deref(),
+            Some("implementation/custom.rs")
+        );
         assert_eq!(chosen.resolution, ModuleResolution::Resolved);
         assert_eq!(
             chosen.resolved_file.as_deref(),
@@ -1189,13 +1199,22 @@ mod tests {
     fn rejects_path_overrides_that_escape_repository_root() {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("src")).unwrap();
-        fs::write(temp.0.join("src/lib.rs"), "#[path = \"../../outside.rs\"] mod outside;")
-            .unwrap();
+        fs::write(
+            temp.0.join("src/lib.rs"),
+            "#[path = \"../../outside.rs\"] mod outside;",
+        )
+        .unwrap();
         let index = RepositoryIndex::build(&RepositoryAdapter::open(&temp.0).unwrap()).unwrap();
-        let outside = index.modules.iter().find(|module| module.path == "outside").unwrap();
+        let outside = index
+            .modules
+            .iter()
+            .find(|module| module.path == "outside")
+            .unwrap();
         assert_eq!(outside.resolution, ModuleResolution::Missing);
         assert!(index.diagnostics.iter().any(|diagnostic| {
-            diagnostic.message.contains("no source file at its #[path] override")
+            diagnostic
+                .message
+                .contains("no source file at its #[path] override")
         }));
     }
 

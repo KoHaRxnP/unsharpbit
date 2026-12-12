@@ -800,7 +800,7 @@ mod tests {
         )
         .unwrap();
         fs::write(temp.0.join("src/lib.rs"),
-            "use std::fmt;\npub struct Widget;\npub mod nested { pub enum State { Ready } fn hidden() {} }\nimpl Widget { pub fn render(&self) {} }\n").unwrap();
+            "use std::fmt;\\npub use crate::nested::{State as CurrentState, *};\\nuse crate::missing::Thing;\\npub struct Widget;\\npub mod nested { use super::Widget; pub enum State { Ready } fn hidden() {} }\\nimpl Widget { pub fn render(&self) {} }\\n").unwrap();
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let first = RepositoryIndex::build(&adapter).unwrap();
         let second = RepositoryIndex::build(&adapter).unwrap();
@@ -812,6 +812,29 @@ mod tests {
             .imports
             .iter()
             .any(|item| item.declaration.contains("std :: fmt")));
+        assert!(first.resolved_imports.iter().any(|item| {
+            item.path == "std::fmt" && item.resolution == ImportResolution::ExternalCrate
+        }));
+        assert!(first.resolved_imports.iter().any(|item| {
+            item.path == "crate::nested::State"
+                && item.alias.as_deref() == Some("CurrentState")
+                && item.resolution == ImportResolution::LocalSymbol
+                && item.target.as_deref() == Some("nested::State")
+        }));
+        assert!(first.resolved_imports.iter().any(|item| {
+            item.path == "crate::nested"
+                && item.glob
+                && item.resolution == ImportResolution::LocalModule
+        }));
+        assert!(first.resolved_imports.iter().any(|item| {
+            item.path == "super::Widget"
+                && item.resolution == ImportResolution::LocalSymbol
+                && item.target.as_deref() == Some("Widget")
+        }));
+        assert!(first.resolved_imports.iter().any(|item| {
+            item.path == "crate::missing::Thing"
+                && item.resolution == ImportResolution::Unresolved
+        }));
         assert!(first
             .find_symbol("nested::State")
             .any(|item| item.kind == SymbolKind::Enum));

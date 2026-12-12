@@ -160,6 +160,18 @@ pub struct RepositoryModel {
 }
 
 impl RepositoryModel {
+    /// Run the supplied language frontends against the same bounded snapshot.
+    pub fn analyze(
+        adapter: &RepositoryAdapter,
+        analyzers: &[&dyn LanguageAnalyzer],
+    ) -> Result<Self, RepositoryModelError> {
+        let mut model = Self::default();
+        for analyzer in analyzers {
+            model.add_analysis(analyzer.analyze(adapter)?);
+        }
+        Ok(model)
+    }
+
     pub fn add_analysis(&mut self, analysis: LanguageAnalysis) {
         self.analyses.push(analysis);
         self.analyses
@@ -192,12 +204,18 @@ pub trait LanguageAnalyzer {
 
 #[derive(Debug)]
 pub enum RepositoryModelError {
-    RustIndex(RepositoryIndexError),
+    Frontend {
+        language: LanguageId,
+        message: String,
+    },
 }
 
 impl From<RepositoryIndexError> for RepositoryModelError {
     fn from(error: RepositoryIndexError) -> Self {
-        Self::RustIndex(error)
+        Self::Frontend {
+            language: LanguageId::Rust,
+            message: format!("{error:?}"),
+        }
     }
 }
 

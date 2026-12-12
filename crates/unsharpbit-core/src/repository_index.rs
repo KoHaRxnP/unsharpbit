@@ -620,9 +620,11 @@ mod tests {
     fn resolves_out_of_line_modules_and_reports_ambiguous_candidates() {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("src/child")).unwrap();
-        fs::write(temp.0.join("src/lib.rs"), "mod child;\\nmod absent;").unwrap();
+        fs::create_dir_all(temp.0.join("src/inline")).unwrap();
+        fs::write(temp.0.join("src/lib.rs"), "mod child;\\nmod absent;\\nmod inline { mod nested; }").unwrap();
         fs::write(temp.0.join("src/child.rs"), "pub fn run() {}\\nmod nested;").unwrap();
         fs::write(temp.0.join("src/child/nested.rs"), "pub struct Nested;").unwrap();
+        fs::write(temp.0.join("src/inline/nested.rs"), "pub struct InlineNested;").unwrap();
         fs::write(temp.0.join("src/absent.rs"), "pub fn one() {}").unwrap();
         fs::write(temp.0.join("src/absent/mod.rs"), "pub fn two() {}").unwrap();
 
@@ -640,6 +642,10 @@ mod tests {
                 && edge.target_file == "src/child/nested.rs"
         }));
         assert!(index.direct_module_dependents("src/child.rs").any(|edge| edge.to_module == "child"));
+
+        let inline_nested = index.modules.iter().find(|item| item.path == "inline::nested").unwrap();
+        assert_eq!(inline_nested.resolution, ModuleResolution::Resolved);
+        assert_eq!(inline_nested.resolved_file.as_deref(), Some("src/inline/nested.rs"));
 
         let absent = index.modules.iter().find(|item| item.path == "absent").unwrap();
         assert_eq!(absent.resolution, ModuleResolution::Ambiguous);

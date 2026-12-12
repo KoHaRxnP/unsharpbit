@@ -18,7 +18,7 @@ Rust is the operational implementation language. Lean 4 is used to define the ma
 | M1 — Goal & State | Complete | Goals, states, facts, and epistemic statuses are represented in Rust and Lean 4. Strict observed satisfaction is distinguished from predictive satisfaction. |
 | M2 — Transition System | Complete (initial model) | Actions, preconditions, predicted effects, compositional plans, reachability, latest-update semantics, and revision properties are implemented or specified. |
 | M3 — Finite-State Search | Core algorithms and initial Pareto reduction complete; assurance and full memory measurements open | BFS, UCS, A*, and state-indexed Pareto labels are implemented. Differential tests and abstract Lean preservation results exist; end-to-end and allocator-level measurements remain. Rust search code is not yet proven to refine Lean. |
-| M4 — Execution & Verification | Generic snapshot-driven loop implemented; real environment integration and broader verification open | A bounded BFS → execution → authoritative environment snapshot → observed-state verification → replanning loop now works through generic executor and snapshot traits. Real OS/browser adapters, persistence, and broader verification remain open. |
+| M4 — Execution & Verification | Generic snapshot-driven loop and initial language-neutral repository model implemented; real environment integration and broader verification open | A bounded BFS → execution → authoritative environment snapshot → observed-state verification → replanning loop works through generic executor and snapshot traits. Repository analysis now has a shared model and analyzer boundary, with Rust as the first frontend. Other language frontends remain future work. |
 | M5 — Adaptive Computation | Planned | No adaptive transition-model or search improvement loop is implemented yet. |
 | M6 — Coding Domain | Planned | No dedicated software-engineering environment or coding-agent workflow is implemented yet. |
 
@@ -331,6 +331,21 @@ The resolver is deliberately conservative. It does not invoke rustc, expand macr
 
 The current implementation parses manifest TOML and does not invoke Cargo. Dependency extraction is declarative and shallow: it does not resolve workspace inheritance, feature activation, registry sources, lockfile versions, or whether a dependency is actually used. Explicit module path handling is constrained to paths that resolve within the bounded repository snapshot.
 
+#### M4.12 — Language-neutral repository model and analyzer boundary
+
+**Goal:** separate repository concepts consumed by Unsharpbit from the syntax and build conventions of any one programming language.
+
+- [x] Introduce a shared repository projection for symbols, modules, dependencies, source locations, and diagnostics.
+- [x] Preserve each frontend's native symbol/dependency kind alongside the shared category; do not erase language-specific distinctions.
+- [x] Define a `LanguageAnalyzer` boundary that consumes the bounded, read-only repository adapter.
+- [x] Adapt the existing Rust syntax index as the first frontend without removing its richer Rust-specific API.
+- [x] Add extension-based language identification as a routing hint, not as authoritative language detection.
+- [ ] Add analyzer frontends incrementally, beginning with a second language selected by a concrete coding task and benchmark.
+- [ ] Add cross-language package/import relationships only where the relevant frontend can provide evidence; keep unresolved and ambiguous states explicit.
+- [ ] Evaluate whether common concepts preserve the distinctions needed by real repository tasks before expanding the shared schema.
+
+The shared model is a navigational projection, not a universal compiler IR or a claim that similarly named constructs in different languages are semantically equivalent. The current executable frontend is Rust only. C/C++, Python, JavaScript/TypeScript, Java, C#, Go, and Lean 4 are recognized as planned targets by the language identifier, but no analyzer for those languages is implemented yet. File extensions are hints and can be ambiguous (for example, header files); build metadata and content-aware detection will be needed. The analyzer boundary must remain read-only and must not execute repository-controlled build scripts by default.
+
 ### M5 — Adaptive Computation
 
 **Goal:** improve predictions and computation strategies using measured experience.
@@ -375,7 +390,7 @@ Exit criteria:
 **Goal:** apply the goal-oriented computation model to software engineering tasks.
 
 Work:
-- Represent repositories, files, symbols, build configuration, dependencies, and tool outputs at task-relevant levels of detail; do not load an entire repository into every planning state.
+- Represent repositories, files, symbols, build configuration, dependencies, and tool outputs at task-relevant levels of detail; keep the shared repository model language-neutral while retaining language-specific evidence, and do not load an entire repository into every planning state.
 - Define coding goals as explicit, reviewable conditions and constraints.
 - Keep natural-language goal interpretation separate from execution: produce a Draft Goal with assumptions, ambiguities, and missing information, obtain human confirmation where needed, and only then construct an Executable Goal.
 - Integrate controlled operations such as reading, editing, compiling, testing, and version-control actions.

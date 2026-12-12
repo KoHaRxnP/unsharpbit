@@ -386,7 +386,9 @@ fn resolve_imports(index: &mut RepositoryIndex) {
             let symbol_matches: Vec<_> = index
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.path == local_path)
+                .filter(|symbol| {
+                    symbol.kind != SymbolKind::Module && symbol.path == local_path
+                })
                 .collect();
             let module_matches: Vec<_> = index
                 .modules
@@ -803,7 +805,7 @@ mod tests {
         )
         .unwrap();
         fs::write(temp.0.join("src/lib.rs"),
-            "use std::fmt;\npub use crate::nested::{State as CurrentState, *};\nuse crate::missing::Thing;\npub struct Widget;\npub mod nested { use super::Widget; pub enum State { Ready } fn hidden() {} }\nimpl Widget { pub fn render(&self) {} }\n").unwrap();
+            "use std::fmt;\npub use crate::nested::{State as CurrentState, *};\nuse crate::missing::Thing;\npub struct Widget;\npub mod nested { use super::Widget; pub enum State { Ready } fn hidden() {} }\npub mod consumer { use crate::nested; }\nimpl Widget { pub fn render(&self) {} }\n").unwrap();
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let first = RepositoryIndex::build(&adapter).unwrap();
         let second = RepositoryIndex::build(&adapter).unwrap();
@@ -833,6 +835,12 @@ mod tests {
             item.path == "super::Widget"
                 && item.resolution == ImportResolution::LocalSymbol
                 && item.target.as_deref() == Some("Widget")
+        }));
+        assert!(first.resolved_imports.iter().any(|item| {
+            item.module_path == "consumer"
+                && item.path == "crate::nested"
+                && item.resolution == ImportResolution::LocalModule
+                && item.target.as_deref() == Some("nested")
         }));
         assert!(first.resolved_imports.iter().any(|item| {
             item.path == "crate::missing::Thing" && item.resolution == ImportResolution::Unresolved

@@ -162,6 +162,22 @@ pub struct DependencyComparison {
     pub status_differences: Vec<DependencyStatusDifference>,
 }
 
+/// Stable identity for an analyzer diagnostic, excluding line and column.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct DiagnosticIdentity {
+    pub language: Option<LanguageId>,
+    pub source_file: Option<String>,
+    pub message: String,
+}
+
+/// Set difference between diagnostics emitted by two projections.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DiagnosticComparison {
+    pub shared: Vec<DiagnosticIdentity>,
+    pub left_only: Vec<DiagnosticIdentity>,
+    pub right_only: Vec<DiagnosticIdentity>,
+}
+
 /// The kind and direction of a difference between two frontend projections.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectionDifferenceKind {
@@ -172,6 +188,8 @@ pub enum ProjectionDifferenceKind {
     DependencyOnlyLeft,
     DependencyOnlyRight,
     DependencyStatusMismatch,
+    DiagnosticOnlyLeft,
+    DiagnosticOnlyRight,
 }
 
 /// One normalized difference emitted by the aggregate comparison.
@@ -182,6 +200,7 @@ pub struct ProjectionDifference {
     pub symbol: Option<SymbolIdentity>,
     pub structure: Option<StructureIdentity>,
     pub dependency: Option<DependencyIdentity>,
+    pub diagnostic: Option<DiagnosticIdentity>,
     pub left_status: Option<DependencyStatus>,
     pub right_status: Option<DependencyStatus>,
 }
@@ -192,6 +211,7 @@ pub struct RepositoryComparison {
     pub symbols: SymbolComparison,
     pub structure: StructureComparison,
     pub dependencies: DependencyComparison,
+    pub diagnostics: DiagnosticComparison,
     pub differences: Vec<ProjectionDifference>,
 }
 
@@ -503,12 +523,48 @@ impl RepositoryModel {
         comparison
     }
 
+    /// Compare diagnostics by language, source file, and message.
+    /// Line and column are ignored because frontends may anchor the same
+    /// limitation at different tokens. Diagnostic presence is not a validity
+    /// judgment and does not establish complete analyzer coverage.
+    pub fn compare_diagnostics(&self, other: &Self) -> DiagnosticComparison {
+        use std::collections::BTreeSet;
+
+        fn identities(model: &RepositoryModel) -> BTreeSet<DiagnosticIdentity> {
+            model
+                .analyses
+                .iter()
+                .flat_map(|analysis| {
+                    analysis.diagnostics.iter().map(move |diagnostic| {
+                        DiagnosticIdentity {
+                            language: analysis.language.clone(),
+                            source_file: diagnostic
+                                .location
+                                .as_ref()
+                                .map(|location| location.file.clone()),
+                            message: diagnostic.message.clone(),
+                        }
+                    })
+                })
+                .collect()
+        }
+
+        let left = identities(self);
+        let right = identities(other);
+        DiagnosticComparison {
+            shared: left.intersection(&right).cloned().collect(),
+            left_only: left.difference(&right).cloned().collect(),
+            right_only: right.difference(&left).cloned().collect(),
+        }
+    }
+
     /// Compare all currently modeled projection dimensions and provide a
     /// single deterministic stream of differences for reporting or triage.
     pub fn compare(&self, other: &Self) -> RepositoryComparison {
         let symbols = self.compare_symbols(other);
         let structure = self.compare_structure(other);
         let dependencies = self.compare_dependencies(other);
+        let diagnostics = self.compare_diagnostics(other);
         let mut differences = Vec::new();
 
         for symbol in &symbols.left_only {
@@ -517,6 +573,7 @@ impl RepositoryModel {
                 symbol: Some(symbol.clone()),
                 structure: None,
                 dependency: None,
+                diagnostic: None,
                 left_status: None,
                 right_status: None,
             });
@@ -527,6 +584,7 @@ impl RepositoryModel {
                 symbol: Some(symbol.clone()),
                 structure: None,
                 dependency: None,
+                diagnostic: None,
                 left_status: None,
                 right_status: None,
             });
@@ -557,6 +615,7 @@ impl RepositoryModel {
                 symbol: None,
                 structure: None,
                 dependency: Some(item.clone()),
+                diagnostic: None,
                 left_status: None,
                 right_status: None,
             });
@@ -577,8 +636,32 @@ impl RepositoryModel {
                 symbol: None,
                 structure: None,
                 dependency: Some(item.identity.clone()),
+                diagnostic: None,
                 left_status: Some(item.left_status),
                 right_status: Some(item.right_status),
+            });
+        }
+
+        for diagnostic in &diagnostics.left_only {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::DiagnosticOnlyLeft,
+                symbol: None,
+                structure: None,
+                dependency: None,
+                diagnostic: Some(diagnostic.clone()),
+                left_status: None,
+                right_status: None,
+            });
+        }
+        for diagnostic in &diagnostics.right_only {
+            differences.push(ProjectionDifference {
+                kind: ProjectionDifferenceKind::DiagnosticOnlyRight,
+                symbol: None,
+                structure: None,
+                dependency: None,
+                diagnostic: Some(diagnostic.clone()),
+                left_status: None,
+                right_status: None,
             });
         }
 
@@ -586,6 +669,7 @@ impl RepositoryModel {
             symbols,
             structure,
             dependencies,
+            diagnostics,
             differences,
         }
     }
@@ -982,6 +1066,40 @@ mod tests {
             comparison.differences[1].right_status,
             Some(DependencyStatus::Declared)
         );
+    }
+
+    #[test]
+    fn diagnostic_comparison_preserves_frontend_limitations() {
+        let diagnostic = |file: &str, line, message: &str| AnalysisDiagnostic {
+            location: Some(SourceLocation {
+                file: file.to_owned(),
+                line,
+                column: None,
+            }),
+            message: message.to_owned(),
+        };
+        let mut left = RepositoryModel::default();
+        left.add_analysis(LanguageAnalysis {
+            language: Some(LanguageId::Cpp),
+            diagnostics: vec![diagnostic("src/main.cpp", Some(3), "unsupported declaration")],
+            ..LanguageAnalysis::default()
+        });
+        let mut right = RepositoryModel::default();
+        right.add_analysis(LanguageAnalysis {
+            language: Some(LanguageId::Cpp),
+            diagnostics: vec![diagnostic("src/main.cpp", Some(8), "different parser warning")],
+            ..LanguageAnalysis::default()
+        });
+
+        let comparison = left.compare(&right);
+        assert_eq!(comparison.diagnostics.shared.len(), 0);
+        assert_eq!(comparison.diagnostics.left_only.len(), 1);
+        assert_eq!(comparison.diagnostics.right_only.len(), 1);
+        assert_eq!(comparison.differences.len(), 2);
+        assert_eq!(comparison.differences[0].kind, ProjectionDifferenceKind::DiagnosticOnlyLeft);
+        assert_eq!(comparison.differences[1].kind, ProjectionDifferenceKind::DiagnosticOnlyRight);
+        assert!(comparison.differences[0].diagnostic.is_some());
+        assert!(comparison.differences[0].symbol.is_none());
     }
 
     #[test]

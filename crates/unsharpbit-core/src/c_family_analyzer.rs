@@ -416,18 +416,19 @@ fn extract_declarations(tokens: &[Token], file: &str, analysis: &mut LanguageAna
             }
         }
 
-        if token.text == "using" && next.is_some_and(is_identifier) {
-            if tokens.get(index + 2).is_some_and(|item| item.text == "=") {
-                let name = next.unwrap_or_default();
-                analysis.symbols.push(RepositorySymbol {
-                    path: qualified_path(file, &scopes, name),
-                    name: name.to_owned(),
-                    category: SymbolCategory::Type,
-                    native_kind: "using_alias".to_owned(),
-                    location: location(file, token.line),
-                    public: None,
-                });
-            }
+        if token.text == "using"
+            && next.is_some_and(is_identifier)
+            && tokens.get(index + 2).is_some_and(|item| item.text == "=")
+        {
+            let name = next.unwrap_or_default();
+            analysis.symbols.push(RepositorySymbol {
+                path: qualified_path(file, &scopes, name),
+                name: name.to_owned(),
+                category: SymbolCategory::Type,
+                native_kind: "using_alias".to_owned(),
+                location: location(file, token.line),
+                public: None,
+            });
         }
 
         if token.text == "(" && index > 0 {
@@ -592,7 +593,7 @@ mod tests {
         let fixture = Fixture::new();
         fs::write(
             fixture.0.join("src/main.cpp"),
-            "namespace engine { class Device { public: void start(); }; }\nusing Count = unsigned int;\n",
+            "namespace engine { class Device { public: void start(); }; enum class Mode { Fast }; }\nusing Count = unsigned int;\n",
         )
         .unwrap();
 

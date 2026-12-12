@@ -1,8 +1,8 @@
 //! Small, explicit experience model for adapting action ordering.
 //!
-//! This is an empirical baseline, not a learned world model. It remembers
-//! aggregate outcomes by stable action name and uses them only to break search
-//! ties through action ordering. It does not infer causality or context.
+//! This is an empirical baseline, not a learned world model. It supports both
+//! context-free action aggregates and exact observed-fact-set aggregates. The
+//! contextual path does not generalize between states or infer causality.
 
 use std::collections::BTreeMap;
 

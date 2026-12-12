@@ -6,7 +6,7 @@
 use crate::{
     repository::RepositoryAdapter,
     repository_model::{
-        AnalysisDiagnostic, LanguageAnalysis, LanguageAnalyzer, LanguageId, ModuleResolutionStatus,
+        AnalysisDiagnostic, LanguageAnalysis, LanguageId, ModuleResolutionStatus,
         RepositoryModelError, RepositoryModule, RepositorySymbol, SourceLocation, SymbolCategory,
     },
 };

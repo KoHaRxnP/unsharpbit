@@ -465,7 +465,10 @@ fn resolve_imports(index: &mut RepositoryIndex) {
                     .source_file
                     .clone(),
                 ImportResolution::LocalModule => {
-                    let module = index.modules.iter().find(|module| module.path == *target_path)?;
+                    let module = index
+                        .modules
+                        .iter()
+                        .find(|module| module.path == *target_path)?;
                     module
                         .resolved_file
                         .clone()
@@ -907,8 +910,7 @@ mod tests {
                 && edge.target_file == "src/lib.rs"
         }));
         assert!(first.import_edges.iter().any(|edge| {
-            edge.imported_path == "crate::nested::State"
-                && edge.target_path == "nested::State"
+            edge.imported_path == "crate::nested::State" && edge.target_path == "nested::State"
         }));
         assert!(first.resolved_imports.iter().any(|item| {
             item.path == "crate::missing::Thing" && item.resolution == ImportResolution::Unresolved

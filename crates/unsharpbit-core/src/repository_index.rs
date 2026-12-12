@@ -252,11 +252,23 @@ fn resolve_module_files(index: &mut RepositoryIndex, entries: &[crate::repositor
         let source = Path::new(&module.source_file);
         let parent = source.parent().unwrap_or_else(|| Path::new(""));
         let source_name = source.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        let base = if source_name == "lib.rs" || source_name == "main.rs" || source_name == "mod.rs" {
+        let file_module = file_module_path(&module.source_file).join("::");
+        let mut base = if source_name == "lib.rs" || source_name == "main.rs" || source_name == "mod.rs" {
             parent.to_path_buf()
         } else {
             parent.join(source.file_stem().unwrap_or_default())
         };
+        let parent_module = module.path.rsplit_once("::").map(|(parent, _)| parent).unwrap_or("");
+        let inline_suffix = if file_module.is_empty() {
+            parent_module
+        } else {
+            parent_module.strip_prefix(&file_module)
+                .and_then(|suffix| suffix.strip_prefix("::"))
+                .unwrap_or("")
+        };
+        for component in inline_suffix.split("::").filter(|part| !part.is_empty()) {
+            base.push(component);
+        }
         let name = module.path.rsplit("::").next().unwrap_or(&module.path);
 
         let candidates = [base.join(format!("{name}.rs")), base.join(name).join("mod.rs")];

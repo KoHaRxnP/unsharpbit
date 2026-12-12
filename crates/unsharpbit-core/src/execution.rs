@@ -728,10 +728,18 @@ mod tests {
         ];
         let mut experience = crate::experience::ExperienceModel::new();
         experience
-            .record("unreliable", crate::experience::ActionOutcome::Failed)
+            .record_in_context(
+                "unreliable",
+                std::iter::empty::<String>(),
+                crate::experience::ActionOutcome::Failed,
+            )
             .unwrap();
         experience
-            .record("reliable", crate::experience::ActionOutcome::Succeeded)
+            .record_in_context(
+                "reliable",
+                std::iter::empty::<String>(),
+                crate::experience::ActionOutcome::Succeeded,
+            )
             .unwrap();
         let mut knowledge = KnowledgeBase::new();
 
@@ -752,7 +760,7 @@ mod tests {
         assert_eq!(steps, 1);
         assert_eq!(receipts[0].action_name, "reliable");
         assert_eq!(
-            experience.experience("reliable"),
+            experience.experience_in_context("reliable", std::iter::empty::<String>()),
             Some(&crate::experience::ActionExperience {
                 attempts: 2,
                 successes: 2,

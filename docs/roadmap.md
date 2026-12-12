@@ -361,6 +361,8 @@ The shared model is a navigational projection, not a universal compiler IR or a 
 
 This is not yet a general learning system. The model is in-memory, context-free, and sensitive to action naming; it does not infer causal effects, update transition predictions, learn new representations, or establish that an action will succeed in a new context. The empirical fraction is a ranking heuristic, not a calibrated probability. The experiment is intended to create a measurable baseline before adding more sophisticated adaptation.
 
+A controlled held-out transfer benchmark now compares fixed ordering, global action-name aggregation, and exact-context ranking (`docs/experiments/experience-transfer.md`). Its synthetic counterexample shows why global outcomes must not be transferred across states without an explicit generalization model; exact matching avoids that error but has no evidence for unseen contexts. This is a limitation test, not evidence of successful generalization.
+
 
 Work:
 - Record prediction-versus-observation discrepancies.

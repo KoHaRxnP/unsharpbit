@@ -66,7 +66,7 @@ A missing target is not evidence that no dependency exists. A manifest declarati
 
 ## Current implementation status
 
-Rust and an initial C/C++ frontend are implemented. Rust projects the existing Rust syntax index, including symbols, module declarations, imports, Cargo dependency declarations, and diagnostics. The C/C++ frontend performs conservative lexical extraction of common type/function declarations, namespaces, macros, and preprocessor includes. It can discover `compile_commands.json` files within the bounded repository snapshot and read them as untrusted metadata and uses repository-local `-I`, `-iquote`, and `-isystem` paths to improve include resolution. It also extracts compiler identity, language mode, standard, target, and macro define/undefine flags in the public compilation-database model. It never executes the recorded command.
+Rust and initial C/C++ frontends are implemented. Rust projects the existing Rust syntax index, including symbols, module declarations, imports, Cargo dependency declarations, and diagnostics. The C/C++ lexical frontend extracts common declarations, namespaces, macros, and preprocessor includes. It discovers `compile_commands.json` files within the bounded repository snapshot and reads them as untrusted metadata; repository-local `-I`, `-iquote`, and `-isystem` paths improve include resolution. Compiler identity, language mode, standard, target, and macro define/undefine flags are retained as metadata. A separate `ClangAstAnalyzer` imports explicitly selected, pre-generated Clang JSON AST files into the shared model. Each AST artifact is paired with its source translation unit. Neither frontend executes compiler commands or invokes Clang.
 
 The following remain intended targets without analyzer implementations:
 
@@ -97,8 +97,14 @@ The common model should only grow when a real cross-language task demonstrates t
 
 ## C and C++ frontend limitations
 
-The first C/C++ implementation is deliberately lexical and conservative. It does not invoke Clang, a compiler, a build system, or preprocessor execution. It does not evaluate conditional compilation, expand macros, resolve templates or overloads, perform name/type lookup, interpret compilation databases, or model generated headers. Declaration extraction is heuristic; its output is navigation evidence, not a compiler-validated symbol table.
+The lexical C/C++ frontend is deliberately conservative. It does not evaluate conditional compilation, expand macros, resolve templates or overloads, perform name/type lookup, or model generated headers. Declaration extraction is heuristic; its output is navigation evidence, not a compiler-validated symbol table.
 
-Quoted includes are resolved only when the normalized path exists among the adapter's scanned regular files. System-style includes are recorded as declared external dependencies. A quoted include that is not found is unresolved, not proof that the include is invalid. Header extensions are inherently ambiguous; the current extension routing treats `.h` as C by default, while `.hpp` and related extensions route to C++.
+The compilation-database reader accepts standard JSON arrays with either `arguments` or a conservatively tokenized `command` string. It extracts common compiler options but does not implement shell expansion, response files, or every compiler-specific option grammar. It never executes recorded commands. Include resolution uses repository-local paths from the compilation database and the source file's directory. External include directories are not read; unresolved or ambiguous relationships remain explicit.
 
-The next C/C++ improvements should be driven by concrete repository tasks. In particular, compiler-backed AST ingestion should be considered only behind an explicit, bounded, permission-aware adapter and must not silently execute project-controlled build steps.
+### Pre-generated Clang AST ingestion
+
+`ClangAstAnalyzer` imports AST JSON snapshots that callers explicitly select through `ClangAstInput` pairs (source translation unit and AST artifact). The AST artifact must be readable through the bounded `RepositoryAdapter`; the importer does not invoke Clang, a compiler, a build system, or a shell. It projects namespaces, common function and type declarations, variables, and constants while retaining Clang node kinds in `native_kind`.
+
+This is an optional ingestion boundary, not automatic compiler integration. AST generation and its permissions remain the caller's responsibility. The importer currently does not preserve full type graphs, overload resolution, template semantics, macro provenance, access-control semantics, include graphs, diagnostics from the compiler, or a verified mapping from AST nodes to source declarations. Nodes without an explicit in-repository source location use the explicitly supplied translation-unit path as a fallback. Traversal is bounded by node and depth budgets; AST files are also subject to the repository adapter's file-size limit. Imported symbols are navigational evidence, not a proof that the Rust/C++ semantics have been fully modeled.
+
+The ordinary lexical frontend remains available when no AST artifact is supplied. Compiler-backed AST data should only be trusted according to the provenance and generation process supplied by the caller.

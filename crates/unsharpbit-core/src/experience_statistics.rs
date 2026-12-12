@@ -41,10 +41,7 @@ impl FeatureRateEstimate {
         let z_squared = z * z;
         let denominator = 1.0 + z_squared / n;
         let center = (p + z_squared / (2.0 * n)) / denominator;
-        let margin = z * ((p * (1.0 - p) / n
-            + z_squared / (4.0 * n * n))
-            .sqrt())
-            / denominator;
+        let margin = z * ((p * (1.0 - p) / n + z_squared / (4.0 * n * n)).sqrt()) / denominator;
 
         Some(Self {
             successes: experience.successes,

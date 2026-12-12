@@ -423,7 +423,8 @@ where
             });
         }
 
-        let ordered_actions = experience.order_actions_in_context(actions, observed_context.clone());
+        let ordered_actions =
+            experience.order_actions_in_context(actions, observed_context.clone());
         let search = crate::breadth_first_search(&observed_state, goal, &ordered_actions, limits)
             .map_err(RunError::Search)?;
         let plan = match search {

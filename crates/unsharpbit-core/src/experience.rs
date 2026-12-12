@@ -133,16 +133,42 @@ impl ExperienceModel {
         if action_name.trim().is_empty() {
             return Err(ExperienceError::EmptyActionName);
         }
-        let context: Vec<String> = observed_facts.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let context: Vec<String> = observed_facts
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let key = (action_name, context);
-        let current = self.contextual_actions.get(&key).copied().unwrap_or_default();
-        let attempts = current.attempts.checked_add(1).ok_or(ExperienceError::CounterOverflow)?;
+        let current = self
+            .contextual_actions
+            .get(&key)
+            .copied()
+            .unwrap_or_default();
+        let attempts = current
+            .attempts
+            .checked_add(1)
+            .ok_or(ExperienceError::CounterOverflow)?;
         let mut next = current;
         next.attempts = attempts;
         match outcome {
-            ActionOutcome::Succeeded => next.successes = next.successes.checked_add(1).ok_or(ExperienceError::CounterOverflow)?,
-            ActionOutcome::Failed => next.failures = next.failures.checked_add(1).ok_or(ExperienceError::CounterOverflow)?,
-            ActionOutcome::Inconclusive => next.inconclusive = next.inconclusive.checked_add(1).ok_or(ExperienceError::CounterOverflow)?,
+            ActionOutcome::Succeeded => {
+                next.successes = next
+                    .successes
+                    .checked_add(1)
+                    .ok_or(ExperienceError::CounterOverflow)?
+            }
+            ActionOutcome::Failed => {
+                next.failures = next
+                    .failures
+                    .checked_add(1)
+                    .ok_or(ExperienceError::CounterOverflow)?
+            }
+            ActionOutcome::Inconclusive => {
+                next.inconclusive = next
+                    .inconclusive
+                    .checked_add(1)
+                    .ok_or(ExperienceError::CounterOverflow)?
+            }
         }
         self.contextual_actions.insert(key, next);
         Ok(())
@@ -154,8 +180,13 @@ impl ExperienceModel {
         action_name: &str,
         observed_facts: impl IntoIterator<Item = String>,
     ) -> Option<&ActionExperience> {
-        let context: Vec<String> = observed_facts.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-        self.contextual_actions.get(&(action_name.to_owned(), context))
+        let context: Vec<String> = observed_facts
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        self.contextual_actions
+            .get(&(action_name.to_owned(), context))
     }
 
     /// Rank actions using experience from this exact observed-state context.
@@ -166,11 +197,23 @@ impl ExperienceModel {
         actions: &[Action],
         observed_facts: impl IntoIterator<Item = String> + Clone,
     ) -> Vec<Action> {
-        let context: Vec<String> = observed_facts.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let context: Vec<String> = observed_facts
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let mut indexed: Vec<_> = actions.iter().enumerate().collect();
         indexed.sort_by(|(li, left), (ri, right)| {
-            let left_stats = self.contextual_actions.get(&(left.name.clone(), context.clone())).copied().unwrap_or_default();
-            let right_stats = self.contextual_actions.get(&(right.name.clone(), context.clone())).copied().unwrap_or_default();
+            let left_stats = self
+                .contextual_actions
+                .get(&(left.name.clone(), context.clone()))
+                .copied()
+                .unwrap_or_default();
+            let right_stats = self
+                .contextual_actions
+                .get(&(right.name.clone(), context.clone()))
+                .copied()
+                .unwrap_or_default();
             match (left_stats.attempts, right_stats.attempts) {
                 (0, 0) => li.cmp(ri),
                 (0, _) => std::cmp::Ordering::Less,
@@ -182,7 +225,10 @@ impl ExperienceModel {
                 }
             }
         });
-        indexed.into_iter().map(|(_, action)| action.clone()).collect()
+        indexed
+            .into_iter()
+            .map(|(_, action)| action.clone())
+            .collect()
     }
 
     /// Return a stable, experience-guided ordering of candidate actions.
@@ -335,14 +381,21 @@ mod tests {
     fn contextual_experience_does_not_leak_between_observed_states() {
         let actions = [action("deploy", "done"), action("fallback", "done")];
         let mut model = ExperienceModel::new();
-        model.record_in_context("deploy", ["healthy".to_owned()], ActionOutcome::Failed).unwrap();
-        model.record_in_context("fallback", ["healthy".to_owned()], ActionOutcome::Succeeded).unwrap();
+        model
+            .record_in_context("deploy", ["healthy".to_owned()], ActionOutcome::Failed)
+            .unwrap();
+        model
+            .record_in_context("fallback", ["healthy".to_owned()], ActionOutcome::Succeeded)
+            .unwrap();
 
         let healthy = model.order_actions_in_context(&actions, ["healthy".to_owned()]);
         assert_eq!(healthy[0].name, "fallback");
         let degraded = model.order_actions_in_context(&actions, ["degraded".to_owned()]);
         assert_eq!(degraded[0].name, "deploy");
-        assert_eq!(model.experience_in_context("deploy", ["degraded".to_owned()]), None);
+        assert_eq!(
+            model.experience_in_context("deploy", ["degraded".to_owned()]),
+            None
+        );
     }
 
     #[test]

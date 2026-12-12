@@ -6,7 +6,8 @@
 
 use crate::repository::RepositoryAdapter;
 use crate::repository_index::{
-    ImportResolution, ModuleResolution, RepositoryIndex, RepositoryIndexError, SymbolKind as RustSymbolKind,
+    ImportResolution, ModuleResolution, RepositoryIndex, RepositoryIndexError,
+    SymbolKind as RustSymbolKind,
 };
 
 /// A language understood by a repository analyzer.
@@ -161,7 +162,8 @@ pub struct RepositoryModel {
 impl RepositoryModel {
     pub fn add_analysis(&mut self, analysis: LanguageAnalysis) {
         self.analyses.push(analysis);
-        self.analyses.sort_by(|left, right| left.language.cmp(&right.language));
+        self.analyses
+            .sort_by(|left, right| left.language.cmp(&right.language));
     }
 
     pub fn symbols(&self) -> impl Iterator<Item = &RepositorySymbol> {
@@ -232,9 +234,9 @@ fn project_rust_index(index: RepositoryIndex) -> LanguageAnalysis {
             name: symbol.name,
             category: match symbol.kind {
                 RustSymbolKind::Function | RustSymbolKind::Method => SymbolCategory::Function,
-                RustSymbolKind::Struct
-                | RustSymbolKind::Enum
-                | RustSymbolKind::TypeAlias => SymbolCategory::Type,
+                RustSymbolKind::Struct | RustSymbolKind::Enum | RustSymbolKind::TypeAlias => {
+                    SymbolCategory::Type
+                }
                 RustSymbolKind::Trait => SymbolCategory::Interface,
                 RustSymbolKind::Module => SymbolCategory::Module,
                 RustSymbolKind::Constant => SymbolCategory::Constant,
@@ -355,11 +357,14 @@ fn project_rust_index(index: RepositoryIndex) -> LanguageAnalysis {
         })
         .collect();
 
-    analysis.symbols.sort_by(|left, right| left.path.cmp(&right.path));
-    analysis.modules.sort_by(|left, right| left.path.cmp(&right.path));
+    analysis
+        .symbols
+        .sort_by(|left, right| left.path.cmp(&right.path));
+    analysis
+        .modules
+        .sort_by(|left, right| left.path.cmp(&right.path));
     analysis.dependencies.sort_by(|left, right| {
-        (&left.kind, &left.source, &left.target)
-            .cmp(&(&right.kind, &right.source, &right.target))
+        (&left.kind, &left.source, &left.target).cmp(&(&right.kind, &right.source, &right.target))
     });
     analysis
 }
@@ -372,8 +377,14 @@ mod tests {
     fn detects_supported_source_extensions_without_guessing_unknown_files() {
         assert_eq!(LanguageId::from_path("src/lib.rs"), Some(LanguageId::Rust));
         assert_eq!(LanguageId::from_path("src/main.cpp"), Some(LanguageId::Cpp));
-        assert_eq!(LanguageId::from_path("src/app.tsx"), Some(LanguageId::TypeScript));
-        assert_eq!(LanguageId::from_path("src/main.py"), Some(LanguageId::Python));
+        assert_eq!(
+            LanguageId::from_path("src/app.tsx"),
+            Some(LanguageId::TypeScript)
+        );
+        assert_eq!(
+            LanguageId::from_path("src/main.py"),
+            Some(LanguageId::Python)
+        );
         assert_eq!(LanguageId::from_path("README.md"), None);
     }
 

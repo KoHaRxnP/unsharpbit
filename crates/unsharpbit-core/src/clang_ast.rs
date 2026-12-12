@@ -493,6 +493,12 @@ mod tests {
         }));
         assert_eq!(comparison.left_only.len(), 1);
         assert!(comparison.right_only.is_empty());
+
+        let structures = lexical_model.compare_structure(&ast_model);
+        assert_eq!(structures.shared.len(), 1);
+        assert_eq!(structures.shared[0].path, "engine");
+        assert!(structures.left_only.is_empty());
+        assert!(structures.right_only.is_empty());
     }
 
     #[test]

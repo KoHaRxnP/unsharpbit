@@ -1,0 +1,397 @@
+//! Language-neutral repository analysis model and analyzer boundary.
+//!
+//! Language frontends retain their native syntax details while projecting
+//! navigational facts into this shared model. The model is not a compiler IR:
+//! unresolved and ambiguous relationships remain explicit.
+
+use crate::repository::RepositoryAdapter;
+use crate::repository_index::{
+    ImportResolution, ModuleResolution, RepositoryIndex, RepositoryIndexError, SymbolKind as RustSymbolKind,
+};
+
+/// A language understood by a repository analyzer.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum LanguageId {
+    Rust,
+    C,
+    Cpp,
+    Python,
+    JavaScript,
+    TypeScript,
+    Java,
+    CSharp,
+    Go,
+    Lean4,
+    Other(String),
+}
+
+impl LanguageId {
+    /// Infer a likely language from a source-file extension.
+    ///
+    /// This is only a routing hint; build configuration and file contents may
+    /// provide stronger evidence.
+    pub fn from_path(path: &str) -> Option<Self> {
+        let extension = std::path::Path::new(path)
+            .extension()?
+            .to_str()?
+            .to_ascii_lowercase();
+        Some(match extension.as_str() {
+            "rs" => Self::Rust,
+            "c" | "h" => Self::C,
+            "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => Self::Cpp,
+            "py" | "pyi" => Self::Python,
+            "js" | "jsx" | "mjs" | "cjs" => Self::JavaScript,
+            "ts" | "tsx" | "mts" | "cts" => Self::TypeScript,
+            "java" => Self::Java,
+            "cs" => Self::CSharp,
+            "go" => Self::Go,
+            "lean" => Self::Lean4,
+            _ => return None,
+        })
+    }
+}
+
+/// A source position. Line and column are one-based when supplied.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceLocation {
+    pub file: String,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+}
+
+/// Stable, language-neutral symbol categories.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SymbolCategory {
+    Function,
+    Type,
+    Interface,
+    Module,
+    Constant,
+    Variable,
+    Macro,
+    Other,
+}
+
+/// A symbol projected from a language frontend.
+///
+/// `native_kind` preserves the frontend's original category (for example,
+/// Rust's `trait` or C++'s `class`) instead of forcing lossy equivalence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositorySymbol {
+    pub path: String,
+    pub name: String,
+    pub category: SymbolCategory,
+    pub native_kind: String,
+    pub location: SourceLocation,
+    pub public: Option<bool>,
+}
+
+/// A module, namespace, package, or equivalent source container.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryModule {
+    pub path: String,
+    pub location: SourceLocation,
+    pub resolved_file: Option<String>,
+    pub resolution: ModuleResolutionStatus,
+    pub native_kind: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModuleResolutionStatus {
+    Inline,
+    Resolved,
+    Missing,
+    Ambiguous,
+    NotApplicable,
+}
+
+/// The broad relationship represented by a dependency edge.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DependencyKind {
+    Module,
+    Import,
+    Package,
+    Other,
+}
+
+/// How strongly a dependency target was established by the frontend.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DependencyStatus {
+    Resolved,
+    Declared,
+    Unresolved,
+    Ambiguous,
+}
+
+/// A source-level or manifest-level dependency hint.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryDependency {
+    pub kind: DependencyKind,
+    pub status: DependencyStatus,
+    pub source: String,
+    pub target: Option<String>,
+    pub location: Option<SourceLocation>,
+    pub native_kind: Option<String>,
+}
+
+/// A diagnostic emitted by an analyzer. It is not, by itself, proof that the
+/// repository or source file is invalid.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AnalysisDiagnostic {
+    pub location: Option<SourceLocation>,
+    pub message: String,
+}
+
+/// Results from one language frontend.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LanguageAnalysis {
+    pub language: Option<LanguageId>,
+    pub symbols: Vec<RepositorySymbol>,
+    pub modules: Vec<RepositoryModule>,
+    pub dependencies: Vec<RepositoryDependency>,
+    pub diagnostics: Vec<AnalysisDiagnostic>,
+}
+
+/// Aggregated, language-neutral repository projection.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RepositoryModel {
+    pub analyses: Vec<LanguageAnalysis>,
+}
+
+impl RepositoryModel {
+    pub fn add_analysis(&mut self, analysis: LanguageAnalysis) {
+        self.analyses.push(analysis);
+        self.analyses.sort_by(|left, right| left.language.cmp(&right.language));
+    }
+
+    pub fn symbols(&self) -> impl Iterator<Item = &RepositorySymbol> {
+        self.analyses.iter().flat_map(|analysis| &analysis.symbols)
+    }
+
+    pub fn dependencies(&self) -> impl Iterator<Item = &RepositoryDependency> {
+        self.analyses
+            .iter()
+            .flat_map(|analysis| &analysis.dependencies)
+    }
+}
+
+/// Implement this boundary for each supported language.
+///
+/// An analyzer must inspect the bounded adapter snapshot and must not execute
+/// repository-controlled build scripts or source code as part of indexing.
+pub trait LanguageAnalyzer {
+    fn language(&self) -> LanguageId;
+
+    fn analyze(
+        &self,
+        adapter: &RepositoryAdapter,
+    ) -> Result<LanguageAnalysis, RepositoryModelError>;
+}
+
+#[derive(Debug)]
+pub enum RepositoryModelError {
+    RustIndex(RepositoryIndexError),
+}
+
+impl From<RepositoryIndexError> for RepositoryModelError {
+    fn from(error: RepositoryIndexError) -> Self {
+        Self::RustIndex(error)
+    }
+}
+
+/// Initial language frontend. Its native Rust syntax index remains available
+/// through `repository_index`; this adapter provides the shared projection.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RustAnalyzer;
+
+impl LanguageAnalyzer for RustAnalyzer {
+    fn language(&self) -> LanguageId {
+        LanguageId::Rust
+    }
+
+    fn analyze(
+        &self,
+        adapter: &RepositoryAdapter,
+    ) -> Result<LanguageAnalysis, RepositoryModelError> {
+        let index = RepositoryIndex::build(adapter)?;
+        Ok(project_rust_index(index))
+    }
+}
+
+fn project_rust_index(index: RepositoryIndex) -> LanguageAnalysis {
+    let mut analysis = LanguageAnalysis {
+        language: Some(LanguageId::Rust),
+        ..LanguageAnalysis::default()
+    };
+
+    analysis.symbols = index
+        .symbols
+        .into_iter()
+        .map(|symbol| RepositorySymbol {
+            path: symbol.path,
+            name: symbol.name,
+            category: match symbol.kind {
+                RustSymbolKind::Function | RustSymbolKind::Method => SymbolCategory::Function,
+                RustSymbolKind::Struct
+                | RustSymbolKind::Enum
+                | RustSymbolKind::TypeAlias => SymbolCategory::Type,
+                RustSymbolKind::Trait => SymbolCategory::Interface,
+                RustSymbolKind::Module => SymbolCategory::Module,
+                RustSymbolKind::Constant => SymbolCategory::Constant,
+                RustSymbolKind::Static => SymbolCategory::Variable,
+                RustSymbolKind::Macro => SymbolCategory::Macro,
+            },
+            native_kind: format!("{:?}", symbol.kind),
+            location: SourceLocation {
+                file: symbol.source_file,
+                line: Some(symbol.line),
+                column: None,
+            },
+            public: Some(symbol.public),
+        })
+        .collect();
+
+    analysis.modules = index
+        .modules
+        .into_iter()
+        .map(|module| RepositoryModule {
+            path: module.path,
+            location: SourceLocation {
+                file: module.source_file,
+                line: Some(module.line),
+                column: None,
+            },
+            resolved_file: module.resolved_file,
+            resolution: match module.resolution {
+                ModuleResolution::Inline => ModuleResolutionStatus::Inline,
+                ModuleResolution::Resolved => ModuleResolutionStatus::Resolved,
+                ModuleResolution::Missing => ModuleResolutionStatus::Missing,
+                ModuleResolution::Ambiguous => ModuleResolutionStatus::Ambiguous,
+            },
+            native_kind: "rust_module".to_owned(),
+        })
+        .collect();
+
+    for edge in index.module_edges {
+        analysis.dependencies.push(RepositoryDependency {
+            kind: DependencyKind::Module,
+            status: DependencyStatus::Resolved,
+            source: edge.from_module,
+            target: Some(edge.to_module),
+            location: Some(SourceLocation {
+                file: edge.source_file,
+                line: Some(edge.line),
+                column: None,
+            }),
+            native_kind: Some("mod_declaration".to_owned()),
+        });
+    }
+
+    for import in index.resolved_imports {
+        let status = match import.resolution {
+            ImportResolution::LocalSymbol | ImportResolution::LocalModule => {
+                DependencyStatus::Resolved
+            }
+            ImportResolution::ExternalCrate => DependencyStatus::Declared,
+            ImportResolution::Unresolved => DependencyStatus::Unresolved,
+            ImportResolution::Ambiguous => DependencyStatus::Ambiguous,
+        };
+        analysis.dependencies.push(RepositoryDependency {
+            kind: DependencyKind::Import,
+            status,
+            source: import.module_path,
+            target: import.target.or(Some(import.path)),
+            location: Some(SourceLocation {
+                file: import.source_file,
+                line: Some(import.line),
+                column: None,
+            }),
+            native_kind: Some(if import.glob {
+                "rust_glob_import".to_owned()
+            } else {
+                "rust_use_import".to_owned()
+            }),
+        });
+    }
+
+    for package in index.packages {
+        for dependency in package.dependencies {
+            analysis.dependencies.push(RepositoryDependency {
+                kind: DependencyKind::Package,
+                status: DependencyStatus::Declared,
+                source: package
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| package.manifest_path.clone()),
+                target: Some(dependency.package.clone()),
+                location: Some(SourceLocation {
+                    file: package.manifest_path.clone(),
+                    line: None,
+                    column: None,
+                }),
+                native_kind: Some(format!(
+                    "cargo:{}:{}{}",
+                    dependency.kind,
+                    dependency.name,
+                    dependency
+                        .target
+                        .map(|target| format!(" on {target}"))
+                        .unwrap_or_default()
+                )),
+            });
+        }
+    }
+
+    analysis.diagnostics = index
+        .diagnostics
+        .into_iter()
+        .map(|diagnostic| AnalysisDiagnostic {
+            location: Some(SourceLocation {
+                file: diagnostic.source_file,
+                line: None,
+                column: None,
+            }),
+            message: diagnostic.message,
+        })
+        .collect();
+
+    analysis.symbols.sort_by(|left, right| left.path.cmp(&right.path));
+    analysis.modules.sort_by(|left, right| left.path.cmp(&right.path));
+    analysis.dependencies.sort_by(|left, right| {
+        (&left.kind as *const _ as usize, &left.source, &left.target)
+            .cmp(&(&right.kind as *const _ as usize, &right.source, &right.target))
+    });
+    analysis
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_supported_source_extensions_without_guessing_unknown_files() {
+        assert_eq!(LanguageId::from_path("src/lib.rs"), Some(LanguageId::Rust));
+        assert_eq!(LanguageId::from_path("src/main.cpp"), Some(LanguageId::Cpp));
+        assert_eq!(LanguageId::from_path("src/app.tsx"), Some(LanguageId::TypeScript));
+        assert_eq!(LanguageId::from_path("src/main.py"), Some(LanguageId::Python));
+        assert_eq!(LanguageId::from_path("README.md"), None);
+    }
+
+    #[test]
+    fn shared_model_keeps_native_language_information() {
+        let symbol = RepositorySymbol {
+            path: "crate::Thing".to_owned(),
+            name: "Thing".to_owned(),
+            category: SymbolCategory::Interface,
+            native_kind: "trait".to_owned(),
+            location: SourceLocation {
+                file: "src/lib.rs".to_owned(),
+                line: Some(3),
+                column: None,
+            },
+            public: Some(true),
+        };
+        assert_eq!(symbol.category, SymbolCategory::Interface);
+        assert_eq!(symbol.native_kind, "trait");
+    }
+}

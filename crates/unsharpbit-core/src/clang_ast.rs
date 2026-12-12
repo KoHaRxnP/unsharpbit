@@ -114,7 +114,7 @@ impl crate::repository_model::LanguageAnalyzer for ClangAstAnalyzer {
                 continue;
             }
             let mut budget = AstBudget {
-                remaining_nodes: 100_000,
+                remaining_nodes: 10_000,
                 max_depth: 256,
                 exhausted: false,
             };
@@ -122,6 +122,7 @@ impl crate::repository_model::LanguageAnalyzer for ClangAstAnalyzer {
                 &value,
                 ast_path,
                 &[],
+                adapter.root(),
                 &mut budget,
                 &mut analysis,
                 0,
@@ -164,6 +165,7 @@ fn walk_node(
     node: &Value,
     translation_unit: &str,
     scope: &[String],
+    repository_root: &std::path::Path,
     budget: &mut AstBudget,
     analysis: &mut LanguageAnalysis,
     depth: usize,
@@ -183,7 +185,7 @@ fn walk_node(
     }
 
     let name = object.get("name").and_then(Value::as_str).unwrap_or_default();
-    let location = node_location(node, translation_unit);
+    let location = node_location(node, translation_unit, repository_root);
     let mut child_scope = scope.to_vec();
 
     if kind == "NamespaceDecl" && !name.is_empty() {
@@ -252,7 +254,11 @@ fn qualify(scope: &[String], name: &str) -> String {
     }
 }
 
-fn node_location(node: &Value, fallback_file: &str) -> SourceLocation {
+fn node_location(
+    node: &Value,
+    fallback_file: &str,
+    repository_root: &std::path::Path,
+) -> SourceLocation {
     let location = node
         .get("loc")
         .filter(|value| !value.is_null())
@@ -269,7 +275,7 @@ fn node_location(node: &Value, fallback_file: &str) -> SourceLocation {
             .or_else(|| location.get("spellingLoc"))
             .unwrap_or(location);
         if let Some(candidate) = effective.get("file").and_then(Value::as_str) {
-            if let Some(relative) = repository_relative_path(candidate) {
+            if let Some(relative) = repository_relative_path(candidate, repository_root) {
                 file = relative;
             }
         }
@@ -289,13 +295,18 @@ fn node_location(node: &Value, fallback_file: &str) -> SourceLocation {
     }
 }
 
-fn repository_relative_path(path: &str) -> Option<String> {
+fn repository_relative_path(
+    path: &str,
+    repository_root: &std::path::Path,
+) -> Option<String> {
     let path = std::path::Path::new(path);
-    if path.is_absolute() {
-        return None;
-    }
+    let relative = if path.is_absolute() {
+        path.strip_prefix(repository_root).ok()?
+    } else {
+        path
+    };
     let mut parts = Vec::new();
-    for component in path.components() {
+    for component in relative.components() {
         match component {
             std::path::Component::Normal(part) => {
                 parts.push(part.to_string_lossy().into_owned())
@@ -402,7 +413,7 @@ mod tests {
     fn traversal_budget_is_reported() {
         let fixture = Fixture::new();
         let mut inner = String::new();
-        for index in 0..100_010 {
+        for index in 0..10_010 {
             if index != 0 {
                 inner.push(',');
             }

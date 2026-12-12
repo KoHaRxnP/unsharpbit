@@ -79,8 +79,8 @@ fn analyze_c_family(
         analysis.diagnostics.push(AnalysisDiagnostic {
             location: Some(location("compile_commands.json", 1)),
             message: format!(
-                "compilation database entry {:?}: {}",
-                diagnostic.entry, diagnostic.message
+                "compilation database {:?} entry {:?}: {}",
+                diagnostic.database_path, diagnostic.entry, diagnostic.message
             ),
         });
     }

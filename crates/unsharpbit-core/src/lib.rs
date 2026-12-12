@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+pub mod c_family_analyzer;
 pub mod cost;
 pub mod execution;
 pub mod knowledge;

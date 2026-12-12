@@ -56,10 +56,12 @@ fn analyze_c_family(
     adapter: &RepositoryAdapter,
     language: LanguageId,
 ) -> Result<LanguageAnalysis, RepositoryModelError> {
-    let snapshot = adapter.inspect().map_err(|error| RepositoryModelError::Frontend {
-        language: language.clone(),
-        message: format!("repository snapshot failed: {error:?}"),
-    })?;
+    let snapshot = adapter
+        .inspect()
+        .map_err(|error| RepositoryModelError::Frontend {
+            language: language.clone(),
+            message: format!("repository snapshot failed: {error:?}"),
+        })?;
     let files: BTreeSet<String> = snapshot
         .entries
         .iter()
@@ -100,11 +102,13 @@ fn analyze_c_family(
         extract_declarations(&tokens, path, &mut analysis);
     }
 
-    analysis.symbols.sort_by(|a, b| (&a.path, &a.name).cmp(&(&b.path, &b.name)));
+    analysis
+        .symbols
+        .sort_by(|a, b| (&a.path, &a.name).cmp(&(&b.path, &b.name)));
     analysis.modules.sort_by(|a, b| a.path.cmp(&b.path));
-    analysis.dependencies.sort_by(|a, b| {
-        (&a.kind, &a.source, &a.target).cmp(&(&b.kind, &b.source, &b.target))
-    });
+    analysis
+        .dependencies
+        .sort_by(|a, b| (&a.kind, &a.source, &a.target).cmp(&(&b.kind, &b.source, &b.target)));
     analysis.diagnostics.sort_by(|a, b| {
         let left = a.location.as_ref().map(|loc| (&loc.file, loc.line));
         let right = b.location.as_ref().map(|loc| (&loc.file, loc.line));
@@ -241,7 +245,14 @@ fn tokenize(source: &str) -> Vec<Token> {
             index += 1;
             continue;
         }
-        if byte == b'#' && (index == 0 || bytes[..index].iter().rev().take_while(|b| **b != b'\n').all(u8::is_ascii_whitespace)) {
+        if byte == b'#'
+            && (index == 0
+                || bytes[..index]
+                    .iter()
+                    .rev()
+                    .take_while(|b| **b != b'\n')
+                    .all(u8::is_ascii_whitespace))
+        {
             while index < bytes.len() && bytes[index] != b'\n' {
                 index += 1;
             }
@@ -280,13 +291,18 @@ fn tokenize(source: &str) -> Vec<Token> {
                     index += 1;
                 }
             }
-            tokens.push(Token { text: "<literal>".to_owned(), line });
+            tokens.push(Token {
+                text: "<literal>".to_owned(),
+                line,
+            });
             continue;
         }
         if byte.is_ascii_alphabetic() || byte == b'_' {
             let start = index;
             index += 1;
-            while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_') {
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
                 index += 1;
             }
             tokens.push(Token {
@@ -298,7 +314,10 @@ fn tokenize(source: &str) -> Vec<Token> {
         let start = index;
         index += 1;
         let punctuation = String::from_utf8_lossy(&bytes[start..index]).into_owned();
-        tokens.push(Token { text: punctuation, line });
+        tokens.push(Token {
+            text: punctuation,
+            line,
+        });
     }
     tokens
 }
@@ -423,22 +442,36 @@ fn looks_like_function_declaration(tokens: &[Token], open_paren: usize) -> bool 
     if depth != 0 {
         return false;
     }
-    tokens
-        .get(cursor)
-        .is_some_and(|token| matches!(token.text.as_str(), "{" | ";" | "const" | "noexcept" | "override" | "final" | "->" | "="))
+    tokens.get(cursor).is_some_and(|token| {
+        matches!(
+            token.text.as_str(),
+            "{" | ";" | "const" | "noexcept" | "override" | "final" | "->" | "="
+        )
+    })
 }
 
 fn is_identifier(value: &str) -> bool {
     let mut chars = value.chars();
-    chars.next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+    chars
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 fn is_control_or_operator(value: &str) -> bool {
     matches!(
         value,
-        "if" | "for" | "while" | "switch" | "catch" | "sizeof" | "alignof" | "return"
-            | "new" | "delete" | "decltype" | "static_assert"
+        "if" | "for"
+            | "while"
+            | "switch"
+            | "catch"
+            | "sizeof"
+            | "alignof"
+            | "return"
+            | "new"
+            | "delete"
+            | "decltype"
+            | "static_assert"
     )
 }
 
@@ -494,11 +527,30 @@ mod tests {
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
         let result = CAnalyzer.analyze(&adapter).unwrap();
 
-        assert!(result.symbols.iter().any(|symbol| symbol.name == "Device" && symbol.native_kind == "struct"));
-        assert!(result.symbols.iter().any(|symbol| symbol.name == "run" && symbol.category == SymbolCategory::Function));
-        assert!(result.symbols.iter().any(|symbol| symbol.name == "LIMIT" && symbol.category == SymbolCategory::Macro));
-        assert!(result.dependencies.iter().any(|dependency| dependency.target.as_deref() == Some("include/api.h") && dependency.status == DependencyStatus::Resolved));
-        assert!(result.dependencies.iter().any(|dependency| dependency.target.as_deref() == Some("stdio.h") && dependency.status == DependencyStatus::Declared));
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "Device" && symbol.native_kind == "struct"));
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "run" && symbol.category == SymbolCategory::Function));
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "LIMIT" && symbol.category == SymbolCategory::Macro));
+        assert!(result
+            .dependencies
+            .iter()
+            .any(
+                |dependency| dependency.target.as_deref() == Some("include/api.h")
+                    && dependency.status == DependencyStatus::Resolved
+            ));
+        assert!(result
+            .dependencies
+            .iter()
+            .any(|dependency| dependency.target.as_deref() == Some("stdio.h")
+                && dependency.status == DependencyStatus::Declared));
     }
 
     #[test]
@@ -513,15 +565,27 @@ mod tests {
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
         let result = CppAnalyzer.analyze(&adapter).unwrap();
 
-        assert!(result.symbols.iter().any(|symbol| symbol.name == "engine" && symbol.category == SymbolCategory::Module));
-        assert!(result.symbols.iter().any(|symbol| symbol.name == "Device" && symbol.native_kind == "class"));
-        assert!(result.symbols.iter().any(|symbol| symbol.name == "Count" && symbol.native_kind == "using_alias"));
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "engine" && symbol.category == SymbolCategory::Module));
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "Device" && symbol.native_kind == "class"));
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "Count" && symbol.native_kind == "using_alias"));
     }
 
     #[test]
     fn tokenizer_ignores_declaration_like_text_in_comments_and_literals() {
-        let tokens = tokenize("// struct Fake {}\nconst char *text = \"class Ghost\";\nstruct Real {};\n");
-        assert!(!tokens.iter().any(|token| token.text == "Fake" || token.text == "Ghost"));
+        let tokens =
+            tokenize("// struct Fake {}\nconst char *text = \"class Ghost\";\nstruct Real {};\n");
+        assert!(!tokens
+            .iter()
+            .any(|token| token.text == "Fake" || token.text == "Ghost"));
         assert!(tokens.iter().any(|token| token.text == "Real"));
     }
 }

@@ -166,19 +166,21 @@ impl RepositoryModel {
     /// Extension-based selection is intentionally heuristic. In particular,
     /// `.h` files are routed to C by default; projects needing a different
     /// interpretation should select frontends explicitly.
-    pub fn analyze_detected(
-        adapter: &RepositoryAdapter,
-    ) -> Result<Self, RepositoryModelError> {
-        let snapshot = adapter.inspect().map_err(|error| RepositoryModelError::Frontend {
-            language: LanguageId::Other("repository".to_owned()),
-            message: format!("repository snapshot failed: {error:?}"),
-        })?;
+    pub fn analyze_detected(adapter: &RepositoryAdapter) -> Result<Self, RepositoryModelError> {
+        let snapshot = adapter
+            .inspect()
+            .map_err(|error| RepositoryModelError::Frontend {
+                language: LanguageId::Other("repository".to_owned()),
+                message: format!("repository snapshot failed: {error:?}"),
+            })?;
         let mut has_rust = false;
         let mut has_c = false;
         let mut has_cpp = false;
-        for entry in snapshot.entries.iter().filter(|entry| {
-            entry.kind == crate::repository::RepositoryEntryKind::File
-        }) {
+        for entry in snapshot
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == crate::repository::RepositoryEntryKind::File)
+        {
             match LanguageId::from_path(&entry.path) {
                 Some(LanguageId::Rust) => has_rust = true,
                 Some(LanguageId::C) => has_c = true,
@@ -519,13 +521,21 @@ mod tests {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/lib.rs"), "pub struct RustType;\n").unwrap();
         fs::write(root.join("src/main.c"), "int c_entry(void);\n").unwrap();
-        fs::write(root.join("src/engine.cpp"), "namespace engine { class Device {}; }\n").unwrap();
+        fs::write(
+            root.join("src/engine.cpp"),
+            "namespace engine { class Device {}; }\n",
+        )
+        .unwrap();
 
         let adapter = RepositoryAdapter::open(&root).unwrap();
         let model = RepositoryModel::analyze_detected(&adapter).unwrap();
 
         assert_eq!(
-            model.analyses.iter().filter_map(|analysis| analysis.language.clone()).collect::<Vec<_>>(),
+            model
+                .analyses
+                .iter()
+                .filter_map(|analysis| analysis.language.clone())
+                .collect::<Vec<_>>(),
             [LanguageId::Rust, LanguageId::C, LanguageId::Cpp]
         );
         assert!(model.symbols().any(|symbol| symbol.name == "RustType"));

@@ -6,8 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::State;
-
 use crate::execution::{ExecutionReceipt, ExecutionStatus};
 use crate::Action;
 

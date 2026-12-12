@@ -386,9 +386,7 @@ fn resolve_imports(index: &mut RepositoryIndex) {
             let symbol_matches: Vec<_> = index
                 .symbols
                 .iter()
-                .filter(|symbol| {
-                    symbol.kind != SymbolKind::Module && symbol.path == local_path
-                })
+                .filter(|symbol| symbol.kind != SymbolKind::Module && symbol.path == local_path)
                 .collect();
             let module_matches: Vec<_> = index
                 .modules

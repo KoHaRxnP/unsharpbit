@@ -1148,7 +1148,7 @@ mod tests {
         .unwrap();
         fs::write(
             temp.0.join("src/lib.rs"),
-            "#[path = \"implementation/custom.rs\"] mod chosen;\\nmod inline { #[path = \"nested_impl.rs\"] mod nested; }",
+            "#[path = \"implementation/custom.rs\"] mod chosen;\nmod inline { #[path = \"nested_impl.rs\"] mod nested; }",
         )
         .unwrap();
         fs::create_dir_all(temp.0.join("src/implementation")).unwrap();

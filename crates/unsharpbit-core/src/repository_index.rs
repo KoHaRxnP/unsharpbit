@@ -659,10 +659,10 @@ mod tests {
         fs::create_dir_all(temp.0.join("src/absent")).unwrap();
         fs::write(
             temp.0.join("src/lib.rs"),
-            "mod child;\\nmod absent;\\nmod inline { mod nested; }",
+            "mod child;\nmod absent;\nmod inline { mod nested; }",
         )
         .unwrap();
-        fs::write(temp.0.join("src/child.rs"), "pub fn run() {}\\nmod nested;").unwrap();
+        fs::write(temp.0.join("src/child.rs"), "pub fn run() {}\nmod nested;").unwrap();
         fs::write(temp.0.join("src/child/nested.rs"), "pub struct Nested;").unwrap();
         fs::write(
             temp.0.join("src/inline/nested.rs"),

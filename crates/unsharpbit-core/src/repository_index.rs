@@ -800,7 +800,7 @@ mod tests {
         )
         .unwrap();
         fs::write(temp.0.join("src/lib.rs"),
-            "use std::fmt;\\npub use crate::nested::{State as CurrentState, *};\\nuse crate::missing::Thing;\\npub struct Widget;\\npub mod nested { use super::Widget; pub enum State { Ready } fn hidden() {} }\\nimpl Widget { pub fn render(&self) {} }\\n").unwrap();
+            "use std::fmt;\npub use crate::nested::{State as CurrentState, *};\nuse crate::missing::Thing;\npub struct Widget;\npub mod nested { use super::Widget; pub enum State { Ready } fn hidden() {} }\nimpl Widget { pub fn render(&self) {} }\n").unwrap();
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let first = RepositoryIndex::build(&adapter).unwrap();
         let second = RepositoryIndex::build(&adapter).unwrap();

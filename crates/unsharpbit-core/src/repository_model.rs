@@ -106,7 +106,7 @@ pub enum ModuleResolutionStatus {
 }
 
 /// The broad relationship represented by a dependency edge.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum DependencyKind {
     Module,
     Import,
@@ -358,8 +358,8 @@ fn project_rust_index(index: RepositoryIndex) -> LanguageAnalysis {
     analysis.symbols.sort_by(|left, right| left.path.cmp(&right.path));
     analysis.modules.sort_by(|left, right| left.path.cmp(&right.path));
     analysis.dependencies.sort_by(|left, right| {
-        (&left.kind as *const _ as usize, &left.source, &left.target)
-            .cmp(&(&right.kind as *const _ as usize, &right.source, &right.target))
+        (&left.kind, &left.source, &left.target)
+            .cmp(&(&right.kind, &right.source, &right.target))
     });
     analysis
 }

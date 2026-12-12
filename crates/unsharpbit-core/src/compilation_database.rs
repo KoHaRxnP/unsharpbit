@@ -4,7 +4,7 @@
 //! shell expansions are never evaluated, and paths outside the repository are
 //! excluded from file/include resolution.
 
-use crate::repository::RepositoryAdapter;
+use crate::repository::{RepositoryAdapter, RepositoryEntryKind};
 use serde_json::Value;
 use std::path::{Component, Path};
 
@@ -41,6 +41,7 @@ pub struct CompileCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CompileDatabaseDiagnostic {
+    pub database_path: Option<String>,
     pub entry: Option<usize>,
     pub message: String,
 }
@@ -53,63 +54,83 @@ pub struct CompilationDatabase {
 }
 
 impl CompilationDatabase {
-    /// Load the root compilation database through the bounded repository adapter.
+    /// Load every discovered `compile_commands.json` file through the bounded adapter.
+    /// Relative working directories are interpreted relative to the database's
+    /// containing directory; absolute paths must remain beneath the repository root.
     pub fn load(adapter: &RepositoryAdapter) -> Self {
-        let bytes = match adapter.read_file("compile_commands.json") {
-            Ok(bytes) => bytes,
-            Err(crate::repository::RepositoryError::Io { source, .. })
-                if source.kind() == std::io::ErrorKind::NotFound =>
-            {
-                return Self::default();
-            }
+        let snapshot = match adapter.inspect() {
+            Ok(snapshot) => snapshot,
             Err(error) => {
                 return Self {
-                    present: true,
+                    present: false,
                     commands: Vec::new(),
                     diagnostics: vec![CompileDatabaseDiagnostic {
+                        database_path: None,
                         entry: None,
-                        message: format!("could not read compile_commands.json: {error:?}"),
+                        message: format!("could not inspect repository for compilation databases: {error:?}"),
                     }],
                 };
             }
         };
-
-        let value: Value = match serde_json::from_slice(&bytes) {
-            Ok(value) => value,
-            Err(error) => {
-                return Self {
-                    present: true,
-                    commands: Vec::new(),
-                    diagnostics: vec![CompileDatabaseDiagnostic {
-                        entry: None,
-                        message: format!("invalid compilation database JSON: {error}"),
-                    }],
-                };
-            }
-        };
-
-        let Some(entries) = value.as_array() else {
-            return Self {
-                present: true,
-                commands: Vec::new(),
-                diagnostics: vec![CompileDatabaseDiagnostic {
-                    entry: None,
-                    message: "compilation database root must be a JSON array".to_owned(),
-                }],
-            };
-        };
+        let database_paths: Vec<String> = snapshot
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == RepositoryEntryKind::File)
+            .map(|entry| entry.path.clone())
+            .filter(|path| {
+                path == "compile_commands.json" || path.ends_with("/compile_commands.json")
+            })
+            .collect();
 
         let mut database = Self {
-            present: true,
+            present: !database_paths.is_empty(),
             ..Self::default()
         };
-        for (index, entry) in entries.iter().enumerate() {
-            match parse_entry(entry, adapter.root()) {
-                Ok(command) => database.commands.push(command),
-                Err(message) => database.diagnostics.push(CompileDatabaseDiagnostic {
-                    entry: Some(index),
-                    message,
-                }),
+        for database_path in database_paths {
+            let bytes = match adapter.read_file(&database_path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    database.diagnostics.push(CompileDatabaseDiagnostic {
+                        database_path: Some(database_path.clone()),
+                        entry: None,
+                        message: format!("could not read compilation database: {error:?}"),
+                    });
+                    continue;
+                }
+            };
+            let value: Value = match serde_json::from_slice(&bytes) {
+                Ok(value) => value,
+                Err(error) => {
+                    database.diagnostics.push(CompileDatabaseDiagnostic {
+                        database_path: Some(database_path.clone()),
+                        entry: None,
+                        message: format!("invalid compilation database JSON: {error}"),
+                    });
+                    continue;
+                }
+            };
+            let Some(entries) = value.as_array() else {
+                database.diagnostics.push(CompileDatabaseDiagnostic {
+                    database_path: Some(database_path.clone()),
+                    entry: None,
+                    message: "compilation database root must be a JSON array".to_owned(),
+                });
+                continue;
+            };
+            let base = Path::new(&database_path)
+                .parent()
+                .unwrap_or_else(|| Path::new(""))
+                .to_string_lossy()
+                .into_owned();
+            for (index, entry) in entries.iter().enumerate() {
+                match parse_entry(entry, adapter.root(), &base) {
+                    Ok(command) => database.commands.push(command),
+                    Err(message) => database.diagnostics.push(CompileDatabaseDiagnostic {
+                        database_path: Some(database_path.clone()),
+                        entry: Some(index),
+                        message,
+                    }),
+                }
             }
         }
         database.commands.sort_by(|left, right| {
@@ -130,7 +151,7 @@ impl CompilationDatabase {
     }
 }
 
-fn parse_entry(entry: &Value, root: &Path) -> Result<CompileCommand, String> {
+fn parse_entry(entry: &Value, root: &Path, database_directory: &str) -> Result<CompileCommand, String> {
     let object = entry
         .as_object()
         .ok_or_else(|| "entry must be a JSON object".to_owned())?;
@@ -138,7 +159,7 @@ fn parse_entry(entry: &Value, root: &Path) -> Result<CompileCommand, String> {
         .get("directory")
         .and_then(Value::as_str)
         .ok_or_else(|| "entry is missing a string directory".to_owned())?;
-    let directory = normalize_repository_path(root, "", directory)
+    let directory = normalize_repository_path(root, database_directory, directory)
         .ok_or_else(|| "working directory is outside the repository or invalid".to_owned())?;
     let file = object
         .get("file")
@@ -422,6 +443,25 @@ mod tests {
         assert_eq!(command.undefines, ["OLD"]);
         assert_eq!(command.standard.as_deref(), Some("c11"));
         assert_eq!(command.target.as_deref(), Some("x86_64-unknown-linux-gnu"));
+    }
+
+    #[test]
+    fn discovers_compilation_database_inside_build_directory() {
+        let fixture = Fixture::new();
+        fs::write(
+            fixture.0.join("build/compile_commands.json"),
+            r#"[{"directory":".","file":"../src/main.c","arguments":["clang","-I","../include","../src/main.c"]}]"#,
+        )
+        .unwrap();
+        let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
+        let database = CompilationDatabase::load(&adapter);
+
+        assert!(database.present);
+        assert!(database.diagnostics.is_empty());
+        assert_eq!(database.commands.len(), 1);
+        assert_eq!(database.commands[0].directory, "build");
+        assert_eq!(database.commands[0].file, "src/main.c");
+        assert_eq!(database.commands[0].include_paths[0].path, "include");
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod clang_ast;
 pub mod compilation_database;
 pub mod cost;
 pub mod execution;
+pub mod experience;
 pub mod knowledge;
 pub mod repository;
 pub mod repository_index;

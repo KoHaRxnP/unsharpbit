@@ -407,6 +407,46 @@ mod tests {
     }
 
     #[test]
+    fn rust_frontend_projects_existing_index_into_shared_model() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "unsharpbit-repository-model-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/lib.rs"),
+            "pub trait Engine {}\npub struct Device;\n",
+        )
+        .unwrap();
+
+        let adapter = RepositoryAdapter::open(&root).unwrap();
+        let model = RepositoryModel::analyze(&adapter, &[&RustAnalyzer]).unwrap();
+        let symbols: Vec<_> = model.symbols().collect();
+
+        assert!(symbols.iter().any(|symbol| {
+            symbol.name == "Engine"
+                && symbol.category == SymbolCategory::Interface
+                && symbol.native_kind == "Trait"
+        }));
+        assert!(symbols.iter().any(|symbol| {
+            symbol.name == "Device"
+                && symbol.category == SymbolCategory::Type
+                && symbol.native_kind == "Struct"
+        }));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn shared_model_keeps_native_language_information() {
         let symbol = RepositorySymbol {
             path: "crate::Thing".to_owned(),

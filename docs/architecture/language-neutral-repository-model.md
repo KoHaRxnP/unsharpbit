@@ -66,9 +66,9 @@ A missing target is not evidence that no dependency exists. A manifest declarati
 
 ## Current implementation status
 
-Only the Rust frontend is implemented. It projects the existing Rust syntax index, including symbols, module declarations, imports, Cargo dependency declarations, and diagnostics.
+Rust and an initial C/C++ frontend are implemented. Rust projects the existing Rust syntax index, including symbols, module declarations, imports, Cargo dependency declarations, and diagnostics. The C/C++ frontend performs conservative lexical extraction of common type/function declarations, namespaces, macros, and preprocessor includes. It resolves quoted includes only against files in the bounded repository snapshot; angle-bracket includes remain declared external dependencies.
 
-The following are intended targets, not implemented analyzers:
+The following remain intended targets without analyzer implementations:
 
 - C and C++
 - Python
@@ -93,3 +93,12 @@ A new frontend should:
 8. Document what it does not resolve (macros, conditional compilation, generated code, type resolution, package features, or equivalent language-specific behavior).
 
 The common model should only grow when a real cross-language task demonstrates that an additional concept is necessary. Language-specific data should remain in the frontend or in explicit native fields rather than being flattened into misleading universal abstractions.
+
+
+## C and C++ frontend limitations
+
+The first C/C++ implementation is deliberately lexical and conservative. It does not invoke Clang, a compiler, a build system, or preprocessor execution. It does not evaluate conditional compilation, expand macros, resolve templates or overloads, perform name/type lookup, interpret compilation databases, or model generated headers. Declaration extraction is heuristic; its output is navigation evidence, not a compiler-validated symbol table.
+
+Quoted includes are resolved only when the normalized path exists among the adapter's scanned regular files. System-style includes are recorded as declared external dependencies. A quoted include that is not found is unresolved, not proof that the include is invalid. Header extensions are inherently ambiguous; the current extension routing treats `.h` as C by default, while `.hpp` and related extensions route to C++.
+
+The next C/C++ improvements should be driven by concrete repository tasks. In particular, compiler-backed AST ingestion should be considered only behind an explicit, bounded, permission-aware adapter and must not silently execute project-controlled build steps.

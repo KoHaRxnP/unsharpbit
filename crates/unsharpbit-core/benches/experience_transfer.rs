@@ -64,7 +64,11 @@ fn main() {
     println!("policy,training_contexts,held_out_cases,selected_action,successes,success_rate");
     for (name, selected, successes) in [
         ("fixed-order", fixed_choice.name.as_str(), fixed_successes),
-        ("global-experience", global_choice.name.as_str(), global_successes),
+        (
+            "global-experience",
+            global_choice.name.as_str(),
+            global_successes,
+        ),
         ("exact-context", exact_choice.name.as_str(), exact_successes),
     ] {
         println!(

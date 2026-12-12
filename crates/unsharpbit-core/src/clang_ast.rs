@@ -469,14 +469,13 @@ mod tests {
         .unwrap();
 
         let adapter = RepositoryAdapter::open(&fixture.0).unwrap();
-        let lexical = crate::c_family_analyzer::CppAnalyzer.analyze(&adapter).unwrap();
-        let ast = ClangAstAnalyzer::new(
-            LanguageId::Cpp,
-            [("src/engine.cpp", "ast.json")],
-        )
-        .unwrap()
-        .analyze(&adapter)
-        .unwrap();
+        let lexical = crate::c_family_analyzer::CppAnalyzer
+            .analyze(&adapter)
+            .unwrap();
+        let ast = ClangAstAnalyzer::new(LanguageId::Cpp, [("src/engine.cpp", "ast.json")])
+            .unwrap()
+            .analyze(&adapter)
+            .unwrap();
         let mut lexical_model = crate::repository_model::RepositoryModel::default();
         lexical_model.add_analysis(lexical);
         let mut ast_model = crate::repository_model::RepositoryModel::default();
@@ -487,8 +486,7 @@ mod tests {
             symbol.path == "engine::Device" && symbol.category == SymbolCategory::Type
         }));
         assert!(comparison.shared.iter().any(|symbol| {
-            symbol.path == "engine::Device::start"
-                && symbol.category == SymbolCategory::Function
+            symbol.path == "engine::Device::start" && symbol.category == SymbolCategory::Function
         }));
         assert!(comparison.left_only.is_empty());
         assert!(comparison.right_only.is_empty());

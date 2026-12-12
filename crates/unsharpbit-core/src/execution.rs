@@ -395,9 +395,11 @@ where
     for step in 0..=max_steps {
         let snapshot = executor.snapshot().map_err(RunError::Snapshot)?;
         let mut observed_state = crate::State::new();
+        let mut observed_context = Vec::with_capacity(snapshot.len());
         let mut updated_knowledge = knowledge.clone();
 
         for observation in snapshot {
+            observed_context.push(observation.statement.clone());
             observed_state.record(crate::Fact::observed(observation.statement.clone()));
             if !updated_knowledge.is_observed(&observation.statement) {
                 updated_knowledge
@@ -421,7 +423,7 @@ where
             });
         }
 
-        let ordered_actions = experience.order_actions(actions);
+        let ordered_actions = experience.order_actions_in_context(actions, observed_context.clone());
         let search = crate::breadth_first_search(&observed_state, goal, &ordered_actions, limits)
             .map_err(RunError::Search)?;
         let plan = match search {
@@ -457,8 +459,15 @@ where
 
         let receipt =
             execute_and_record(executor, next_action, knowledge).map_err(RunError::Execution)?;
+        let outcome = match receipt.status {
+            ExecutionStatus::Succeeded => crate::experience::ActionOutcome::Succeeded,
+            ExecutionStatus::Failed => crate::experience::ActionOutcome::Failed,
+            ExecutionStatus::TimedOut | ExecutionStatus::PartiallyCompleted => {
+                crate::experience::ActionOutcome::Inconclusive
+            }
+        };
         experience
-            .record_execution(&receipt)
+            .record_in_context(&receipt.action_name, observed_context, outcome)
             .map_err(RunError::Experience)?;
         let succeeded = receipt.status == ExecutionStatus::Succeeded;
         receipts.push(receipt.clone());

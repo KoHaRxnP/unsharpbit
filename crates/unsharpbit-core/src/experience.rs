@@ -165,6 +165,22 @@ impl FeatureExperienceModel {
         }
     }
 
+    /// Return every recorded feature for an action, not only features in a
+    /// current observation. This is intended for explicit evidence analysis;
+    /// callers must still account for support and distribution shift.
+    pub fn all_evidence_for_action(&self, action_name: &str) -> ActionFeatureEvidence {
+        let features = self
+            .features
+            .iter()
+            .filter(|((name, _), _)| name == action_name)
+            .map(|((_, feature), experience)| (feature.clone(), *experience))
+            .collect();
+        ActionFeatureEvidence {
+            action_name: action_name.to_owned(),
+            features,
+        }
+    }
+
     pub fn feature_count(&self) -> usize {
         self.features.len()
     }

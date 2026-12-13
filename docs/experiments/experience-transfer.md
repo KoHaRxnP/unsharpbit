@@ -153,3 +153,34 @@ selection algorithm, prove causal effects in observational environments, or
 show that a policy using these statistics improves task success. The current
 feature model still only stores and reports marginal evidence; it does not
 automatically intervene in real environments or rank actions.
+
+
+## Exploratory marginal feature assessment
+
+The core now exposes `FeatureAssociationReport::from_evidence`. It groups
+categorical feature values encoded as `name=value`, requires a configurable
+minimum number of decisive outcomes at every level, and computes each
+dimension's marginal success-rate range (maximum level rate minus minimum
+level rate).
+
+The decision is deliberately conservative:
+
+- `Selected`: one eligible dimension has the uniquely largest marginal rate
+  range.
+- `Ambiguous`: multiple eligible dimensions tie for the largest range.
+- `InsufficientEvidence`: no dimension has at least two sufficiently
+  supported levels.
+
+The balanced factorial fixture now exercises this report: it selects `load`
+over `region`, whose marginal range is zero. Unit tests also verify that the
+perfectly correlated observational fixture remains ambiguous and that
+insufficient support prevents selection.
+
+This is only a marginal association diagnostic. It is not a causal estimator,
+does not control for other variables, can miss interactions, and can select a
+confounded feature when the training design does not break correlations.
+Feature aggregates overlap because each trial is counted under every observed
+feature. The current benchmark uses its full synthetic fixture for assessment;
+a separate untouched held-out evaluation and policy-level comparison are
+still required before this report can influence action ordering. The report
+does not currently alter planning or execution.

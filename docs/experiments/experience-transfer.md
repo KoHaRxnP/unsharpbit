@@ -114,3 +114,42 @@ be evaluated on data not used to select the feature.
 
 This benchmark is a constructed counterexample, not a general causal
 inference method or evidence of real-world predictive performance.
+
+
+## Balanced controlled-variation benchmark
+
+The `feature_intervention` benchmark demonstrates how independently varying
+two observed features changes the evidence available to inspect:
+
+```sh
+cargo bench -p unsharpbit-core --bench feature_intervention
+```
+
+It uses a balanced 2×2 design with four repetitions of every combination:
+
+| Load | Region | Outcome |
+| --- | --- | --- |
+| low | east | success |
+| low | west | success |
+| high | east | failure |
+| high | west | failure |
+
+The synthetic outcome is determined by load only. Because both regions occur
+at both load levels, region is no longer a perfect proxy for load. Expected
+marginal evidence is:
+
+| Feature | Successes | Failures | Empirical rate |
+| --- | ---: | ---: | ---: |
+| `load=low` | 8 | 0 | 1.00 |
+| `load=high` | 0 | 8 | 0.00 |
+| `region=east` | 4 | 4 | 0.50 |
+| `region=west` | 4 | 4 | 0.50 |
+
+This is a controlled synthetic fixture: the outcome rule is known by
+construction, and the feature combinations are deliberately balanced. It
+shows that controlled variation can break the observational equivalence in
+the preceding confounding example. It does not provide a general feature
+selection algorithm, prove causal effects in observational environments, or
+show that a policy using these statistics improves task success. The current
+feature model still only stores and reports marginal evidence; it does not
+automatically intervene in real environments or rank actions.

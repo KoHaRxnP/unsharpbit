@@ -71,3 +71,46 @@ intervals from different features must not be combined as though they were
 independent evidence. Small samples should visibly produce wide intervals.
 These estimates are descriptive and are not yet used to rank actions or alter
 the planner.
+
+
+## Controlled feature-confounding benchmark
+
+The `feature_confounding` benchmark is a deterministic identifiability test
+for marginal feature evidence:
+
+```sh
+cargo bench -p unsharpbit-core --bench feature_confounding
+```
+
+The training observations contain only two combinations, repeated four times:
+
+| Load | Region | Outcome |
+| --- | --- | --- |
+| low | east | success |
+| high | west | failure |
+
+The synthetic environment defines the outcome using `load` only. Region is
+therefore a perfectly correlated proxy in the training data, not a causal
+input. The held-out evaluation crosses the features:
+
+| Load | Region | Outcome |
+| --- | --- | --- |
+| low | west | success |
+| high | east | failure |
+
+The feature evidence model reports 4/4 successes for both `load=low` and
+`region=east`, and 0/4 for both `load=high` and `region=west`. The
+observational training data cannot distinguish the relevant feature from its
+perfectly correlated proxy. Their Wilson intervals are also identical because
+their marginal counts are identical.
+
+The crossed held-out cases expose the proxy's failure, but they do not make
+the model capable of identifying relevance: the benchmark deliberately does
+not feed held-out outcomes back into training or implement a feature selector.
+This demonstrates why confidence intervals alone cannot solve confounding.
+A relevance method needs either controlled variation/interventions, stronger
+domain assumptions, or additional data that breaks the correlation, and must
+be evaluated on data not used to select the feature.
+
+This benchmark is a constructed counterexample, not a general causal
+inference method or evidence of real-world predictive performance.

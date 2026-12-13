@@ -1,5 +1,5 @@
 use unsharpbit_core::experience::{ActionOutcome, FeatureExperienceModel};
-use unsharpbit_core::experience_statistics::FeatureRateEstimate;
+use unsharpbit_core::experience_statistics::{FeatureAssociationReport, FeatureRateEstimate};
 
 // A balanced factorial design varies load and region independently. The
 // synthetic outcome depends on load only, so region is a controlled nuisance
@@ -62,4 +62,16 @@ fn main() {
         REPEATS_PER_CELL * 4,
         model.feature_count()
     );
+
+    let report = FeatureAssociationReport::from_evidence(
+        &model.all_evidence_for_action("deploy"),
+        REPEATS_PER_CELL as u64,
+    );
+    println!("assessment,{:?}", report.decision);
+    for association in report.associations {
+        println!(
+            "association,feature={},marginal_rate_range={:?}",
+            association.feature_name, association.rate_range
+        );
+    }
 }

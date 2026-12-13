@@ -60,7 +60,6 @@ impl FeatureRateEstimate {
     }
 }
 
-
 /// Empirical outcome rate for one categorical feature value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeatureLevelEstimate {
@@ -134,15 +133,17 @@ impl FeatureAssociationReport {
                             estimate.decisive_attempts() >= minimum_decisive_per_level
                         })
                     });
-                let rate_range = eligible.then(|| {
-                    let mut rates = estimates
-                        .iter()
-                        .filter_map(|level| level.estimate.as_ref().map(|estimate| estimate.rate));
-                    let first = rates.next().expect("eligible feature has levels");
-                    rates.fold((first, first), |(min, max), rate| {
-                        (min.min(rate), max.max(rate))
+                let rate_range = eligible
+                    .then(|| {
+                        let mut rates = estimates.iter().filter_map(|level| {
+                            level.estimate.as_ref().map(|estimate| estimate.rate)
+                        });
+                        let first = rates.next().expect("eligible feature has levels");
+                        rates.fold((first, first), |(min, max), rate| {
+                            (min.min(rate), max.max(rate))
+                        })
                     })
-                }).map(|(minimum, maximum)| maximum - minimum);
+                    .map(|(minimum, maximum)| maximum - minimum);
                 FeatureAssociation {
                     feature_name,
                     levels: estimates,
@@ -154,7 +155,9 @@ impl FeatureAssociationReport {
         let eligible: Vec<_> = associations
             .iter()
             .filter_map(|association| {
-                association.rate_range.map(|score| (association.feature_name.clone(), score))
+                association
+                    .rate_range
+                    .map(|score| (association.feature_name.clone(), score))
             })
             .collect();
         let best_score = eligible.iter().map(|(_, score)| *score).reduce(f64::max);
@@ -191,7 +194,6 @@ impl FeatureAssociationReport {
 mod tests {
     use super::*;
 
-
     fn evidence_for(rows: &[(&str, &str, bool)]) -> ActionFeatureEvidence {
         use crate::experience::{ActionOutcome, FeatureExperienceModel};
 
@@ -201,7 +203,11 @@ mod tests {
                 .record(
                     "deploy",
                     [format!("load={load}"), format!("region={region}")],
-                    if *success { ActionOutcome::Succeeded } else { ActionOutcome::Failed },
+                    if *success {
+                        ActionOutcome::Succeeded
+                    } else {
+                        ActionOutcome::Failed
+                    },
                 )
                 .unwrap();
         }
@@ -222,19 +228,29 @@ mod tests {
         let report = FeatureAssociationReport::from_evidence(&evidence_for(&rows), 4);
         assert_eq!(
             report.decision,
-            FeatureSelectionDecision::Selected { feature_name: "load".to_owned() }
+            FeatureSelectionDecision::Selected {
+                feature_name: "load".to_owned()
+            }
         );
-        let region = report.associations.iter().find(|item| item.feature_name == "region").unwrap();
+        let region = report
+            .associations
+            .iter()
+            .find(|item| item.feature_name == "region")
+            .unwrap();
         assert_eq!(region.rate_range, Some(0.0));
     }
 
     #[test]
     fn perfectly_correlated_features_remain_ambiguous() {
         let rows = [
-            ("low", "east", true), ("low", "east", true),
-            ("low", "east", true), ("low", "east", true),
-            ("high", "west", false), ("high", "west", false),
-            ("high", "west", false), ("high", "west", false),
+            ("low", "east", true),
+            ("low", "east", true),
+            ("low", "east", true),
+            ("low", "east", true),
+            ("high", "west", false),
+            ("high", "west", false),
+            ("high", "west", false),
+            ("high", "west", false),
         ];
         let report = FeatureAssociationReport::from_evidence(&evidence_for(&rows), 4);
         assert_eq!(
@@ -249,8 +265,14 @@ mod tests {
     fn insufficient_support_prevents_feature_selection() {
         let rows = [("low", "east", true), ("high", "west", false)];
         let report = FeatureAssociationReport::from_evidence(&evidence_for(&rows), 2);
-        assert_eq!(report.decision, FeatureSelectionDecision::InsufficientEvidence);
-        assert!(report.associations.iter().all(|item| item.rate_range.is_none()));
+        assert_eq!(
+            report.decision,
+            FeatureSelectionDecision::InsufficientEvidence
+        );
+        assert!(report
+            .associations
+            .iter()
+            .all(|item| item.rate_range.is_none()));
     }
 
     #[test]

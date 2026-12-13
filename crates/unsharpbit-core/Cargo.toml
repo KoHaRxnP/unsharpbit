@@ -27,3 +27,7 @@ harness = false
 [[bench]]
 name = "experience_transfer"
 harness = false
+
+[[bench]]
+name = "feature_confounding"
+harness = false

@@ -9,6 +9,42 @@ use std::collections::BTreeSet;
 use crate::{
     knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeBase, KnowledgeError},
     Action,
+    #[test]
+    fn goal_loop_learns_transitions_from_actual_before_and_after_snapshots() {
+        let mut world = SimulatedWorld::new(["source exists"]);
+        let actions = [Action::new(
+            "build",
+            ["source exists"],
+            [crate::Fact::inferred("artifact complete")],
+        )];
+        let goal = crate::Goal::new(["artifact complete"]);
+        let mut knowledge = KnowledgeBase::new();
+        let mut learner = crate::action_learning::ActionModelLearner::new();
+
+        let outcome = run_goal_with_action_learning(
+            &mut world,
+            &goal,
+            &actions,
+            crate::SearchLimits::default(),
+            2,
+            &mut knowledge,
+            &mut learner,
+        )
+        .unwrap();
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 1, .. }));
+        let model = learner
+            .model_for("build", vec!["source exists".to_owned()])
+            .unwrap();
+        assert_eq!(model.attempts, 1);
+        assert_eq!(model.succeeded, 1);
+        assert_eq!(
+            model.effects["artifact complete"].observed_rate(),
+            Some((1, 1))
+        );
+        assert!(knowledge.is_observed("artifact complete"));
+    }
+
 };
 
 /// What the executor reports about an attempted action.

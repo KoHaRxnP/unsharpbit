@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use crate::{
     knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeBase, KnowledgeError},
     Action,
-;
+};
 
 /// What the executor reports about an attempted action.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

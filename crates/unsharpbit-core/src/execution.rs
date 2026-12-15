@@ -340,6 +340,7 @@ pub enum RunError<E, S> {
     Snapshot(S),
     Knowledge(KnowledgeError),
     Experience(crate::experience::ExperienceError),
+    ActionLearning(crate::action_learning::ActionLearningError),
 }
 
 /// Execute a bounded goal-directed loop against any executor with snapshots.
@@ -483,6 +484,81 @@ where
 
         // The next iteration obtains a new environment snapshot and replans.
         // Do not advance using the predicted transition here.
+    }
+
+    unreachable!("the bounded loop returns at the step limit")
+}
+
+
+/// Goal loop that learns action transitions from fresh before/after snapshots.
+///
+/// Only environment snapshots are used as transition evidence. Predicted
+/// effects and executor-reported effects are not substituted for snapshots.
+pub fn run_goal_with_action_learning<E>(
+    executor: &mut E,
+    goal: &crate::Goal,
+    actions: &[Action],
+    limits: crate::SearchLimits,
+    max_steps: usize,
+    knowledge: &mut KnowledgeBase,
+    learner: &mut crate::action_learning::ActionModelLearner,
+) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
+where
+    E: Executor + SnapshotProvider,
+{
+    let mut receipts = Vec::new();
+
+    for step in 0..=max_steps {
+        let before = executor.snapshot().map_err(RunError::Snapshot)?;
+        let before_facts = before.iter().map(|o| o.statement.clone()).collect::<Vec<_>>();
+        let mut state = crate::State::new();
+        let mut next_knowledge = knowledge.clone();
+        for observation in before {
+            state.record(crate::Fact::observed(observation.statement.clone()));
+            if !next_knowledge.is_observed(&observation.statement) {
+                next_knowledge
+                    .observe(observation.statement, "environment:snapshot")
+                    .map_err(RunError::Knowledge)?;
+            }
+        }
+        *knowledge = next_knowledge;
+
+        if goal.is_satisfied_by(&state) {
+            return Ok(RunOutcome::GoalReached { steps: receipts.len(), receipts });
+        }
+        if step == max_steps {
+            return Ok(RunOutcome::StepLimitReached { steps: receipts.len(), receipts });
+        }
+
+        let search = crate::breadth_first_search(&state, goal, actions, limits)
+            .map_err(RunError::Search)?;
+        let plan = match search {
+            crate::SearchOutcome::Found(found) => found.plan,
+            crate::SearchOutcome::NoPlan { expanded_states } => {
+                return Ok(RunOutcome::NoPlan { steps: receipts.len(), expanded_states, receipts });
+            }
+            crate::SearchOutcome::LimitReached { reason, expanded_states, .. } => {
+                return Ok(RunOutcome::SearchLimitReached {
+                    steps: receipts.len(), reason, expanded_states, receipts,
+                });
+            }
+        };
+        let Some(action) = plan.actions.first() else {
+            return Ok(RunOutcome::NoPlan { steps: receipts.len(), expanded_states: 0, receipts });
+        };
+
+        let receipt = execute_and_record(executor, action, knowledge)
+            .map_err(RunError::Execution)?;
+        let after = executor.snapshot().map_err(RunError::Snapshot)?;
+        let after_facts = after.into_iter().map(|o| o.statement).collect::<Vec<_>>();
+        learner.record_attempt(&receipt.action_name, before_facts, after_facts, receipt.status)
+            .map_err(|error| RunError::ActionLearning(error))?;
+
+        let succeeded = receipt.status == ExecutionStatus::Succeeded;
+        receipts.push(receipt.clone());
+        if !succeeded {
+            return Ok(RunOutcome::ExecutionStopped { steps: receipts.len(), receipt, receipts });
+        }
     }
 
     unreachable!("the bounded loop returns at the step limit")

@@ -16,19 +16,15 @@ pub struct ObservedEffectEvidence {
     pub attempts: u64,
     /// Number of attempts after which this fact was newly observed.
     pub observed_after: u64,
-    /// Number of attempts reported as successful by the executor.
     pub succeeded: u64,
-    /// Number of attempts reported as failed by the executor.
     pub failed: u64,
-    /// Number of timed-out or partially completed attempts.
     pub inconclusive: u64,
 }
 
 impl ObservedEffectEvidence {
     /// Empirical frequency of observing this effect after an attempt.
     ///
-    /// This is not a causal probability. It is a descriptive ratio over
-    /// attempts with an exactly matching pre-action observation context.
+    /// This is descriptive evidence, not a causal probability.
     pub fn observed_rate(&self) -> Option<(u64, u64)> {
         (self.attempts > 0).then_some((self.observed_after, self.attempts))
     }
@@ -38,13 +34,11 @@ impl ObservedEffectEvidence {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActionContextModel {
     pub action_name: String,
-    /// Canonical, sorted, deduplicated pre-action facts.
     pub context: Vec<String>,
     pub attempts: u64,
     pub succeeded: u64,
     pub failed: u64,
     pub inconclusive: u64,
-    /// Newly observed positive facts, each with its own occurrence counts.
     pub effects: BTreeMap<String, ObservedEffectEvidence>,
 }
 
@@ -98,7 +92,7 @@ impl ActionModelLearner {
             .into_iter()
             .filter(|fact| !fact.trim().is_empty())
             .collect();
-        let newly_observed: Vec<String> = after.difference(&before).cloned().collect();
+        let newly_observed: BTreeSet<String> = after.difference(&before).cloned().collect();
         let context: Vec<String> = before.into_iter().collect();
         let key = (action_name.clone(), context.clone());
 
@@ -117,92 +111,49 @@ impl ActionModelLearner {
             .attempts
             .checked_add(1)
             .ok_or(ActionLearningError::CounterOverflow)?;
+        increment_status(
+            &mut next.succeeded,
+            &mut next.failed,
+            &mut next.inconclusive,
+            status,
+        )?;
 
-        let status_counter = match status {
-            ExecutionStatus::Succeeded => &mut next.succeeded,
-            ExecutionStatus::Failed => &mut next.failed,
-            ExecutionStatus::TimedOut | ExecutionStatus::PartiallyCompleted => {
-                &mut next.inconclusive
-            }
-        };
-        *status_counter = status_counter
-            .checked_add(1)
-            .ok_or(ActionLearningError::CounterOverflow)?;
-
-        for effect in newly_observed {
-            let evidence = next.effects.entry(effect).or_default();
+        // Every previously known effect gets one denominator increment for
+        // this attempt, whether or not it appeared in the after-snapshot.
+        for evidence in next.effects.values_mut() {
             evidence.attempts = evidence
                 .attempts
                 .checked_add(1)
                 .ok_or(ActionLearningError::CounterOverflow)?;
-            evidence.observed_after = evidence
-                .observed_after
-                .checked_add(1)
-                .ok_or(ActionLearningError::CounterOverflow)?;
-            match status {
-                ExecutionStatus::Succeeded => {
-                    evidence.succeeded = evidence
-                        .succeeded
-                        .checked_add(1)
-                        .ok_or(ActionLearningError::CounterOverflow)?;
-                }
-                ExecutionStatus::Failed => {
-                    evidence.failed = evidence
-                        .failed
-                        .checked_add(1)
-                        .ok_or(ActionLearningError::CounterOverflow)?;
-                }
-                ExecutionStatus::TimedOut | ExecutionStatus::PartiallyCompleted => {
-                    evidence.inconclusive = evidence
-                        .inconclusive
-                        .checked_add(1)
-                        .ok_or(ActionLearningError::CounterOverflow)?;
-                }
-            }
+            increment_status(
+                &mut evidence.succeeded,
+                &mut evidence.failed,
+                &mut evidence.inconclusive,
+                status,
+            )?;
         }
 
-        // Effect denominators must include attempts where that effect did not
-        // appear. Update all previously known effects for this context once.
-        if let Some(previous) = current {
-            for (effect, old_evidence) in &previous.effects {
-                if !next.effects.contains_key(effect) {
-                    let mut evidence = *old_evidence;
-                    evidence.attempts = evidence
-                        .attempts
-                        .checked_add(1)
-                        .ok_or(ActionLearningError::CounterOverflow)?;
-                    match status {
-                        ExecutionStatus::Succeeded => {
-                            evidence.succeeded = evidence
-                                .succeeded
-                                .checked_add(1)
-                                .ok_or(ActionLearningError::CounterOverflow)?;
-                        }
-                        ExecutionStatus::Failed => {
-                            evidence.failed = evidence
-                                .failed
-                                .checked_add(1)
-                                .ok_or(ActionLearningError::CounterOverflow)?;
-                        }
-                        ExecutionStatus::TimedOut | ExecutionStatus::PartiallyCompleted => {
-                            evidence.inconclusive = evidence
-                                .inconclusive
-                                .checked_add(1)
-                                .ok_or(ActionLearningError::CounterOverflow)?;
-                        }
-                    }
-                    next.effects.insert(effect.clone(), evidence);
-                }
-            }
-        }
-
-        // Effects first seen in an earlier attempt also need a denominator
-        // increment for this attempt when they were not observed this time.
-        if let Some(previous) = current {
-            for (effect, old_evidence) in &previous.effects {
-                if !after.contains(effect) && !newly_observed_contains(&before, &after, effect) {
-                    let _ = old_evidence;
-                }
+        // Newly observed effects not seen in earlier attempts start with this
+        // attempt as both their first denominator sample and first occurrence.
+        for effect in newly_observed {
+            if let Some(evidence) = next.effects.get_mut(&effect) {
+                evidence.observed_after = evidence
+                    .observed_after
+                    .checked_add(1)
+                    .ok_or(ActionLearningError::CounterOverflow)?;
+            } else {
+                let mut evidence = ObservedEffectEvidence {
+                    attempts: 1,
+                    observed_after: 1,
+                    ..ObservedEffectEvidence::default()
+                };
+                increment_status(
+                    &mut evidence.succeeded,
+                    &mut evidence.failed,
+                    &mut evidence.inconclusive,
+                    status,
+                )?;
+                next.effects.insert(effect, evidence);
             }
         }
 
@@ -239,12 +190,21 @@ impl ActionModelLearner {
     }
 }
 
-fn newly_observed_contains(
-    _before: &BTreeSet<String>,
-    _after: &BTreeSet<String>,
-    _effect: &str,
-) -> bool {
-    false
+fn increment_status(
+    succeeded: &mut u64,
+    failed: &mut u64,
+    inconclusive: &mut u64,
+    status: ExecutionStatus,
+) -> Result<(), ActionLearningError> {
+    let counter = match status {
+        ExecutionStatus::Succeeded => succeeded,
+        ExecutionStatus::Failed => failed,
+        ExecutionStatus::TimedOut | ExecutionStatus::PartiallyCompleted => inconclusive,
+    };
+    *counter = counter
+        .checked_add(1)
+        .ok_or(ActionLearningError::CounterOverflow)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -282,6 +242,7 @@ mod tests {
             .unwrap();
         let effect = model.effects.get("artifact exists").unwrap();
         assert_eq!(model.attempts, 3);
+        assert_eq!(effect.attempts, 3);
         assert_eq!(effect.observed_after, 3);
         assert_eq!(effect.observed_rate(), Some((3, 3)));
         assert_eq!(learner.context_count(), 2);

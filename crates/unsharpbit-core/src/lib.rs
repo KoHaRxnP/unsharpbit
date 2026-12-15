@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+pub mod action_learning;
 pub mod c_family_analyzer;
 pub mod clang_ast;
 pub mod compilation_database;

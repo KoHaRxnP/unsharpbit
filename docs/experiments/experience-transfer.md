@@ -207,3 +207,27 @@ interactions from missing combinations, or influence planning. The next
 reasoning layer must compare supported contexts, identify where evidence is
 insufficient, and decide when to seek informative observations rather than
 extrapolate from an exact-match lookup.
+
+
+## Matched-context feature analysis
+
+The core now exposes `FeatureContextAnalysisReport::from_model`, which
+compares feature values only when every other recorded feature value is held
+constant. For example, load levels are compared separately inside each region
+stratum. A comparison contributes only when at least two levels meet the
+minimum decisive-sample threshold.
+
+The report preserves each stratum rather than pooling them into one marginal
+rate. It uses Wilson intervals and requires a positive non-overlap gap before
+treating a difference as supported. If the direction for the same pair of
+feature values reverses across strata, the report returns
+`ContextDependent` instead of selecting a single globally stable feature.
+Perfectly confounded data with no overlapping contexts yields
+`InsufficientEvidence`, not a guessed winner.
+
+This is conditional association over measured features, not causal inference.
+It cannot adjust for unobserved variables, repair biased data collection, or
+predict unseen configurations. The current report is diagnostic only and does
+not affect action ordering. Its purpose is to provide a more defensible
+reasoning primitive than marginal feature ranking before any adaptive policy
+is allowed to use learned evidence.

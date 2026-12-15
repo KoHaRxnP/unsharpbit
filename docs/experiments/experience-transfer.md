@@ -265,3 +265,17 @@ not listed in the before-snapshot. It does not prove that the fact began to
 exist during the action interval, because snapshot coverage may be incomplete
 and observations may be delayed. The learner therefore stores an observation
 delta, not a verified world-state effect.
+
+
+### Uncertainty-aware action-effect estimates
+
+`ActionContextModel::effect_estimates` now exposes each observed
+positive delta as a descriptive frequency with a 95% Wilson interval. The
+caller supplies a minimum-attempt threshold; estimates remain visible below
+that threshold but are marked unsupported. This makes abstention explicit
+instead of silently treating a small sample as a reliable transition rule.
+
+These intervals quantify binomial sampling uncertainty under an IID
+assumption only. They do not remove confounding, prove that an action caused
+the observed fact, or justify transferring an estimate to a different
+pre-action context. The estimates are not yet consumed by the planner.

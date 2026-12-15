@@ -331,9 +331,7 @@ mod tests {
             )
             .unwrap();
 
-        assert!(learner
-            .model_for("compile", facts(&["a", "b"]))
-            .is_some());
+        assert!(learner.model_for("compile", facts(&["a", "b"])).is_some());
         assert_eq!(learner.context_count(), 1);
     }
 

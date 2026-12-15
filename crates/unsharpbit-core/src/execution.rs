@@ -581,7 +581,7 @@ where
                 after_facts,
                 receipt.status,
             )
-            .map_err(|error| RunError::ActionLearning(error))?;
+            .map_err(RunError::ActionLearning)?;
 
         let succeeded = receipt.status == ExecutionStatus::Succeeded;
         receipts.push(receipt.clone());

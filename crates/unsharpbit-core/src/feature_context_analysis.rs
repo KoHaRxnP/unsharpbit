@@ -53,10 +53,16 @@ pub struct ConditionalFeatureAssociation {
 /// Conservative conclusion from conditional feature comparisons.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConditionalFeatureDecision {
-    Selected { feature_name: String },
-    Ambiguous { feature_names: Vec<String> },
+    Selected {
+        feature_name: String,
+    },
+    Ambiguous {
+        feature_names: Vec<String>,
+    },
     /// Supported differences exist, but their direction changes by context.
-    ContextDependent { feature_names: Vec<String> },
+    ContextDependent {
+        feature_names: Vec<String>,
+    },
     InsufficientEvidence,
 }
 
@@ -129,8 +135,7 @@ impl FeatureContextAnalysisReport {
             let mut matched_strata = 0usize;
             let mut unmatched_contexts = 0usize;
             let mut confidence_gap: Option<f64> = None;
-            let mut pair_directions: BTreeMap<(String, String), (bool, bool)> =
-                BTreeMap::new();
+            let mut pair_directions: BTreeMap<(String, String), (bool, bool)> = BTreeMap::new();
 
             for (context, level_experiences) in feature_strata {
                 let levels: Vec<_> = level_experiences
@@ -206,7 +211,13 @@ impl FeatureContextAnalysisReport {
                 association
                     .confidence_gap
                     .filter(|gap| *gap > 1e-12)
-                    .map(|gap| (association.feature_name.clone(), gap, association.heterogeneous))
+                    .map(|gap| {
+                        (
+                            association.feature_name.clone(),
+                            gap,
+                            association.heterogeneous,
+                        )
+                    })
             })
             .collect();
 

@@ -53,7 +53,6 @@ pub struct ActionContextModel {
     pub history: Vec<ActionAttemptEvidence>,
 }
 
-
 /// Uncertainty-aware estimate for observing one fact after an action attempt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActionEffectEstimate {
@@ -285,7 +284,6 @@ mod tests {
     fn facts(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
     }
-
 
     #[test]
     fn action_effect_estimates_expose_uncertainty_and_abstain_below_support() {

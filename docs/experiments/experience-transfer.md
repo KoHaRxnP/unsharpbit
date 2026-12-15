@@ -231,3 +231,28 @@ predict unseen configurations. The current report is diagnostic only and does
 not affect action ordering. Its purpose is to provide a more defensible
 reasoning primitive than marginal feature ranking before any adaptive policy
 is allowed to use learned evidence.
+
+
+## Empirical action transition model
+
+The core now provides `ActionModelLearner`, which records the exact
+pre-action observed fact set, executor-reported status, and positive
+observation delta between the before and after snapshots. Histories are kept
+per exact action/context pair. Derived effect frequencies use all retained
+attempts in that context, including attempts before an effect was first
+detected, so the denominator is not biased toward only the attempts where
+the effect happened to appear.
+
+Only newly present positive facts are represented. A fact missing from the
+after-snapshot is not interpreted as deleted, and the learner does not infer
+negative effects. Failed and inconclusive attempts remain distinct from
+successful attempts. Different pre-action states are not merged or
+generalized.
+
+The resulting `observed_after / attempts` ratio is a temporal association,
+not a causal probability. An external event may have occurred between the
+snapshots; executor success is not proof that a particular effect was caused
+by the action. The current learner is in-memory, retains per-attempt history,
+and is not yet connected to planning or action selection. It is a first
+experience-backed action-model representation, not a completed learning
+system.

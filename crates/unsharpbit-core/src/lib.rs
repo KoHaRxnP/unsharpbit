@@ -13,6 +13,7 @@ pub mod execution;
 pub mod experience;
 pub mod experience_statistics;
 pub mod feature_context;
+pub mod feature_context_analysis;
 pub mod knowledge;
 pub mod repository;
 pub mod repository_index;

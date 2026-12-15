@@ -184,3 +184,26 @@ feature. The current benchmark uses its full synthetic fixture for assessment;
 a separate untouched held-out evaluation and policy-level comparison are
 still required before this report can influence action ordering. The report
 does not currently alter planning or execution.
+
+
+## Joint observed-context evidence
+
+The core now also exposes `FeatureContextExperienceModel`. Unlike the
+marginal `FeatureExperienceModel`, it records each executor-reported outcome
+once under the complete canonical set of observed `name=value` features.
+Feature order and duplicates do not change context identity.
+
+This preserves joint configurations that marginal summaries collapse. For
+example, `load=low, region=east` and `load=high, region=west` remain separate
+records rather than being represented only by two overlapping marginal
+aggregates. Exact retrieval does not return evidence for a partial, extended,
+or otherwise different context. Inconclusive outcomes remain separate from
+successes and failures.
+
+This is a representational foundation, not yet a learning algorithm. Exact
+contexts become sparse as the number of features grows; the model does not
+generalize across configurations, infer causal relationships, estimate
+interactions from missing combinations, or influence planning. The next
+reasoning layer must compare supported contexts, identify where evidence is
+insufficient, and decide when to seek informative observations rather than
+extrapolate from an exact-match lookup.

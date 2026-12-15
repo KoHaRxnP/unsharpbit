@@ -252,10 +252,12 @@ generalized.
 The resulting `observed_after / attempts` ratio is a temporal association,
 not a causal probability. An external event may have occurred between the
 snapshots; executor success is not proof that a particular effect was caused
-by the action. The current learner is in-memory, retains per-attempt history,
-and is not yet connected to planning or action selection. It is a first
-experience-backed action-model representation, not a completed learning
-system.
+by the action. The learner is in-memory and retains per-attempt history. It is now
+connected to `run_goal_with_action_learning`: each executed action is recorded
+using the exact snapshot used for planning and a fresh post-execution snapshot.
+The integration still does not use learned effects to predict transitions or
+change action selection. It is an observation-backed data-collection loop,
+not yet a completed learning system.
 
 
 A terminology note: “newly observed” means present in the after-snapshot but

@@ -340,7 +340,10 @@ pub enum RunError<E, S> {
     Snapshot(S),
     /// Execution completed, but the required post-action snapshot failed.
     /// The receipt is retained because the environment may already have changed.
-    PostExecutionSnapshot { receipt: ExecutionReceipt, source: S },
+    PostExecutionSnapshot {
+        receipt: ExecutionReceipt,
+        source: S,
+    },
     Knowledge(KnowledgeError),
     Experience(crate::experience::ExperienceError),
     ActionLearning(crate::action_learning::ActionLearningError),

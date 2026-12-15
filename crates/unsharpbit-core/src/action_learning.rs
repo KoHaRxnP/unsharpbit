@@ -304,7 +304,8 @@ mod tests {
         assert_eq!((estimate.observed_after, estimate.attempts), (2, 2));
         assert!(!estimate.supported);
         assert!(estimate.lower_95 < estimate.rate);
-        assert!(estimate.upper_95 > estimate.rate);
+        assert!(estimate.upper_95 >= estimate.rate);
+        assert_eq!(estimate.upper_95, 1.0);
     }
 
     #[test]

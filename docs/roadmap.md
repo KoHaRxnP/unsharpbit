@@ -500,3 +500,23 @@ answer whether a current candidate action is supported in the current state,
 when evidence is out of distribution, and when to gather more information.
 Policy integration must remain disabled until held-out task evaluation
 demonstrates improvement without violating goal constraints.
+
+
+### M5 — Empirical action transition model (implemented foundation; learning policy open)
+
+`ActionModelLearner` retains per-attempt before/after positive observation
+deltas, executor status, and the exact pre-action observed context. It derives
+effect occurrence frequencies over all retained attempts in that context,
+including attempts before an effect was first detected. This avoids silently
+using only positive occurrences as the denominator.
+
+The model deliberately does not infer deletions from absent facts, merge
+different contexts, or claim that temporal succession proves causation.
+External changes between snapshots remain possible. It is not yet connected
+to the planner and does not replace manually declared action models.
+
+Remaining work is substantive: represent uncertain preconditions and effects,
+compare learned predictions against later observations, detect model drift,
+choose informative experiments safely, and integrate only validated models
+into planning. A learned model must retain provenance and abstain outside its
+supported context. Held-out evaluation must precede policy integration.

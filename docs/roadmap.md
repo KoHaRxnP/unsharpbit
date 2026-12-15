@@ -482,3 +482,21 @@ should build a context-comparison and uncertainty-aware reasoning layer on top
 of this representation, with abstention when evidence cannot distinguish
 competing explanations. It must then be evaluated on held-out task outcomes
 before being allowed to change action ordering.
+
+
+### M5 — Matched-context reasoning (implemented diagnostic; policy integration open)
+
+`FeatureContextAnalysisReport` compares feature levels inside matched
+strata where all other recorded feature values are held constant. It retains
+stratum-level estimates, applies per-level decisive-support thresholds and
+Wilson intervals, and detects when a feature's association reverses across
+contexts. It abstains when confounded data has no matched comparisons.
+
+This is still a diagnostic over observed feature configurations, not causal
+inference, a world model, or a predictor for unseen states. It does not yet
+choose information-gathering actions or change planning. The next step is to
+turn these diagnostics into an explicit uncertainty-aware model that can
+answer whether a current candidate action is supported in the current state,
+when evidence is out of distribution, and when to gather more information.
+Policy integration must remain disabled until held-out task evaluation
+demonstrates improvement without violating goal constraints.

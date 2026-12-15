@@ -461,3 +461,21 @@ These requirements apply to every milestone:
 M3.3's remaining allocator-level memory and end-to-end search measurements remain open. The current lookup/removal microbenchmarks duplicate private predicates, and the logical-payload estimate excludes BTreeMap node storage. Generic canonicalization remains deferred until a cost-preserving bisimulation or another explicit state-equivalence relation is formalized. M3.2's larger-scale memory profile also remains open.
 
 These measurement tasks are no longer a gate to beginning M4. M4.6 now connects action reports and fresh snapshots to the append-only evidence ledger with caller-supplied execution and resource identifiers. M4.7 now provides a bounded, read-only local repository adapter with explicit file reads and evidence ingestion. M4.8 adds a first syntax-level package/module/symbol index and conventional module-file resolution with explicit declaration edges; semantic import resolution, fingerprints, and incremental invalidation remain open. The next step is to improve repository facts and symbol/build metadata incrementally, then benchmark hierarchical representations against concrete repository tasks. In parallel, document the representation requirements that M5.5 must evaluate; do not prematurely implement a generic abstraction framework before a concrete environment and benchmark exist. Predictions must remain separate from observations, and a successful tool status must never substitute for verification. The roadmap may be revised as research results reveal better sequencing; changes to scope or guarantees should be documented rather than silently assumed.
+
+
+### M5 — Joint context representation (implemented foundation; reasoning still open)
+
+`FeatureContextExperienceModel` stores executor-reported outcomes against
+complete, canonical observed-feature configurations. This preserves
+co-occurrence and avoids treating overlapping marginal feature aggregates as
+independent evidence. Exact-context lookup is conservative: partial,
+extended, and unseen configurations do not inherit a result.
+
+This is not yet intelligence or generalization. The model does not select
+causal variables, learn interactions across sparse contexts, predict outcomes
+for unseen states, choose information-gathering actions, or alter the planner.
+Those are explicit remaining requirements. The next implementation should
+build a context-comparison and uncertainty-aware reasoning layer on top of
+this representation, with abstention when evidence cannot distinguish
+competing explanations. It must then be evaluated on held-out task outcomes
+before being allowed to change action ordering.

@@ -11,6 +11,7 @@ pub mod compilation_database;
 pub mod cost;
 pub mod execution;
 pub mod experience;
+pub mod feature_context;
 pub mod experience_statistics;
 pub mod knowledge;
 pub mod repository;

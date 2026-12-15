@@ -1,20 +1,29 @@
 //! Empirical action-model learning from before/after observations.
 //!
-//! The learner records positive facts newly present after an action attempt,
-//! grouped by the exact pre-action observed state. These are temporal
-//! associations, not proven causal effects: external events may occur between
-//! snapshots. Missing facts are never interpreted as deletions.
+//! The learner retains each attempt's positive observation delta, grouped by
+//! the exact pre-action observed state. This supports complete denominators
+//! even when an effect is first noticed after several earlier attempts.
+//! These are temporal associations, not proven causal effects: external events
+//! may occur between snapshots. Missing facts are never interpreted as deletions.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::execution::ExecutionStatus;
 
+/// One retained attempt in an exact action/context history.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActionAttemptEvidence {
+    pub status: ExecutionStatus,
+    /// Facts present after the attempt but absent from its pre-action snapshot.
+    pub newly_observed: Vec<String>,
+}
+
 /// Counts for one observed effect in one exact action/context pair.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ObservedEffectEvidence {
-    /// Number of attempts in this exact context.
+    /// All attempts retained for this exact context.
     pub attempts: u64,
-    /// Number of attempts after which this fact was newly observed.
+    /// Attempts after which this fact was newly observed.
     pub observed_after: u64,
     pub succeeded: u64,
     pub failed: u64,
@@ -40,6 +49,8 @@ pub struct ActionContextModel {
     pub failed: u64,
     pub inconclusive: u64,
     pub effects: BTreeMap<String, ObservedEffectEvidence>,
+    /// Raw boundedness is the caller's responsibility; this history is in-memory.
+    pub history: Vec<ActionAttemptEvidence>,
 }
 
 /// Error while recording an observed action transition.
@@ -92,7 +103,7 @@ impl ActionModelLearner {
             .into_iter()
             .filter(|fact| !fact.trim().is_empty())
             .collect();
-        let newly_observed: BTreeSet<String> = after.difference(&before).cloned().collect();
+        let newly_observed: Vec<String> = after.difference(&before).cloned().collect();
         let context: Vec<String> = before.into_iter().collect();
         let key = (action_name.clone(), context.clone());
 
@@ -105,6 +116,7 @@ impl ActionModelLearner {
             failed: 0,
             inconclusive: 0,
             effects: BTreeMap::new(),
+            history: Vec::new(),
         });
 
         next.attempts = next
@@ -117,45 +129,14 @@ impl ActionModelLearner {
             &mut next.inconclusive,
             status,
         )?;
+        next.history.push(ActionAttemptEvidence {
+            status,
+            newly_observed,
+        });
 
-        // Every previously known effect gets one denominator increment for
-        // this attempt, whether or not it appeared in the after-snapshot.
-        for evidence in next.effects.values_mut() {
-            evidence.attempts = evidence
-                .attempts
-                .checked_add(1)
-                .ok_or(ActionLearningError::CounterOverflow)?;
-            increment_status(
-                &mut evidence.succeeded,
-                &mut evidence.failed,
-                &mut evidence.inconclusive,
-                status,
-            )?;
-        }
-
-        // Newly observed effects not seen in earlier attempts start with this
-        // attempt as both their first denominator sample and first occurrence.
-        for effect in newly_observed {
-            if let Some(evidence) = next.effects.get_mut(&effect) {
-                evidence.observed_after = evidence
-                    .observed_after
-                    .checked_add(1)
-                    .ok_or(ActionLearningError::CounterOverflow)?;
-            } else {
-                let mut evidence = ObservedEffectEvidence {
-                    attempts: 1,
-                    observed_after: 1,
-                    ..ObservedEffectEvidence::default()
-                };
-                increment_status(
-                    &mut evidence.succeeded,
-                    &mut evidence.failed,
-                    &mut evidence.inconclusive,
-                    status,
-                )?;
-                next.effects.insert(effect, evidence);
-            }
-        }
+        // Rebuild derived aggregates from retained attempt evidence. This
+        // correctly includes earlier attempts before an effect was first seen.
+        next.effects = aggregate_effects(&next.history)?;
 
         self.contexts.insert(key, next);
         Ok(())
@@ -207,6 +188,40 @@ fn increment_status(
     Ok(())
 }
 
+fn aggregate_effects(
+    history: &[ActionAttemptEvidence],
+) -> Result<BTreeMap<String, ObservedEffectEvidence>, ActionLearningError> {
+    let attempts = u64::try_from(history.len()).map_err(|_| ActionLearningError::CounterOverflow)?;
+    let mut effect_names = BTreeSet::new();
+    for attempt in history {
+        effect_names.extend(attempt.newly_observed.iter().cloned());
+    }
+
+    let mut effects = BTreeMap::new();
+    for effect in effect_names {
+        let mut evidence = ObservedEffectEvidence {
+            attempts,
+            ..ObservedEffectEvidence::default()
+        };
+        for attempt in history {
+            increment_status(
+                &mut evidence.succeeded,
+                &mut evidence.failed,
+                &mut evidence.inconclusive,
+                attempt.status,
+            )?;
+            if attempt.newly_observed.binary_search(&effect).is_ok() {
+                evidence.observed_after = evidence
+                    .observed_after
+                    .checked_add(1)
+                    .ok_or(ActionLearningError::CounterOverflow)?;
+            }
+        }
+        effects.insert(effect, evidence);
+    }
+    Ok(effects)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,8 +264,14 @@ mod tests {
     }
 
     #[test]
-    fn effect_frequency_counts_attempts_where_effect_was_not_observed() {
+    fn effect_frequency_includes_attempts_before_first_detection() {
         let mut learner = ActionModelLearner::new();
+        learner
+            .record_attempt("deploy", facts(&["ready"]), facts(&["ready"]), ExecutionStatus::Failed)
+            .unwrap();
+        learner
+            .record_attempt("deploy", facts(&["ready"]), facts(&["ready"]), ExecutionStatus::Failed)
+            .unwrap();
         learner
             .record_attempt(
                 "deploy",
@@ -259,23 +280,15 @@ mod tests {
                 ExecutionStatus::Succeeded,
             )
             .unwrap();
-        learner
-            .record_attempt(
-                "deploy",
-                facts(&["ready"]),
-                facts(&["ready"]),
-                ExecutionStatus::Failed,
-            )
-            .unwrap();
 
         let model = learner.model_for("deploy", facts(&["ready"])).unwrap();
         let effect = model.effects.get("service active").unwrap();
-        assert_eq!(model.attempts, 2);
-        assert_eq!(effect.attempts, 2);
+        assert_eq!(model.attempts, 3);
+        assert_eq!(effect.attempts, 3);
         assert_eq!(effect.observed_after, 1);
-        assert_eq!(effect.observed_rate(), Some((1, 2)));
+        assert_eq!(effect.observed_rate(), Some((1, 3)));
         assert_eq!(effect.succeeded, 1);
-        assert_eq!(effect.failed, 1);
+        assert_eq!(effect.failed, 2);
     }
 
     #[test]

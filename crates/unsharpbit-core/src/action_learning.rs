@@ -53,6 +53,61 @@ pub struct ActionContextModel {
     pub history: Vec<ActionAttemptEvidence>,
 }
 
+
+/// Uncertainty-aware estimate for observing one fact after an action attempt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionEffectEstimate {
+    pub fact: String,
+    pub observed_after: u64,
+    pub attempts: u64,
+    /// Descriptive observed-after frequency, not a causal probability.
+    pub rate: f64,
+    pub lower_95: f64,
+    pub upper_95: f64,
+    /// Whether the estimate meets the caller's minimum sample threshold.
+    pub supported: bool,
+}
+
+impl ActionContextModel {
+    /// Estimate observed-after frequencies for this exact action/context.
+    ///
+    /// Wilson intervals summarize binomial sampling uncertainty only. They do
+    /// not establish causality or transfer to another context. Effects with
+    /// too few attempts remain visible but are explicitly unsupported.
+    pub fn effect_estimates(&self, minimum_attempts: u64) -> Vec<ActionEffectEstimate> {
+        self.effects
+            .iter()
+            .map(|(fact, evidence)| {
+                let (lower_95, upper_95) =
+                    wilson_interval(evidence.observed_after, evidence.attempts);
+                ActionEffectEstimate {
+                    fact: fact.clone(),
+                    observed_after: evidence.observed_after,
+                    attempts: evidence.attempts,
+                    rate: evidence.observed_after as f64 / evidence.attempts as f64,
+                    lower_95,
+                    upper_95,
+                    supported: evidence.attempts >= minimum_attempts,
+                }
+            })
+            .collect()
+    }
+}
+
+fn wilson_interval(successes: u64, attempts: u64) -> (f64, f64) {
+    if attempts == 0 {
+        return (0.0, 1.0);
+    }
+    let n = attempts as f64;
+    let p = successes as f64 / n;
+    let z = 1.959_963_984_540_054_f64;
+    let z2 = z * z;
+    let denominator = 1.0 + z2 / n;
+    let center = (p + z2 / (2.0 * n)) / denominator;
+    let margin = z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt() / denominator;
+    ((center - margin).max(0.0), (center + margin).min(1.0))
+}
+
 /// Error while recording an observed action transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActionLearningError {
@@ -229,6 +284,50 @@ mod tests {
 
     fn facts(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+
+    #[test]
+    fn action_effect_estimates_expose_uncertainty_and_abstain_below_support() {
+        let mut learner = ActionModelLearner::new();
+        for _ in 0..2 {
+            learner
+                .record_attempt(
+                    "deploy",
+                    facts(&["ready"]),
+                    facts(&["ready", "deployed"]),
+                    ExecutionStatus::Succeeded,
+                )
+                .unwrap();
+        }
+        let model = learner.model_for("deploy", facts(&["ready"])).unwrap();
+        let estimate = &model.effect_estimates(3)[0];
+        assert_eq!(estimate.fact, "deployed");
+        assert_eq!((estimate.observed_after, estimate.attempts), (2, 2));
+        assert!(!estimate.supported);
+        assert!(estimate.lower_95 < estimate.rate);
+        assert!(estimate.upper_95 > estimate.rate);
+    }
+
+    #[test]
+    fn action_effect_estimates_mark_minimum_support_explicitly() {
+        let mut learner = ActionModelLearner::new();
+        for _ in 0..4 {
+            learner
+                .record_attempt(
+                    "deploy",
+                    facts(&["ready"]),
+                    facts(&["ready", "deployed"]),
+                    ExecutionStatus::Succeeded,
+                )
+                .unwrap();
+        }
+        let model = learner.model_for("deploy", facts(&["ready"])).unwrap();
+        let estimate = &model.effect_estimates(4)[0];
+        assert!(estimate.supported);
+        assert_eq!(estimate.rate, 1.0);
+        assert!(estimate.lower_95 < 1.0);
+        assert_eq!(estimate.upper_95, 1.0);
     }
 
     #[test]

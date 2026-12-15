@@ -279,3 +279,14 @@ These intervals quantify binomial sampling uncertainty under an IID
 assumption only. They do not remove confounding, prove that an action caused
 the observed fact, or justify transferring an estimate to a different
 pre-action context. The estimates are not yet consumed by the planner.
+
+
+### Post-execution snapshot failure
+
+The action-learning goal loop distinguishes an initial snapshot failure from a
+post-execution snapshot failure. In the latter case, `RunError::PostExecutionSnapshot` retains
+the execution receipt alongside the snapshot error. This matters because the
+action may already have changed the environment; callers must not mistake a
+failure to observe the result for proof that execution did not occur. Since no
+valid after-snapshot exists, the learner does not fabricate a transition
+record for that attempt.

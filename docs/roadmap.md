@@ -474,8 +474,11 @@ extended, and unseen configurations do not inherit a result.
 This is not yet intelligence or generalization. The model does not select
 causal variables, learn interactions across sparse contexts, predict outcomes
 for unseen states, choose information-gathering actions, or alter the planner.
-Those are explicit remaining requirements. The next implementation should
-build a context-comparison and uncertainty-aware reasoning layer on top of
-this representation, with abstention when evidence cannot distinguish
+Those are explicit remaining requirements. Exact joint-context storage
+also grows with the number of distinct observed combinations, so abstraction
+and bounded generalization must be designed against real task structure rather
+than by blindly retaining every possible combination. The next implementation
+should build a context-comparison and uncertainty-aware reasoning layer on top
+of this representation, with abstention when evidence cannot distinguish
 competing explanations. It must then be evaluated on held-out task outcomes
 before being allowed to change action ordering.

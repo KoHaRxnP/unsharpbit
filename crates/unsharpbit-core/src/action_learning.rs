@@ -191,7 +191,8 @@ fn increment_status(
 fn aggregate_effects(
     history: &[ActionAttemptEvidence],
 ) -> Result<BTreeMap<String, ObservedEffectEvidence>, ActionLearningError> {
-    let attempts = u64::try_from(history.len()).map_err(|_| ActionLearningError::CounterOverflow)?;
+    let attempts =
+        u64::try_from(history.len()).map_err(|_| ActionLearningError::CounterOverflow)?;
     let mut effect_names = BTreeSet::new();
     for attempt in history {
         effect_names.extend(attempt.newly_observed.iter().cloned());
@@ -267,10 +268,20 @@ mod tests {
     fn effect_frequency_includes_attempts_before_first_detection() {
         let mut learner = ActionModelLearner::new();
         learner
-            .record_attempt("deploy", facts(&["ready"]), facts(&["ready"]), ExecutionStatus::Failed)
+            .record_attempt(
+                "deploy",
+                facts(&["ready"]),
+                facts(&["ready"]),
+                ExecutionStatus::Failed,
+            )
             .unwrap();
         learner
-            .record_attempt("deploy", facts(&["ready"]), facts(&["ready"]), ExecutionStatus::Failed)
+            .record_attempt(
+                "deploy",
+                facts(&["ready"]),
+                facts(&["ready"]),
+                ExecutionStatus::Failed,
+            )
             .unwrap();
         learner
             .record_attempt(

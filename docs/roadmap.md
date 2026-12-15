@@ -520,3 +520,15 @@ compare learned predictions against later observations, detect model drift,
 choose informative experiments safely, and integrate only validated models
 into planning. A learned model must retain provenance and abstain outside its
 supported context. Held-out evaluation must precede policy integration.
+
+
+### M5 — Uncertainty-aware action effect estimation (implemented diagnostic)
+
+`ActionContextModel::effect_estimates` provides a descriptive
+observed-after frequency and 95% Wilson interval for each positive fact delta.
+A caller-defined minimum-attempt threshold labels estimates as supported or
+unsupported; low-support estimates are retained rather than discarded.
+This is still an exact-context diagnostic, not a causal transition model.
+The planner does not consume these estimates yet. The next step is to validate
+predictions on subsequent held-out executions, track model revisions and
+drift, and only then allow supported predictions to participate in search.

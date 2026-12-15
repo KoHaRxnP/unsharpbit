@@ -256,3 +256,10 @@ by the action. The current learner is in-memory, retains per-attempt history,
 and is not yet connected to planning or action selection. It is a first
 experience-backed action-model representation, not a completed learning
 system.
+
+
+A terminology note: “newly observed” means present in the after-snapshot but
+not listed in the before-snapshot. It does not prove that the fact began to
+exist during the action interval, because snapshot coverage may be incomplete
+and observations may be delayed. The learner therefore stores an observation
+delta, not a verified world-state effect.

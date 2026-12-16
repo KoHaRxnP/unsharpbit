@@ -2160,8 +2160,16 @@ mod tests {
             before
                 .observe(observation(subject, "ready", object, RelationTruth::Holds))
                 .unwrap();
-            let mut after = before.clone();
-            if changed {
+            let mut after = if changed {
+                let mut after = RelationalState::new();
+                after
+                    .observe(observation(
+                        subject,
+                        context_relation,
+                        object,
+                        RelationTruth::Holds,
+                    ))
+                    .unwrap();
                 after
                     .observe(observation(
                         subject,
@@ -2170,7 +2178,10 @@ mod tests {
                         RelationTruth::DoesNotHold,
                     ))
                     .unwrap();
-            }
+                after
+            } else {
+                before.clone()
+            };
             model
                 .record_attempt("deploy", before, after, outcome)
                 .unwrap();
@@ -2209,7 +2220,10 @@ mod tests {
             before
                 .observe(observation(service, "ready", database, RelationTruth::Holds))
                 .unwrap();
-            let mut after = before.clone();
+            let mut after = RelationalState::new();
+            after
+                .observe(observation(service, "uses", database, RelationTruth::Holds))
+                .unwrap();
             after
                 .observe(observation(service, "ready", database, RelationTruth::DoesNotHold))
                 .unwrap();
@@ -2232,6 +2246,7 @@ mod tests {
         assert_eq!((observed.succeeded, observed.failed), (2, 1));
     }
 
+    #[test]
     fn relational_change_evidence_keeps_outcomes_and_full_denominator_separate() {
         let relation = fact("A", "owns", "B");
         let mut before = RelationalState::new();

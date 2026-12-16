@@ -867,7 +867,12 @@ impl RelationalTransitionModel {
             .iter()
             .filter_map(|attempt| {
                 let matches = match_pattern(&attempt.before, &pattern, 2);
-                (matches.len() == 1).then(|| (attempt, matches[0].bindings.clone()))
+                if matches.len() != 1 {
+                    return None;
+                }
+                let bindings = matches[0].bindings.clone();
+                let distinct_entities: BTreeSet<_> = bindings.values().cloned().collect();
+                (distinct_entities.len() == bindings.len()).then_some((attempt, bindings))
             })
             .collect();
         let mut evidence = BTreeMap::new();
@@ -2261,6 +2266,33 @@ mod tests {
         let observed = &evidence[&change];
         assert_eq!(observed.observed_rate(), Some((3, 3)));
         assert_eq!((observed.succeeded, observed.failed), (2, 1));
+    }
+
+    #[test]
+    fn relational_change_pattern_evidence_abstains_on_ambiguous_embeddings() {
+        let mut before = RelationalState::new();
+        for leaf in ["left", "right"] {
+            before
+                .observe(observation("hub", "connects", leaf, RelationTruth::Holds))
+                .unwrap();
+        }
+        let mut after = before.clone();
+        after
+            .observe(observation("hub", "connects", "left", RelationTruth::DoesNotHold))
+            .unwrap();
+
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_attempt(
+                "update",
+                before.clone(),
+                after,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        let evidence =
+            model.change_pattern_evidence_in_matching_contexts("update", &before, 7, 8);
+        assert!(evidence.is_empty());
     }
 
     #[test]

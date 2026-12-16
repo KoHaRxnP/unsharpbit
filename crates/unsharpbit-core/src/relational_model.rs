@@ -502,23 +502,21 @@ impl RelationalTransitionModel {
         max_entities: usize,
         max_relations: usize,
     ) -> Vec<RelationalPatternEvidence> {
-        let mut groups: BTreeMap<Vec<PatternRelation>, RelationalPatternEvidence> =
-            BTreeMap::new();
+        let mut groups: BTreeMap<Vec<PatternRelation>, RelationalPatternEvidence> = BTreeMap::new();
         for attempt in self.attempts_for(action_name) {
-            let Some(pattern) =
-                canonical_pattern(&attempt.before, max_entities, max_relations)
+            let Some(pattern) = canonical_pattern(&attempt.before, max_entities, max_relations)
             else {
                 continue;
             };
-            let entry = groups
-                .entry(pattern.relations.clone())
-                .or_insert_with(|| RelationalPatternEvidence {
+            let entry = groups.entry(pattern.relations.clone()).or_insert_with(|| {
+                RelationalPatternEvidence {
                     pattern: pattern.clone(),
                     attempts: 0,
                     succeeded: 0,
                     failed: 0,
                     inconclusive: 0,
-                });
+                }
+            });
             entry.attempts = entry.attempts.saturating_add(1);
             match attempt.outcome {
                 RelationalAttemptOutcome::Succeeded => {
@@ -756,14 +754,32 @@ mod tests {
     #[test]
     fn automatic_pattern_induction_generalizes_across_entity_ids() {
         let mut model = RelationalTransitionModel::new();
-        for (service, store, node) in [
-            ("api-a", "db-a", "node-a"),
-            ("api-b", "db-b", "node-b"),
-        ] {
+        for (service, store, node) in [("api-a", "db-a", "node-a"), ("api-b", "db-b", "node-b")] {
             let mut before = RelationalState::new();
-            before.observe(observation(service, "depends_on", store, RelationTruth::Holds)).unwrap();
-            before.observe(observation(store, "replicated_to", node, RelationTruth::Holds)).unwrap();
-            model.record_attempt("deploy", before, RelationalState::new(), RelationalAttemptOutcome::Succeeded).unwrap();
+            before
+                .observe(observation(
+                    service,
+                    "depends_on",
+                    store,
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
+            before
+                .observe(observation(
+                    store,
+                    "replicated_to",
+                    node,
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
+            model
+                .record_attempt(
+                    "deploy",
+                    before,
+                    RelationalState::new(),
+                    RelationalAttemptOutcome::Succeeded,
+                )
+                .unwrap();
         }
         let patterns = model.discover_context_patterns("deploy", 2, 7, 16);
         assert_eq!(patterns.len(), 1);
@@ -772,29 +788,73 @@ mod tests {
         assert_eq!(patterns[0].pattern.relations.len(), 2);
 
         let mut new_state = RelationalState::new();
-        new_state.observe(observation("worker-x", "depends_on", "store-x", RelationTruth::Holds)).unwrap();
-        new_state.observe(observation("store-x", "replicated_to", "rack-x", RelationTruth::Holds)).unwrap();
+        new_state
+            .observe(observation(
+                "worker-x",
+                "depends_on",
+                "store-x",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
+        new_state
+            .observe(observation(
+                "store-x",
+                "replicated_to",
+                "rack-x",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
         assert_eq!(match_pattern(&new_state, &patterns[0].pattern, 8).len(), 1);
     }
 
     #[test]
     fn automatic_pattern_induction_keeps_outcomes_separate() {
         let mut model = RelationalTransitionModel::new();
-        for outcome in [RelationalAttemptOutcome::Succeeded, RelationalAttemptOutcome::Failed, RelationalAttemptOutcome::Inconclusive] {
+        for outcome in [
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Failed,
+            RelationalAttemptOutcome::Inconclusive,
+        ] {
             let mut before = RelationalState::new();
-            before.observe(observation("service", "uses", "cache", RelationTruth::Holds)).unwrap();
-            model.record_attempt("start", before, RelationalState::new(), outcome).unwrap();
+            before
+                .observe(observation(
+                    "service",
+                    "uses",
+                    "cache",
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
+            model
+                .record_attempt("start", before, RelationalState::new(), outcome)
+                .unwrap();
         }
         let patterns = model.discover_context_patterns("start", 3, 7, 8);
         assert_eq!(patterns.len(), 1);
-        assert_eq!((patterns[0].succeeded, patterns[0].failed, patterns[0].inconclusive), (1, 1, 1));
+        assert_eq!(
+            (
+                patterns[0].succeeded,
+                patterns[0].failed,
+                patterns[0].inconclusive
+            ),
+            (1, 1, 1)
+        );
     }
 
     #[test]
     fn automatic_pattern_induction_abstains_over_budget() {
         let mut state = RelationalState::new();
-        for (a, b) in [("a", "b"), ("b", "c"), ("c", "d"), ("d", "e"), ("e", "f"), ("f", "g"), ("g", "h")] {
-            state.observe(observation(a, "links", b, RelationTruth::Holds)).unwrap();
+        for (a, b) in [
+            ("a", "b"),
+            ("b", "c"),
+            ("c", "d"),
+            ("d", "e"),
+            ("e", "f"),
+            ("f", "g"),
+            ("g", "h"),
+        ] {
+            state
+                .observe(observation(a, "links", b, RelationTruth::Holds))
+                .unwrap();
         }
         assert!(canonical_pattern(&state, 7, 32).is_none());
         assert!(canonical_pattern(&state, 8, 2).is_none());

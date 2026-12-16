@@ -245,7 +245,12 @@ fn collect_feature_subsets(
     }
     if remaining == 0 {
         *remaining_budget -= 1;
-        output.insert(indexes.iter().map(|index| features[*index].clone()).collect());
+        output.insert(
+            indexes
+                .iter()
+                .map(|index| features[*index].clone())
+                .collect(),
+        );
         return;
     }
     let last_start = features.len().saturating_sub(remaining);
@@ -480,21 +485,31 @@ mod tests {
     fn discovery_finds_supported_partial_contexts_without_manual_patterns() {
         let mut model = FeatureContextExperienceModel::new();
         for _ in 0..12 {
-            model.record(
-                "deploy",
-                ["load=low".into(), "region=east".into(), "cache=warm".into()],
-                ActionOutcome::Succeeded,
-            ).unwrap();
-            model.record(
-                "deploy",
-                ["load=low".into(), "region=west".into(), "cache=warm".into()],
-                ActionOutcome::Succeeded,
-            ).unwrap();
-            model.record(
-                "deploy",
-                ["load=high".into(), "region=east".into(), "cache=warm".into()],
-                ActionOutcome::Failed,
-            ).unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=east".into(), "cache=warm".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=west".into(), "cache=warm".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record(
+                    "deploy",
+                    [
+                        "load=high".into(),
+                        "region=east".into(),
+                        "cache=warm".into(),
+                    ],
+                    ActionOutcome::Failed,
+                )
+                .unwrap();
         }
 
         let discovered = model.discover_abstractions("deploy", 1, 8, 2, 32).unwrap();
@@ -503,25 +518,29 @@ mod tests {
                 && candidate.status == ContextAbstractionStatus::ConsistentAcrossObservedContexts
                 && candidate.contributing_contexts.len() == 2
         }));
-        assert!(discovered.iter().all(|candidate| {
-            candidate.required_features.len() >= 2
-        }));
+        assert!(discovered
+            .iter()
+            .all(|candidate| { candidate.required_features.len() >= 2 }));
     }
 
     #[test]
     fn discovery_does_not_promote_heterogeneous_contexts_to_consistent_abstractions() {
         let mut model = FeatureContextExperienceModel::new();
         for _ in 0..24 {
-            model.record(
-                "deploy",
-                ["load=low".into(), "region=east".into()],
-                ActionOutcome::Succeeded,
-            ).unwrap();
-            model.record(
-                "deploy",
-                ["load=low".into(), "region=west".into()],
-                ActionOutcome::Failed,
-            ).unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=east".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=west".into()],
+                    ActionOutcome::Failed,
+                )
+                .unwrap();
         }
 
         let discovered = model.discover_abstractions("deploy", 1, 8, 2, 16).unwrap();
@@ -538,22 +557,31 @@ mod tests {
     fn discovery_respects_candidate_budget_and_skips_context_free_patterns() {
         let mut model = FeatureContextExperienceModel::new();
         for _ in 0..4 {
-            model.record(
-                "deploy",
-                ["a=1".into(), "b=1".into(), "c=1".into(), "d=1".into()],
-                ActionOutcome::Succeeded,
-            ).unwrap();
-            model.record(
-                "deploy",
-                ["a=1".into(), "b=1".into(), "c=2".into(), "d=1".into()],
-                ActionOutcome::Succeeded,
-            ).unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["a=1".into(), "b=1".into(), "c=1".into(), "d=1".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["a=1".into(), "b=1".into(), "c=2".into(), "d=1".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
         }
 
         let discovered = model.discover_abstractions("deploy", 2, 2, 2, 1).unwrap();
         assert!(discovered.len() <= 1);
-        assert!(discovered.iter().all(|candidate| !candidate.required_features.is_empty()));
-        assert!(model.discover_abstractions("deploy", 2, 2, 2, 0).unwrap().is_empty());
+        assert!(discovered
+            .iter()
+            .all(|candidate| !candidate.required_features.is_empty()));
+        assert!(model
+            .discover_abstractions("deploy", 2, 2, 2, 0)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

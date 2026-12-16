@@ -553,3 +553,13 @@ This is an initial information-gathering loop, not yet an autonomous experiment 
 `InformationGatheringExperience` records, per exact requested fact, how often an adapter established that fact versus returned no matching observation. Duplicate requests count once per round, unrequested statements are ignored, and updates are atomic. The model can order future requests by keeping untried facts ahead of tried facts and preferring higher historical establishment fractions among tried facts, while preserving structural goal-distance/support tie-breaks.
 
 This is a descriptive adapter-observability signal, not a probability guarantee, a claim that missing facts are false, or a measure of information gain or downstream task utility. It is deliberately exact-fact scoped: it does not generalize between related requests or pool different adapters. `run_goal_with_information_gathering_experience` now accepts a caller-owned model, orders each candidate batch using its history before applying the existing cost/request budgets, and records only validated exact-request outcomes after a successful gatherer call. The original goal-loop API remains available without learning. Callers must keep separate models for distinct gatherers because adapter identity is not yet encoded in the model. This integration is a first policy hook, not evidence of improved task success; held-out evaluation, stable adapter identity, and protection against environment drift remain open.
+
+The experience model now distinguishes adapter observability from downstream
+decision impact. For each accepted information batch, it reuses the same
+pre-gather snapshot and bounded planner to identify facts that are individually
+necessary for a plan to become available (leave-one-out checks). Historical
+plan-enablement fractions are used as an additional request-ordering signal;
+unassessed facts remain exploratory. This is a counterfactual diagnostic over
+the declared action model, not causal evidence or a guarantee of goal
+achievement. Synergistic facts may not receive individual credit, and the
+extra searches add computation proportional to the accepted batch size.

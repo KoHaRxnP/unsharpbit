@@ -584,7 +584,8 @@ pub struct RelationalRefinementValidation {
 
 impl RelationalRefinementValidation {
     pub fn decisive_attempts(&self) -> u64 {
-        self.validation_succeeded.saturating_add(self.validation_failed)
+        self.validation_succeeded
+            .saturating_add(self.validation_failed)
     }
 
     /// A candidate is supported only when future decisive observations meet
@@ -720,13 +721,15 @@ impl RelationalTransitionModel {
             validation.validation_attempts = validation.validation_attempts.saturating_add(1);
             match outcome {
                 RelationalAttemptOutcome::Succeeded => {
-                    validation.validation_succeeded = validation.validation_succeeded.saturating_add(1);
+                    validation.validation_succeeded =
+                        validation.validation_succeeded.saturating_add(1);
                 }
                 RelationalAttemptOutcome::Failed => {
                     validation.validation_failed = validation.validation_failed.saturating_add(1);
                 }
                 RelationalAttemptOutcome::Inconclusive => {
-                    validation.validation_inconclusive = validation.validation_inconclusive.saturating_add(1);
+                    validation.validation_inconclusive =
+                        validation.validation_inconclusive.saturating_add(1);
                 }
             }
         }
@@ -740,7 +743,8 @@ impl RelationalTransitionModel {
         analysis: &RelationalPredictionErrorAnalysis,
     ) -> usize {
         const MAX_HYPOTHESES_PER_ACTION: usize = 256;
-        let validations = self.refinement_validations
+        let validations = self
+            .refinement_validations
             .entry(analysis.action_name.clone())
             .or_default();
         let mut added = 0;
@@ -794,7 +798,12 @@ impl RelationalTransitionModel {
         max_relations: usize,
     ) -> Option<RelationalPredictionErrorAnalysis> {
         let analysis = self.analyze_prediction_error(
-            action_name, current, assessment, observed, max_entities, max_relations,
+            action_name,
+            current,
+            assessment,
+            observed,
+            max_entities,
+            max_relations,
         )?;
         self.retain_prediction_error_analysis(analysis.clone());
         Some(analysis)
@@ -1069,9 +1078,17 @@ mod tests {
     fn refinement_hypothesis_uses_only_future_attempts() {
         let mut model = RelationalTransitionModel::new();
         let mut base = RelationalState::new();
-        base.observe(observation("api", "uses", "database", RelationTruth::Holds)).unwrap();
+        base.observe(observation("api", "uses", "database", RelationTruth::Holds))
+            .unwrap();
         let mut enriched = base.clone();
-        enriched.observe(observation("api", "blocked_by", "policy", RelationTruth::Holds)).unwrap();
+        enriched
+            .observe(observation(
+                "api",
+                "blocked_by",
+                "policy",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
         let pattern = canonical_pattern(&base, 7, 8).unwrap();
         let analysis = RelationalPredictionErrorAnalysis {
             action_name: "deploy".to_owned(),
@@ -1088,17 +1105,44 @@ mod tests {
             }],
         };
 
-        model.record_attempt("deploy", enriched.clone(), RelationalState::new(), RelationalAttemptOutcome::Failed).unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                enriched.clone(),
+                RelationalState::new(),
+                RelationalAttemptOutcome::Failed,
+            )
+            .unwrap();
         assert_eq!(model.retain_refinement_hypotheses(&analysis), 1);
-        assert_eq!(model.refinement_validations_for("deploy")[0].validation_attempts, 0);
+        assert_eq!(
+            model.refinement_validations_for("deploy")[0].validation_attempts,
+            0
+        );
 
-        model.record_attempt("deploy", enriched.clone(), RelationalState::new(), RelationalAttemptOutcome::Failed).unwrap();
-        model.record_attempt("deploy", enriched.clone(), RelationalState::new(), RelationalAttemptOutcome::Inconclusive).unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                enriched.clone(),
+                RelationalState::new(),
+                RelationalAttemptOutcome::Failed,
+            )
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                enriched.clone(),
+                RelationalState::new(),
+                RelationalAttemptOutcome::Inconclusive,
+            )
+            .unwrap();
         let validation = &model.refinement_validations_for("deploy")[0];
         assert_eq!(validation.validation_attempts, 2);
         assert_eq!(validation.validation_failed, 1);
         assert_eq!(validation.validation_inconclusive, 1);
-        assert_eq!(validation.supported_outcome(1), Some(RelationalPredictedOutcome::Failed));
+        assert_eq!(
+            validation.supported_outcome(1),
+            Some(RelationalPredictedOutcome::Failed)
+        );
         assert_eq!(validation.supported_outcome(2), None);
     }
 
@@ -1106,9 +1150,17 @@ mod tests {
     fn refinement_hypothesis_abstains_on_mixed_future_outcomes() {
         let mut model = RelationalTransitionModel::new();
         let mut base = RelationalState::new();
-        base.observe(observation("api", "uses", "database", RelationTruth::Holds)).unwrap();
+        base.observe(observation("api", "uses", "database", RelationTruth::Holds))
+            .unwrap();
         let mut enriched = base.clone();
-        enriched.observe(observation("api", "blocked_by", "policy", RelationTruth::Holds)).unwrap();
+        enriched
+            .observe(observation(
+                "api",
+                "blocked_by",
+                "policy",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
         let analysis = RelationalPredictionErrorAnalysis {
             action_name: "deploy".to_owned(),
             predicted: RelationalPredictedOutcome::Succeeded,
@@ -1124,9 +1176,26 @@ mod tests {
             }],
         };
         model.retain_refinement_hypotheses(&analysis);
-        model.record_attempt("deploy", enriched.clone(), RelationalState::new(), RelationalAttemptOutcome::Succeeded).unwrap();
-        model.record_attempt("deploy", enriched, RelationalState::new(), RelationalAttemptOutcome::Failed).unwrap();
-        assert_eq!(model.refinement_validations_for("deploy")[0].supported_outcome(2), None);
+        model
+            .record_attempt(
+                "deploy",
+                enriched.clone(),
+                RelationalState::new(),
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                enriched,
+                RelationalState::new(),
+                RelationalAttemptOutcome::Failed,
+            )
+            .unwrap();
+        assert_eq!(
+            model.refinement_validations_for("deploy")[0].supported_outcome(2),
+            None
+        );
     }
 
     #[test]

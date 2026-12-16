@@ -124,7 +124,12 @@ where
     let refinement_analysis =
         if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
             model.analyze_prediction_error(
-                &action.name, &before, &assessment, observed, max_entities, max_relations,
+                &action.name,
+                &before,
+                &assessment,
+                observed,
+                max_entities,
+                max_relations,
             )
         } else {
             None

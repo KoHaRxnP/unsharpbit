@@ -307,3 +307,20 @@ present in that snapshot; it is not proof of negation or causal failure.
 Unknown exact contexts produce no prediction, and low-support estimates
 abstain. This is the foundation for prospective evaluation; these predictions
 are not yet fed into search or used to assert world-state facts.
+
+
+### Prospective evaluation in the goal loop
+
+`run_goal_with_action_learning` now asks the learner for an exact-context
+prediction before executing the selected action. The current loop uses a
+minimum of three prior attempts as its explicit support threshold. After
+execution it obtains a fresh environment snapshot, evaluates the frozen
+prediction against that snapshot, retains the evaluation, and only then
+records the new attempt into the learner.
+
+This ordering prevents the current outcome from leaking into its own
+prediction. A prediction is never inserted into the knowledge base and never
+changes the planner's state. Unknown contexts produce no prediction; low
+support produces abstention. The threshold is currently a fixed conservative
+default in this execution API and should become caller-configurable before
+broader use. Evaluation history is in-memory and currently unbounded.

@@ -866,3 +866,22 @@ matching narrows which attempts are compared; it does not yet learn a
 transferable, entity-independent effect rule. The method abstains when the
 context cannot be canonicalized within its configured bounds. It also remains
 descriptive rather than causal.
+
+### Entity-independent relational change patterns
+
+The transition model now also exposes
+`change_pattern_evidence_in_matching_contexts(action, context, ...)`.
+Unlike the exact-identity change summary, this maps a change's subject and
+object to variables in the matched pre-action context. Structurally equivalent
+attempts involving different entity IDs can therefore contribute to the same
+change-pattern evidence.
+
+Only attempts with exactly one embedding of the query context are included;
+ambiguous embeddings are excluded rather than assigned arbitrary variable
+bindings. A change is included only when both endpoints are bound by that
+context, so changes involving newly appearing or unrelated entities are
+currently omitted. The denominator counts uniquely mappable matching
+attempts. Outcome counts remain separate, and the evidence is still temporal
+association rather than a causal action-effect rule. This is a bounded
+abstraction step, not yet a learned transition model that can safely predict
+effects in unseen states.

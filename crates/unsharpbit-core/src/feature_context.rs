@@ -373,7 +373,7 @@ mod tests {
                 ["load=low".to_owned(), "load=high".to_owned()],
                 ContextAbstractionQuery {
                     max_additional_features: 1,
-                    minimum_decisive_per_context: 1
+                    minimum_decisive_per_context: 1,
                     minimum_contexts: 2,
                 },
             ),

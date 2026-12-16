@@ -58,70 +58,103 @@ pub struct InformationRequest {
     pub fact: String,
     /// Actions that require this fact as a precondition.
     pub requesting_actions: Vec<String>,
+    /// Minimum number of declared action transitions from this fact to a goal.
+    pub goal_distance: usize,
+    /// Number of distinct declared actions that require this fact.
+    pub supporting_action_count: usize,
 }
 
-/// Derive the smallest conservative set of information requests relevant to a goal.
-////
-/// Relevance is computed backwards from goal conditions through declared action
-/// effects and preconditions. Actions that cannot contribute to any goal
-/// condition are excluded. Goal conditions themselves remain directly
-/// queryable, allowing an adapter to verify that a goal already holds.
+/// Derive goal-relevant information requests, ordered by structural proximity to the goal.
+///
+/// Goal conditions have distance zero. Preconditions of actions that directly
+/// produce a goal condition have distance one; preconditions farther upstream
+/// receive larger distances. Ties prefer facts required by more distinct actions.
+/// These are graph heuristics, not estimates of information gain or success probability.
 pub fn derive_information_requests(
     state: &crate::State,
     goal: &crate::Goal,
     actions: &[Action],
     already_queried: &BTreeSet<String>,
 ) -> Vec<InformationRequest> {
-    let mut relevant_facts = goal.conditions.iter().cloned().collect::<BTreeSet<_>>();
-    let mut relevant_actions = BTreeSet::new();
+    let mut fact_distances = goal
+        .conditions
+        .iter()
+        .cloned()
+        .map(|fact| (fact, 0usize))
+        .collect::<BTreeMap<_, _>>();
+    let mut action_distances = vec![None; actions.len()];
     let mut changed = true;
 
     while changed {
         changed = false;
-        for action in actions {
-            if relevant_actions.contains(&action.name) {
-                continue;
-            }
-            if action
+        for (index, action) in actions.iter().enumerate() {
+            let Some(effect_distance) = action
                 .effects
                 .iter()
-                .any(|effect| relevant_facts.contains(&effect.statement))
-            {
-                relevant_actions.insert(action.name.clone());
-                for precondition in &action.preconditions {
-                    changed |= relevant_facts.insert(precondition.clone());
+                .filter_map(|effect| fact_distances.get(&effect.statement).copied())
+                .min()
+            else {
+                continue;
+            };
+            let candidate_distance = effect_distance.saturating_add(1);
+            if action_distances[index].is_some_and(|known| known <= candidate_distance) {
+                continue;
+            }
+            action_distances[index] = Some(candidate_distance);
+            changed = true;
+            for precondition in &action.preconditions {
+                let improves = fact_distances
+                    .get(precondition)
+                    .is_none_or(|known| candidate_distance < *known);
+                if improves {
+                    fact_distances.insert(precondition.clone(), candidate_distance);
+                    changed = true;
                 }
             }
         }
     }
 
-    let mut requests = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut requests = BTreeMap::<String, (usize, BTreeSet<String>)>::new();
     for condition in &goal.conditions {
         if !state.has_observed(condition) && !already_queried.contains(condition) {
-            requests.entry(condition.clone()).or_default();
+            requests.entry(condition.clone()).or_insert((0, BTreeSet::new()));
         }
     }
-    for action in actions {
-        if !relevant_actions.contains(&action.name) {
+    for (index, action) in actions.iter().enumerate() {
+        let Some(distance) = action_distances[index] else {
             continue;
-        }
+        };
         for precondition in &action.preconditions {
-            if !state.has_observed(precondition) && !already_queried.contains(precondition) {
-                requests
-                    .entry(precondition.clone())
-                    .or_default()
-                    .insert(action.name.clone());
+            if state.has_observed(precondition) || already_queried.contains(precondition) {
+                continue;
             }
+            let entry = requests
+                .entry(precondition.clone())
+                .or_insert_with(|| (distance, BTreeSet::new()));
+            entry.0 = entry.0.min(distance);
+            entry.1.insert(action.name.clone());
         }
     }
 
-    requests
+    let mut batch = requests
         .into_iter()
-        .map(|(fact, names)| InformationRequest {
-            fact,
-            requesting_actions: names.into_iter().collect(),
+        .map(|(fact, (goal_distance, names))| {
+            let supporting_action_count = names.len();
+            InformationRequest {
+                fact,
+                requesting_actions: names.into_iter().collect(),
+                goal_distance,
+                supporting_action_count,
+            }
         })
-        .collect()
+        .collect::<Vec<_>>();
+    batch.sort_by(|left, right| {
+        left.goal_distance
+            .cmp(&right.goal_distance)
+            .then_with(|| right.supporting_action_count.cmp(&left.supporting_action_count))
+            .then_with(|| left.fact.cmp(&right.fact))
+    });
+    batch
 }
 
 /// Adapter for actively gathering direct evidence about requested facts.

@@ -227,6 +227,13 @@ pub struct PredictionDriftAssessment {
     pub recent_interval_95: Option<(f64, f64)>,
 }
 
+/// A learned positive effect whose recent prospective outcomes suggest drift.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DriftedEffect {
+    pub fact: String,
+    pub assessment: PredictionDriftAssessment,
+}
+
 /// Error while recording an observed action transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActionLearningError {
@@ -475,6 +482,43 @@ impl ActionModelLearner {
         }
     }
 
+    /// List supported predicted effects with a potential context-local drift signal.
+    ///
+    /// This is a conservative execution guard, not a causal diagnosis. Effects
+    /// without sufficient prediction support or two complete outcome windows
+    /// are not returned; callers should still treat unknown effects cautiously.
+    pub fn potentially_drifted_effects(
+        &self,
+        action_name: &str,
+        context: impl IntoIterator<Item = String>,
+        minimum_attempts: u64,
+        window_size: usize,
+    ) -> Vec<DriftedEffect> {
+        let context: Vec<String> = context
+            .into_iter()
+            .filter(|value| !value.trim().is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let Some(model) = self.contexts.get(&(action_name.to_owned(), context.clone())) else {
+            return Vec::new();
+        };
+        model
+            .effect_estimates(minimum_attempts)
+            .into_iter()
+            .filter(|estimate| estimate.supported)
+            .filter_map(|estimate| {
+                let assessment = self.assess_prediction_drift(
+                    action_name, context.clone(), &estimate.fact, window_size,
+                );
+                (assessment.status == PredictionDriftStatus::PotentialDrift).then_some(DriftedEffect {
+                    fact: estimate.fact,
+                    assessment,
+                })
+            })
+            .collect()
+    }
+
     /// Return all learned contexts for an action in deterministic order.
     pub fn models_for_action(&self, action_name: &str) -> Vec<&ActionContextModel> {
         self.contexts
@@ -591,6 +635,28 @@ mod tests {
         assert_eq!(estimate.rate, 1.0);
         assert!(estimate.lower_95 < 1.0);
         assert_eq!(estimate.upper_95, 1.0);
+    }
+
+    #[test]
+    fn drift_guard_returns_only_supported_effects_with_potential_drift() {
+        let mut learner = ActionModelLearner::new();
+        for _ in 0..3 {
+            learner.record_attempt("compile", facts(&["source"]), facts(&["artifact"]), ExecutionStatus::Succeeded).unwrap();
+        }
+        for outcome in [
+            PredictionOutcome::Observed, PredictionOutcome::Observed, PredictionOutcome::Observed, PredictionOutcome::Observed,
+            PredictionOutcome::Observed, PredictionOutcome::Observed, PredictionOutcome::Observed, PredictionOutcome::Observed,
+            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved, PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved, PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
+        ] {
+            learner.record_prediction_evaluation(PredictionEvaluation {
+                action_name: "compile".to_owned(), context: facts(&["source"]),
+                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome }],
+            });
+        }
+        let drifted = learner.potentially_drifted_effects("compile", facts(&["source"]), 3, 8);
+        assert_eq!(drifted.len(), 1);
+        assert_eq!(drifted[0].fact, "artifact");
     }
 
     #[test]

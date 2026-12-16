@@ -179,7 +179,6 @@ pub struct RelationalGoalRunOptions {
 pub type RelationalGoalRunResult<ExecutionError, SnapshotError, RelationalError> =
     Result<RunOutcome, RelationalGoalRunError<ExecutionError, SnapshotError, RelationalError>>;
 
-
 /// Reorder equally viable search branches using prospective outcome evidence.
 /// Predicted failures are deprioritized, never removed; unknown actions remain
 /// eligible and original order breaks ties deterministically.
@@ -1642,7 +1641,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn relational_prediction_reorders_search_branches_without_removing_actions() {
         use crate::relational_model::RelationalPredictedOutcome::{Failed, Succeeded};
@@ -1659,7 +1657,10 @@ mod tests {
         });
 
         assert_eq!(
-            ordered.iter().map(|action| action.name.as_str()).collect::<Vec<_>>(),
+            ordered
+                .iter()
+                .map(|action| action.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["preferred", "unknown", "risky"]
         );
         assert!(ordered.contains(&risky));

@@ -1251,7 +1251,10 @@ mod tests {
             .find(|request| request.fact == "permission granted")
             .unwrap();
         assert_eq!(permission_request.requesting_actions, ["complete"]);
-        assert!(gatherer.requests.iter().any(|request| request.fact == "goal"));
+        assert!(gatherer
+            .requests
+            .iter()
+            .any(|request| request.fact == "goal"));
         assert!(knowledge.is_observed("permission granted"));
         assert!(knowledge.is_observed("goal"));
     }
@@ -1287,8 +1290,14 @@ mod tests {
         assert!(!knowledge.is_observed("permission granted"));
         assert!(!knowledge.is_unknown("permission granted"));
         assert_eq!(gatherer.requests.len(), 2);
-        assert!(gatherer.requests.iter().any(|request| request.fact == "permission granted"));
-        assert!(gatherer.requests.iter().any(|request| request.fact == "goal"));
+        assert!(gatherer
+            .requests
+            .iter()
+            .any(|request| request.fact == "permission granted"));
+        assert!(gatherer
+            .requests
+            .iter()
+            .any(|request| request.fact == "goal"));
     }
 
     struct DivergingExecutor {

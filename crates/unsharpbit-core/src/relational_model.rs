@@ -291,6 +291,10 @@ pub enum RelationalChange {
 pub enum RelationalChangePattern {
     BeganToHold(PatternRelation),
     CeasedToHold(PatternRelation),
+    /// A relation absent from the pre-action observation and present afterward.
+    /// This is an observation-coverage change, not proof that an entity or
+    /// relation was created by the action.
+    NewlyObserved(PatternRelation),
 }
 
 fn abstract_change(
@@ -313,6 +317,32 @@ fn abstract_change(
     } else {
         RelationalChangePattern::CeasedToHold(relation)
     })
+}
+
+ 
+fn abstract_newly_observed(
+    fact: &RelationalFact,
+    bindings: &BTreeMap<String, EntityId>,
+    unbound_entity: &EntityId,
+) -> Option<RelationalChangePattern> {
+    let term_for = |entity: &EntityId| {
+        bindings
+            .iter()
+            .find_map(|(name, bound)| {
+                (bound == entity).then(|| PatternTerm::Variable(name.clone()))
+            })
+            .or_else(|| {
+                (entity == unbound_entity)
+                    .then(|| PatternTerm::Variable("$unbound0".to_owned()))
+            })
+    };
+    let subject = term_for(&fact.subject)?;
+    let object = term_for(&fact.object)?;
+    Some(RelationalChangePattern::NewlyObserved(PatternRelation::new(
+        subject,
+        fact.relation.clone(),
+        object,
+    )))
 }
 
 /// Delta between two partial snapshots. Unknown-to-known transitions are
@@ -877,10 +907,36 @@ impl RelationalTransitionModel {
             .collect();
         let mut evidence = BTreeMap::new();
         for (attempt, bindings) in &mapped {
+            let mut patterns = Vec::new();
             for change in &attempt.delta.changes {
-                let Some(pattern_change) = abstract_change(change, bindings) else {
-                    continue;
-                };
+                if let Some(pattern_change) = abstract_change(change, bindings) {
+                    patterns.push(pattern_change);
+                }
+            }
+
+            // A single unbound endpoint can be represented as an anonymous
+            // per-attempt variable. Multiple unbound entities are abstained
+            // on rather than assigned an arbitrary cross-attempt ordering.
+            let unbound_entities: BTreeSet<_> = attempt
+                .delta
+                .newly_observed
+                .iter()
+                .flat_map(|fact| [&fact.subject, &fact.object])
+                .filter(|entity| !bindings.values().any(|bound| bound == *entity))
+                .cloned()
+                .collect();
+            if unbound_entities.len() == 1 {
+                let unbound = unbound_entities.iter().next().expect("one entity");
+                for fact in &attempt.delta.newly_observed {
+                    if let Some(pattern_change) =
+                        abstract_newly_observed(fact, bindings, unbound)
+                    {
+                        patterns.push(pattern_change);
+                    }
+                }
+            }
+
+            for pattern_change in patterns {
                 let entry =
                     evidence
                         .entry(pattern_change)
@@ -2266,6 +2322,69 @@ mod tests {
         let observed = &evidence[&change];
         assert_eq!(observed.observed_rate(), Some((3, 3)));
         assert_eq!((observed.succeeded, observed.failed), (2, 1));
+    }
+
+    #[test]
+    fn relational_change_patterns_generalize_one_unbound_endpoint() {
+        let mut model = RelationalTransitionModel::new();
+        for (service, generated, outcome) in [
+            ("api-a", "job-a", RelationalAttemptOutcome::Succeeded),
+            ("api-b", "job-b", RelationalAttemptOutcome::Succeeded),
+            ("api-c", "job-c", RelationalAttemptOutcome::Failed),
+        ] {
+            let mut before = RelationalState::new();
+            before
+                .observe(observation(service, "uses", "database", RelationTruth::Holds))
+                .unwrap();
+            let mut after = before.clone();
+            after
+                .observe(observation(service, "produces", generated, RelationTruth::Holds))
+                .unwrap();
+            model.record_attempt("launch", before, after, outcome).unwrap();
+        }
+
+        let mut query = RelationalState::new();
+        query
+            .observe(observation("api-new", "uses", "db-new", RelationTruth::Holds))
+            .unwrap();
+        let evidence =
+            model.change_pattern_evidence_in_matching_contexts("launch", &query, 7, 8);
+        let pattern = RelationalChangePattern::NewlyObserved(PatternRelation::new(
+            PatternTerm::Variable("v0".to_owned()),
+            RelationType::new("produces").unwrap(),
+            PatternTerm::Variable("$unbound0".to_owned()),
+        ));
+        let observed = &evidence[&pattern];
+        assert_eq!(observed.observed_rate(), Some((3, 3)));
+        assert_eq!((observed.succeeded, observed.failed), (2, 1));
+    }
+
+    #[test]
+    fn relational_change_patterns_abstain_on_multiple_unbound_entities() {
+        let mut before = RelationalState::new();
+        before
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let mut after = before.clone();
+        after
+            .observe(observation("api", "produces", "job", RelationTruth::Holds))
+            .unwrap();
+        after
+            .observe(observation("worker", "handles", "job", RelationTruth::Holds))
+            .unwrap();
+
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_attempt(
+                "launch",
+                before.clone(),
+                after,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        let evidence =
+            model.change_pattern_evidence_in_matching_contexts("launch", &before, 7, 8);
+        assert!(evidence.is_empty());
     }
 
     #[test]

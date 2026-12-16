@@ -582,3 +582,19 @@ still depends on caller-supplied `name=value` strings, so the system has not
 learned a semantic ontology or discovered abstractions by itself. Next work
 must validate abstractions on held-out contexts, represent temporal and
 relational structure, and only then connect supported abstractions to planning.
+
+The next M5.5 increment adds bounded candidate discovery:
+`FeatureContextExperienceModel::discover_abstractions` enumerates partial
+feature subsets from observed exact contexts, then evaluates each candidate
+against other stored contexts using the same support and interval-consistency
+checks. The caller controls the maximum number of omitted dimensions, minimum
+per-context decisive support, minimum number of contexts, and total candidate
+patterns examined. Only supported candidates are returned; heterogeneous
+candidates remain explicitly marked rather than being discarded or silently
+pooled.
+
+This is automatic subset enumeration over a caller-defined feature vocabulary,
+not semantic concept formation. Candidate enumeration is deliberately capped,
+and the discovered abstractions are not yet used by action selection or
+planning. The next critical step is held-out validation across unseen context
+combinations before any abstraction is allowed to influence decisions.

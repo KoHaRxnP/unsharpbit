@@ -145,9 +145,7 @@ pub struct EntityHistory {
 }
 
 impl EntityHistory {
-    pub fn relation_observations(
-        &self,
-    ) -> impl Iterator<Item = (&EntityRelationSignature, u64)> {
+    pub fn relation_observations(&self) -> impl Iterator<Item = (&EntityRelationSignature, u64)> {
         self.relation_observations
             .iter()
             .map(|(signature, count)| (signature, *count))
@@ -217,12 +215,15 @@ impl EntityHistoryModel {
         }
 
         for (entity, signatures) in observed {
-            let history = self.entities.entry(entity).or_insert_with(|| EntityHistory {
-                first_seen_sequence: sequence,
-                last_seen_sequence: sequence,
-                observed_in_snapshots: 0,
-                relation_observations: BTreeMap::new(),
-            });
+            let history = self
+                .entities
+                .entry(entity)
+                .or_insert_with(|| EntityHistory {
+                    first_seen_sequence: sequence,
+                    last_seen_sequence: sequence,
+                    observed_in_snapshots: 0,
+                    relation_observations: BTreeMap::new(),
+                });
             history.last_seen_sequence = sequence;
             history.observed_in_snapshots += 1;
             for signature in signatures {
@@ -1573,16 +1574,31 @@ mod tests {
         let mut history = EntityHistoryModel::new();
         let mut first = RelationalState::new();
         first
-            .observe(observation("service-a", "uses", "database-a", RelationTruth::Holds))
+            .observe(observation(
+                "service-a",
+                "uses",
+                "database-a",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         history.record_snapshot(10, &first).unwrap();
 
         let mut second = RelationalState::new();
         second
-            .observe(observation("service-a", "uses", "database-a", RelationTruth::DoesNotHold))
+            .observe(observation(
+                "service-a",
+                "uses",
+                "database-a",
+                RelationTruth::DoesNotHold,
+            ))
             .unwrap();
         second
-            .observe(observation("service-a", "calls", "worker-a", RelationTruth::Holds))
+            .observe(observation(
+                "service-a",
+                "calls",
+                "worker-a",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         history.record_snapshot(12, &second).unwrap();
 
@@ -1645,9 +1661,7 @@ mod tests {
             .observe(observation("api", "uses", "db", RelationTruth::Holds))
             .unwrap();
         history.record_snapshot(1, &first).unwrap();
-        history
-            .record_snapshot(2, &RelationalState::new())
-            .unwrap();
+        history.record_snapshot(2, &RelationalState::new()).unwrap();
 
         let api = history.entity(&entity("api")).unwrap();
         assert_eq!(api.first_seen_sequence, 1);

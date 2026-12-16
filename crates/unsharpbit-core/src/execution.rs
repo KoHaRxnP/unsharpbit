@@ -82,7 +82,11 @@ pub fn derive_information_requests(
             if relevant_actions.contains(&action.name) {
                 continue;
             }
-            if action.effects.iter().any(|effect| relevant_facts.contains(&effect.statement)) {
+            if action
+                .effects
+                .iter()
+                .any(|effect| relevant_facts.contains(&effect.statement))
+            {
                 relevant_actions.insert(action.name.clone());
                 for precondition in &action.preconditions {
                     changed |= relevant_facts.insert(precondition.clone());
@@ -104,7 +108,10 @@ pub fn derive_information_requests(
         }
         for precondition in &action.preconditions {
             if !state.has_observed(precondition) && !already_queried.contains(precondition) {
-                requests.entry(precondition.clone()).or_default().insert(action.name.clone());
+                requests
+                    .entry(precondition.clone())
+                    .or_default()
+                    .insert(action.name.clone());
             }
         }
     }
@@ -1076,11 +1083,7 @@ mod tests {
                 ["source exists"],
                 [crate::Fact::inferred("ready")],
             ),
-            Action::new(
-                "finish",
-                ["ready"],
-                [crate::Fact::inferred("goal")],
-            ),
+            Action::new("finish", ["ready"], [crate::Fact::inferred("goal")]),
             Action::new(
                 "unrelated",
                 ["secret available"],
@@ -1093,16 +1096,28 @@ mod tests {
             &actions,
             &BTreeSet::new(),
         );
-        let facts = requests.iter().map(|request| request.fact.as_str()).collect::<BTreeSet<_>>();
+        let facts = requests
+            .iter()
+            .map(|request| request.fact.as_str())
+            .collect::<BTreeSet<_>>();
 
         assert!(facts.contains("ready"));
         assert!(facts.contains("goal"));
         assert!(!facts.contains("secret available"));
         assert_eq!(
-            requests.iter().find(|request| request.fact == "ready").unwrap().requesting_actions,
+            requests
+                .iter()
+                .find(|request| request.fact == "ready")
+                .unwrap()
+                .requesting_actions,
             ["finish"],
         );
-        assert!(requests.iter().find(|request| request.fact == "goal").unwrap().requesting_actions.is_empty());
+        assert!(requests
+            .iter()
+            .find(|request| request.fact == "goal")
+            .unwrap()
+            .requesting_actions
+            .is_empty());
     }
 
     #[test]
@@ -1114,12 +1129,8 @@ mod tests {
             [crate::Fact::inferred("goal")],
         )];
         let queried = BTreeSet::from(["ready".to_owned()]);
-        let requests = derive_information_requests(
-            &state,
-            &crate::Goal::new(["goal"]),
-            &actions,
-            &queried,
-        );
+        let requests =
+            derive_information_requests(&state, &crate::Goal::new(["goal"]), &actions, &queried);
 
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].fact, "goal");

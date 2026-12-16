@@ -576,10 +576,21 @@ where
             });
         };
 
+        // Freeze a prediction from prior exact-context evidence before
+        // executing. Low-support estimates are retained as abstentions.
+        let prediction = learner.predict(&action.name, before_facts.clone(), 3);
         let receipt =
             execute_and_record(executor, action, knowledge).map_err(RunError::Execution)?;
-        let after = executor.snapshot().map_err(RunError::Snapshot)?;
+        let after = executor
+            .snapshot()
+            .map_err(|source| RunError::PostExecutionSnapshot {
+                receipt: receipt.clone(),
+                source,
+            })?;
         let after_facts = after.into_iter().map(|o| o.statement).collect::<Vec<_>>();
+        if let Some(prediction) = prediction {
+            learner.record_prediction_evaluation(prediction.evaluate(after_facts.clone()));
+        }
         learner
             .record_attempt(
                 &receipt.action_name,

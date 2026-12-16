@@ -311,7 +311,9 @@ impl FeatureContextExperienceModel {
                     return Err(ContextAbstractionError::MalformedFeature(feature.clone()));
                 }
                 if parent.required_features.iter().any(|required| {
-                    required.split_once('=').is_some_and(|(required_name, _)| required_name == name)
+                    required
+                        .split_once('=')
+                        .is_some_and(|(required_name, _)| required_name == name)
                 }) {
                     continue;
                 }
@@ -741,7 +743,10 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(parent.status, ContextAbstractionStatus::HeterogeneousAcrossObservedContexts);
+        assert_eq!(
+            parent.status,
+            ContextAbstractionStatus::HeterogeneousAcrossObservedContexts
+        );
 
         let refinements = model
             .refine_abstraction(
@@ -793,7 +798,10 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(parent.status, ContextAbstractionStatus::ConsistentAcrossObservedContexts);
+        assert_eq!(
+            parent.status,
+            ContextAbstractionStatus::ConsistentAcrossObservedContexts
+        );
         assert!(model
             .refine_abstraction(
                 &parent,

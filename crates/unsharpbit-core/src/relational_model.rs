@@ -469,7 +469,6 @@ pub struct RelationalPolicyAssessment {
     pub applied_refinement: Option<RelationalRefinementValidation>,
 }
 
-
 /// Assess a prospective action outcome from previously recorded, structurally
 /// matching contexts. Call before executing the action; record the new attempt
 /// only after observing its result to avoid training on the outcome being assessed.
@@ -1009,18 +1008,25 @@ impl RelationalTransitionModel {
         max_relations: usize,
     ) -> RelationalPolicyAssessment {
         let mut outcome = self.assess_outcome(
-            action_name, current, minimum_decisive_attempts, max_entities, max_relations,
+            action_name,
+            current,
+            minimum_decisive_attempts,
+            max_entities,
+            max_relations,
         );
-        let mut applicable: Vec<_> = self.refinement_validations_for(action_name)
+        let mut applicable: Vec<_> = self
+            .refinement_validations_for(action_name)
             .iter()
             .filter(|validation| {
                 !match_pattern(current, &validation.base_pattern, 1).is_empty()
                     && additional_relation_counts(current, &validation.base_pattern)
                         .get(&validation.candidate.relation_type)
-                        .copied() == Some(validation.candidate.additional_count)
+                        .copied()
+                        == Some(validation.candidate.additional_count)
             })
             .filter_map(|validation| {
-                validation.supported_outcome(minimum_decisive_attempts)
+                validation
+                    .supported_outcome(minimum_decisive_attempts)
                     .map(|prediction| (validation, prediction))
             })
             .collect();
@@ -1128,14 +1134,21 @@ mod tests {
         }
     }
 
-
     #[test]
     fn validated_refinement_changes_prospective_action_assessment() {
         let mut model = RelationalTransitionModel::new();
         let mut base = RelationalState::new();
-        base.observe(observation("api", "uses", "database", RelationTruth::Holds)).unwrap();
+        base.observe(observation("api", "uses", "database", RelationTruth::Holds))
+            .unwrap();
         let mut enriched = base.clone();
-        enriched.observe(observation("api", "blocked_by", "policy", RelationTruth::Holds)).unwrap();
+        enriched
+            .observe(observation(
+                "api",
+                "blocked_by",
+                "policy",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
         let analysis = RelationalPredictionErrorAnalysis {
             action_name: "deploy".to_owned(),
             predicted: RelationalPredictedOutcome::Succeeded,
@@ -1152,14 +1165,21 @@ mod tests {
         };
         model.retain_prediction_error_analysis(analysis);
         for _ in 0..3 {
-            model.record_attempt(
-                "deploy", enriched.clone(), RelationalState::new(),
-                RelationalAttemptOutcome::Failed,
-            ).unwrap();
+            model
+                .record_attempt(
+                    "deploy",
+                    enriched.clone(),
+                    RelationalState::new(),
+                    RelationalAttemptOutcome::Failed,
+                )
+                .unwrap();
         }
 
         let policy = model.assess_outcome_with_refinements("deploy", &enriched, 3, 7, 8);
-        assert_eq!(policy.outcome.prediction, Some(RelationalPredictedOutcome::Failed));
+        assert_eq!(
+            policy.outcome.prediction,
+            Some(RelationalPredictedOutcome::Failed)
+        );
         assert_eq!(policy.outcome.status, RelationalPredictionStatus::Predicted);
         assert!(policy.applied_refinement.is_some());
     }
@@ -1168,16 +1188,31 @@ mod tests {
     fn conflicting_validated_refinements_do_not_override_base_assessment() {
         let mut model = RelationalTransitionModel::new();
         let mut base = RelationalState::new();
-        base.observe(observation("api", "uses", "database", RelationTruth::Holds)).unwrap();
+        base.observe(observation("api", "uses", "database", RelationTruth::Holds))
+            .unwrap();
         let mut enriched = base.clone();
-        enriched.observe(observation("api", "blocked_by", "policy", RelationTruth::Holds)).unwrap();
+        enriched
+            .observe(observation(
+                "api",
+                "blocked_by",
+                "policy",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
         let base_pattern = canonical_pattern(&base, 7, 8).unwrap();
         for (relation_type, outcome) in [
             ("blocked_by", RelationalAttemptOutcome::Failed),
             ("requires", RelationalAttemptOutcome::Succeeded),
         ] {
             let mut candidate_state = enriched.clone();
-            candidate_state.observe(observation("api", relation_type, "extra", RelationTruth::Holds)).unwrap();
+            candidate_state
+                .observe(observation(
+                    "api",
+                    relation_type,
+                    "extra",
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
             let analysis = RelationalPredictionErrorAnalysis {
                 action_name: "deploy".to_owned(),
                 predicted: RelationalPredictedOutcome::Succeeded,
@@ -1194,13 +1229,24 @@ mod tests {
             };
             model.retain_prediction_error_analysis(analysis);
             for _ in 0..3 {
-                model.record_attempt(
-                    "deploy", candidate_state.clone(), RelationalState::new(), outcome,
-                ).unwrap();
+                model
+                    .record_attempt(
+                        "deploy",
+                        candidate_state.clone(),
+                        RelationalState::new(),
+                        outcome,
+                    )
+                    .unwrap();
             }
         }
         let mut both = enriched.clone();
-        both.observe(observation("api", "requires", "extra", RelationTruth::Holds)).unwrap();
+        both.observe(observation(
+            "api",
+            "requires",
+            "extra",
+            RelationTruth::Holds,
+        ))
+        .unwrap();
         let policy = model.assess_outcome_with_refinements("deploy", &both, 3, 7, 8);
         assert!(policy.applied_refinement.is_none());
     }

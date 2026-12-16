@@ -423,8 +423,8 @@ pub fn run_goal_with_relational_learning<E, R>(
     options: RelationalGoalRunOptions,
 ) -> RelationalGoalRunResult<E::Error, R::Error, R::Error>
 where
-    E: Executor + SnapshotProvider,
-    R: RelationalSnapshotProvider,
+    E: Executor,
+    R: RelationalWorldSnapshotProvider,
 {
     use crate::relational_model::RelationalAttemptOutcome;
     let mut receipts = Vec::new();

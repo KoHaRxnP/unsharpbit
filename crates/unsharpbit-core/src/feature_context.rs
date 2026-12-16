@@ -161,8 +161,8 @@ impl FeatureContextExperienceModel {
     /// `max_omitted_features` dimensions from observed exact contexts. Only
     /// candidates supported by at least `minimum_contexts` distinct exact
     /// contexts and `minimum_decisive_per_context` outcomes per context are
-    /// returned. Candidate generation and output are deterministic and
-    /// bounded by `max_candidates`.
+    /// returned. At most `max_candidates` complete candidate patterns are
+    /// examined, so combinatorial work is explicitly bounded.
     ///
     /// This is combinatorial feature-subset discovery, not semantic concept
     /// learning. The vocabulary and feature values remain caller-defined.
@@ -180,6 +180,7 @@ impl FeatureContextExperienceModel {
 
         let contexts = self.contexts_for_action(action_name);
         let mut candidates = BTreeSet::new();
+        let mut remaining_candidate_budget = max_candidates;
         for context in &contexts {
             let feature_count = context.features.len();
             let maximum_removals = max_omitted_features.min(feature_count.saturating_sub(1));
@@ -192,13 +193,13 @@ impl FeatureContextExperienceModel {
                     retained,
                     &mut indexes,
                     &mut candidates,
-                    max_candidates,
+                    &mut remaining_candidate_budget,
                 );
-                if candidates.len() >= max_candidates {
+                if remaining_candidate_budget == 0 {
                     break;
                 }
             }
-            if candidates.len() >= max_candidates {
+            if remaining_candidate_budget == 0 {
                 break;
             }
         }
@@ -237,12 +238,13 @@ fn collect_feature_subsets(
     remaining: usize,
     indexes: &mut Vec<usize>,
     output: &mut BTreeSet<Vec<String>>,
-    limit: usize,
+    remaining_budget: &mut usize,
 ) {
-    if output.len() >= limit {
+    if *remaining_budget == 0 {
         return;
     }
     if remaining == 0 {
+        *remaining_budget -= 1;
         output.insert(indexes.iter().map(|index| features[*index].clone()).collect());
         return;
     }

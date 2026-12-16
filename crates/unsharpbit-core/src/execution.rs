@@ -117,7 +117,9 @@ pub fn derive_information_requests(
     let mut requests = BTreeMap::<String, (usize, BTreeSet<String>)>::new();
     for condition in &goal.conditions {
         if !state.has_observed(condition) && !already_queried.contains(condition) {
-            requests.entry(condition.clone()).or_insert((0, BTreeSet::new()));
+            requests
+                .entry(condition.clone())
+                .or_insert((0, BTreeSet::new()));
         }
     }
     for (index, action) in actions.iter().enumerate() {
@@ -151,7 +153,11 @@ pub fn derive_information_requests(
     batch.sort_by(|left, right| {
         left.goal_distance
             .cmp(&right.goal_distance)
-            .then_with(|| right.supporting_action_count.cmp(&left.supporting_action_count))
+            .then_with(|| {
+                right
+                    .supporting_action_count
+                    .cmp(&left.supporting_action_count)
+            })
             .then_with(|| left.fact.cmp(&right.fact))
     });
     batch

@@ -229,6 +229,46 @@ pub fn select_information_requests(
     selected
 }
 
+/// Attribute a newly available model-level plan to individually necessary
+/// gathered facts. All checks use the same pre-gather snapshot and the same
+/// bounded planner; this is a counterfactual diagnostic over the declared
+/// transition model, not a causal claim about the external environment.
+fn individually_plan_enabling_facts(
+    before: &crate::State,
+    goal: &crate::Goal,
+    actions: &[Action],
+    limits: crate::SearchLimits,
+    observations: &[ExecutionObservation],
+) -> Result<BTreeSet<String>, crate::SearchError> {
+    let mut after = before.clone();
+    for observation in observations {
+        after.record(crate::Fact::observed(observation.statement.clone()));
+    }
+    if !matches!(
+        crate::breadth_first_search(&after, goal, actions, limits)?,
+        crate::SearchOutcome::Found(_)
+    ) {
+        return Ok(BTreeSet::new());
+    }
+
+    let mut enabling = BTreeSet::new();
+    for candidate in observations {
+        let mut without_candidate = before.clone();
+        for other in observations {
+            if other.statement != candidate.statement {
+                without_candidate.record(crate::Fact::observed(other.statement.clone()));
+            }
+        }
+        if matches!(
+            crate::breadth_first_search(&without_candidate, goal, actions, limits)?,
+            crate::SearchOutcome::NoPlan { .. }
+        ) {
+            enabling.insert(candidate.statement.clone());
+        }
+    }
+    Ok(enabling)
+}
+
 /// Adapter for actively gathering direct evidence about requested facts.
 ///
 /// Returning no observation for a request means only that the adapter did not
@@ -1020,8 +1060,16 @@ where
                     .filter(|observation| requested.contains(observation.statement.as_str()))
                     .collect::<Vec<_>>();
                 if let Some(model) = experience.as_deref_mut() {
+                    let plan_enabled = individually_plan_enabling_facts(
+                        &state,
+                        goal,
+                        actions,
+                        options.limits,
+                        &accepted,
+                    )
+                    .map_err(RunError::Search)?;
                     model
-                        .record_round(&selected, &accepted)
+                        .record_round_with_planning_impact(&selected, &accepted, &plan_enabled)
                         .map_err(|error| RunError::InformationGatherer(error.to_string()))?;
                 }
                 if accepted.is_empty() {

@@ -742,12 +742,13 @@ impl RelationalTransitionModel {
         let mut evidence = BTreeMap::new();
         for attempt in attempts {
             for change in &attempt.delta.changes {
-                let entry = evidence.entry(change.clone()).or_insert_with(|| {
-                    RelationalChangeEvidence {
-                        attempts: attempts.len() as u64,
-                        ..RelationalChangeEvidence::default()
-                    }
-                });
+                let entry =
+                    evidence
+                        .entry(change.clone())
+                        .or_insert_with(|| RelationalChangeEvidence {
+                            attempts: attempts.len() as u64,
+                            ..RelationalChangeEvidence::default()
+                        });
                 entry.observed = entry.observed.saturating_add(1);
                 match attempt.outcome {
                     RelationalAttemptOutcome::Succeeded => {
@@ -1995,29 +1996,54 @@ mod tests {
     fn relational_change_evidence_keeps_outcomes_and_full_denominator_separate() {
         let relation = fact("A", "owns", "B");
         let mut before = RelationalState::new();
-        before.observe(RelationObservation {
-            fact: relation.clone(),
-            truth: RelationTruth::DoesNotHold,
-        }).unwrap();
+        before
+            .observe(RelationObservation {
+                fact: relation.clone(),
+                truth: RelationTruth::DoesNotHold,
+            })
+            .unwrap();
         let mut after = RelationalState::new();
-        after.observe(RelationObservation {
-            fact: relation.clone(),
-            truth: RelationTruth::Holds,
-        }).unwrap();
+        after
+            .observe(RelationObservation {
+                fact: relation.clone(),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
 
         let mut model = RelationalTransitionModel::new();
-        model.record_attempt("acquire", before.clone(), after.clone(),
-            RelationalAttemptOutcome::Succeeded).unwrap();
-        model.record_attempt("acquire", before.clone(), after,
-            RelationalAttemptOutcome::Failed).unwrap();
-        model.record_attempt("acquire", before, RelationalState::new(),
-            RelationalAttemptOutcome::Inconclusive).unwrap();
+        model
+            .record_attempt(
+                "acquire",
+                before.clone(),
+                after.clone(),
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record_attempt(
+                "acquire",
+                before.clone(),
+                after,
+                RelationalAttemptOutcome::Failed,
+            )
+            .unwrap();
+        model
+            .record_attempt(
+                "acquire",
+                before,
+                RelationalState::new(),
+                RelationalAttemptOutcome::Inconclusive,
+            )
+            .unwrap();
 
         let evidence = model.change_evidence_for("acquire");
         let change = RelationalChange::BeganToHold(relation);
         let observed = &evidence[&change];
         assert_eq!(observed.observed_rate(), Some((2, 3)));
-        assert_eq!((observed.succeeded, observed.failed, observed.inconclusive), (1, 1, 0));
+        assert_eq!(
+            (observed.succeeded, observed.failed, observed.inconclusive),
+            (1, 1, 0)
+        );
     }
 
     #[test]

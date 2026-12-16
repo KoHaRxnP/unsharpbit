@@ -1,0 +1,191 @@
+//! Experience about the practical observability of requested information.
+//!
+//! This model records only whether an adapter established an exact requested
+//! fact in a gathering round. It does not interpret missing evidence as a
+//! negative fact, infer causality, or estimate calibrated probabilities.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::execution::{ExecutionObservation, InformationRequest};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct InformationFactExperience {
+    pub attempts: u64,
+    pub established: u64,
+    pub not_established: u64,
+}
+
+impl InformationFactExperience {
+    /// Descriptive historical establishment fraction, not a probability guarantee.
+    pub fn establishment_rate(&self) -> Option<(u64, u64)> {
+        (self.attempts > 0).then_some((self.established, self.attempts))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum InformationExperienceError {
+    EmptyFact,
+    CounterOverflow,
+}
+
+/// Reusable, exact-fact experience about an information adapter's observations.
+///
+/// The key is the requested fact string. Adapters with materially different
+/// observation mechanisms should retain separate models rather than pooling
+/// their outcomes. An unestablished request remains unknown, never false.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct InformationGatheringExperience {
+    facts: BTreeMap<String, InformationFactExperience>,
+}
+
+impl InformationGatheringExperience {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one batch atomically. Duplicate requests count once; only exact
+    /// requested statements returned by the adapter count as established.
+    pub fn record_round(
+        &mut self,
+        requests: &[InformationRequest],
+        observations: &[ExecutionObservation],
+    ) -> Result<(), InformationExperienceError> {
+        let requested = requests
+            .iter()
+            .map(|request| request.fact.trim())
+            .collect::<BTreeSet<_>>();
+        if requested.contains("") {
+            return Err(InformationExperienceError::EmptyFact);
+        }
+        let established = observations
+            .iter()
+            .map(|observation| observation.statement.as_str())
+            .filter(|statement| requested.contains(statement.trim()))
+            .map(str::trim)
+            .collect::<BTreeSet<_>>();
+
+        let mut updated = self.facts.clone();
+        for fact in requested {
+            let entry = updated.entry(fact.to_owned()).or_default();
+            entry.attempts = entry
+                .attempts
+                .checked_add(1)
+                .ok_or(InformationExperienceError::CounterOverflow)?;
+            if established.contains(fact) {
+                entry.established = entry
+                    .established
+                    .checked_add(1)
+                    .ok_or(InformationExperienceError::CounterOverflow)?;
+            } else {
+                entry.not_established = entry
+                    .not_established
+                    .checked_add(1)
+                    .ok_or(InformationExperienceError::CounterOverflow)?;
+            }
+        }
+        self.facts = updated;
+        Ok(())
+    }
+
+    pub fn experience_for(&self, fact: &str) -> Option<&InformationFactExperience> {
+        self.facts.get(fact)
+    }
+
+    pub fn fact_count(&self) -> usize {
+        self.facts.len()
+    }
+
+    /// Order structurally ranked requests using exact-fact history as a
+    /// secondary signal. Untried facts stay ahead of tried facts; among tried
+    /// facts, higher observed establishment fractions come first. Structural
+    /// goal distance/support and lexical order remain deterministic tie-breaks.
+    pub fn order_requests(&self, requests: &mut [InformationRequest]) {
+        requests.sort_by(|left, right| {
+            let left_history = self.experience_for(&left.fact);
+            let right_history = self.experience_for(&right.fact);
+            match (left_history, right_history) {
+                (None, Some(_)) => std::cmp::Ordering::Less,
+                (Some(_), None) => std::cmp::Ordering::Greater,
+                (Some(left), Some(right)) => {
+                    (u128::from(right.established) * u128::from(left.attempts))
+                        .cmp(&(u128::from(left.established) * u128::from(right.attempts)))
+                        .then_with(|| left.goal_distance.cmp(&right.goal_distance))
+                        .then_with(|| right.supporting_action_count.cmp(&left.supporting_action_count))
+                        .then_with(|| left.fact.cmp(&right.fact))
+                }
+                (None, None) => left
+                    .goal_distance
+                    .cmp(&right.goal_distance)
+                    .then_with(|| right.supporting_action_count.cmp(&left.supporting_action_count))
+                    .then_with(|| left.fact.cmp(&right.fact)),
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(fact: &str) -> InformationRequest {
+        InformationRequest {
+            fact: fact.to_owned(),
+            requesting_actions: Vec::new(),
+            goal_distance: 1,
+            supporting_action_count: 1,
+            estimated_cost: 1,
+        }
+    }
+
+    #[test]
+    fn records_exactly_requested_observations_and_keeps_missing_unknown() {
+        let mut experience = InformationGatheringExperience::new();
+        experience
+            .record_round(
+                &[request("available"), request("unavailable")],
+                &[
+                    ExecutionObservation { statement: "available".into() },
+                    ExecutionObservation { statement: "unrequested".into() },
+                ],
+            )
+            .unwrap();
+
+        assert_eq!(experience.experience_for("available").unwrap().establishment_rate(), Some((1, 1)));
+        assert_eq!(experience.experience_for("unavailable").unwrap().establishment_rate(), Some((0, 1)));
+        assert_eq!(experience.experience_for("unavailable").unwrap().not_established, 1);
+        assert_eq!(experience.experience_for("unrequested"), None);
+    }
+
+    #[test]
+    fn duplicate_requests_are_counted_once_per_round() {
+        let mut experience = InformationGatheringExperience::new();
+        experience.record_round(&[request("fact"), request("fact")], &[]).unwrap();
+        assert_eq!(experience.experience_for("fact").unwrap().attempts, 1);
+    }
+
+    #[test]
+    fn untried_information_precedes_previously_unobservable_information() {
+        let mut experience = InformationGatheringExperience::new();
+        experience.record_round(&[request("stale")], &[]).unwrap();
+        let mut requests = [request("stale"), request("new")];
+        experience.order_requests(&mut requests);
+        assert_eq!(requests[0].fact, "new");
+    }
+
+    #[test]
+    fn higher_establishment_rate_precedes_lower_rate_after_first_attempt() {
+        let mut experience = InformationGatheringExperience::new();
+        experience.record_round(&[request("often")], &[ExecutionObservation { statement: "often".into() }]).unwrap();
+        experience.record_round(&[request("rare")], &[]).unwrap();
+        let mut requests = [request("rare"), request("often")];
+        experience.order_requests(&mut requests);
+        assert_eq!(requests[0].fact, "often");
+    }
+
+    #[test]
+    fn empty_fact_rejects_batch_without_mutation() {
+        let mut experience = InformationGatheringExperience::new();
+        assert_eq!(experience.record_round(&[request(" ")], &[]), Err(InformationExperienceError::EmptyFact));
+        assert_eq!(experience.fact_count(), 0);
+    }
+}

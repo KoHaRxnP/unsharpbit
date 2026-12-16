@@ -342,6 +342,101 @@ pub struct RelationalAttempt {
     pub delta: RelationalDelta,
 }
 
+/// Canonical positive relational context shared across entity identities.  
+/// Variable names are deterministic for the canonical graph, not semantic labels.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalPatternEvidence {
+    pub pattern: RelationalPattern,
+    pub attempts: u64,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub inconclusive: u64,
+}
+
+/// Extract a canonical graph pattern from a snapshot.
+///
+/// This performs bounded exact graph canonicalization over explicitly holding
+/// relations only. It abstains when the entity/relation budget is exceeded;
+/// negative and unknown relations are not treated as positive structure.
+pub fn canonical_pattern(
+    state: &RelationalState,
+    max_entities: usize,
+    max_relations: usize,
+) -> Option<RelationalPattern> {
+    let facts: Vec<_> = state.holding_relations().cloned().collect();
+    if facts.is_empty() || facts.len() > max_relations {
+        return None;
+    }
+    let entities: Vec<_> = facts
+        .iter()
+        .flat_map(|fact| [fact.subject.clone(), fact.object.clone()])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    // A hard ceiling bounds factorial canonicalization work (7! = 5,040).
+    if entities.is_empty() || entities.len() > max_entities.min(7) {
+        return None;
+    }
+
+    fn visit(
+        entities: &[EntityId],
+        facts: &[RelationalFact],
+        used: &mut [bool],
+        order: &mut Vec<usize>,
+        best: &mut Option<Vec<(usize, String, usize)>>,
+    ) {
+        if order.len() == entities.len() {
+            let indexes: BTreeMap<_, _> = order
+                .iter()
+                .enumerate()
+                .map(|(index, entity_index)| (entities[*entity_index].clone(), index))
+                .collect();
+            let mut key: Vec<_> = facts
+                .iter()
+                .map(|fact| {
+                    (
+                        indexes[&fact.subject],
+                        fact.relation.as_str().to_owned(),
+                        indexes[&fact.object],
+                    )
+                })
+                .collect();
+            key.sort();
+            if best.as_ref().is_none_or(|current| key < *current) {
+                *best = Some(key);
+            }
+            return;
+        }
+        for index in 0..entities.len() {
+            if !used[index] {
+                used[index] = true;
+                order.push(index);
+                visit(entities, facts, used, order, best);
+                order.pop();
+                used[index] = false;
+            }
+        }
+    }
+
+    let mut best = None;
+    visit(
+        &entities,
+        &facts,
+        &mut vec![false; entities.len()],
+        &mut Vec::new(),
+        &mut best,
+    );
+    let key = best?;
+    RelationalPattern::new(key.into_iter().map(|(subject, relation_name, object)| {
+        PatternRelation::new(
+            PatternTerm::Variable(format!("v{subject}")),
+            RelationType(relation_name),
+            PatternTerm::Variable(format!("v{object}")),
+        )
+    }))
+    .ok()
+}
+
 /// Errors from constructing or updating the relational model.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RelationalModelError {
@@ -395,6 +490,52 @@ impl RelationalTransitionModel {
 
     pub fn action_names(&self) -> BTreeSet<&str> {
         self.attempts.keys().map(String::as_str).collect()
+    }
+
+    /// Group action attempts by automatically induced, entity-independent
+    /// positive graph structure. Outcome classes remain separate in the result.
+    /// Only contexts within both explicit budgets are considered.
+    pub fn discover_context_patterns(
+        &self,
+        action_name: &str,
+        minimum_support: u64,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Vec<RelationalPatternEvidence> {
+        let mut groups: BTreeMap<Vec<PatternRelation>, RelationalPatternEvidence> =
+            BTreeMap::new();
+        for attempt in self.attempts_for(action_name) {
+            let Some(pattern) =
+                canonical_pattern(&attempt.before, max_entities, max_relations)
+            else {
+                continue;
+            };
+            let entry = groups
+                .entry(pattern.relations.clone())
+                .or_insert_with(|| RelationalPatternEvidence {
+                    pattern: pattern.clone(),
+                    attempts: 0,
+                    succeeded: 0,
+                    failed: 0,
+                    inconclusive: 0,
+                });
+            entry.attempts = entry.attempts.saturating_add(1);
+            match attempt.outcome {
+                RelationalAttemptOutcome::Succeeded => {
+                    entry.succeeded = entry.succeeded.saturating_add(1);
+                }
+                RelationalAttemptOutcome::Failed => {
+                    entry.failed = entry.failed.saturating_add(1);
+                }
+                RelationalAttemptOutcome::Inconclusive => {
+                    entry.inconclusive = entry.inconclusive.saturating_add(1);
+                }
+            }
+        }
+        groups
+            .into_values()
+            .filter(|evidence| evidence.attempts >= minimum_support)
+            .collect()
     }
 
     pub fn attempt_count(&self) -> usize {
@@ -610,6 +751,53 @@ mod tests {
         .unwrap();
         assert_eq!(match_pattern(&state, &pattern, 1).len(), 1);
         assert!(match_pattern(&state, &pattern, 0).is_empty());
+    }
+
+    #[test]
+    fn automatic_pattern_induction_generalizes_across_entity_ids() {
+        let mut model = RelationalTransitionModel::new();
+        for (service, store, node) in [
+            ("api-a", "db-a", "node-a"),
+            ("api-b", "db-b", "node-b"),
+        ] {
+            let mut before = RelationalState::new();
+            before.observe(observation(service, "depends_on", store, RelationTruth::Holds)).unwrap();
+            before.observe(observation(store, "replicated_to", node, RelationTruth::Holds)).unwrap();
+            model.record_attempt("deploy", before, RelationalState::new(), RelationalAttemptOutcome::Succeeded).unwrap();
+        }
+        let patterns = model.discover_context_patterns("deploy", 2, 7, 16);
+        assert_eq!(patterns.len(), 1);
+        assert_eq!(patterns[0].attempts, 2);
+        assert_eq!(patterns[0].succeeded, 2);
+        assert_eq!(patterns[0].pattern.relations.len(), 2);
+
+        let mut new_state = RelationalState::new();
+        new_state.observe(observation("worker-x", "depends_on", "store-x", RelationTruth::Holds)).unwrap();
+        new_state.observe(observation("store-x", "replicated_to", "rack-x", RelationTruth::Holds)).unwrap();
+        assert_eq!(match_pattern(&new_state, &patterns[0].pattern, 8).len(), 1);
+    }
+
+    #[test]
+    fn automatic_pattern_induction_keeps_outcomes_separate() {
+        let mut model = RelationalTransitionModel::new();
+        for outcome in [RelationalAttemptOutcome::Succeeded, RelationalAttemptOutcome::Failed, RelationalAttemptOutcome::Inconclusive] {
+            let mut before = RelationalState::new();
+            before.observe(observation("service", "uses", "cache", RelationTruth::Holds)).unwrap();
+            model.record_attempt("start", before, RelationalState::new(), outcome).unwrap();
+        }
+        let patterns = model.discover_context_patterns("start", 3, 7, 8);
+        assert_eq!(patterns.len(), 1);
+        assert_eq!((patterns[0].succeeded, patterns[0].failed, patterns[0].inconclusive), (1, 1, 1));
+    }
+
+    #[test]
+    fn automatic_pattern_induction_abstains_over_budget() {
+        let mut state = RelationalState::new();
+        for (a, b) in [("a", "b"), ("b", "c"), ("c", "d"), ("d", "e"), ("e", "f"), ("f", "g"), ("g", "h")] {
+            state.observe(observation(a, "links", b, RelationTruth::Holds)).unwrap();
+        }
+        assert!(canonical_pattern(&state, 7, 32).is_none());
+        assert!(canonical_pattern(&state, 8, 2).is_none());
     }
 
     #[test]

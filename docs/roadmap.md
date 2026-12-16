@@ -792,3 +792,24 @@ a shorter one. The ordinary bounded breadth-first search still decides plan
 reachability and shortest action count, and execution still uses fresh
 observations and verification. This is a first conservative policy integration,
 not yet a cost-optimal or risk-calibrated planner.
+
+
+#### Coherent relational world snapshots
+
+The primary `run_goal_with_relational_learning` entry point now consumes a
+`RelationalWorldSnapshotProvider`. Each planning cycle obtains ordinary
+observations and typed relational facts in one `RelationalWorldSnapshot`
+from a single provider call. The post-execution state is acquired the same
+way, so symbolic replanning and relational transition learning use matching
+environment revisions.
+
+Provider implementations must capture both views atomically or derive them
+from one immutable revision. Implementations that perform two independent
+reads do not satisfy the contract. The previous split-provider behavior
+remains available under the explicitly named
+`run_goal_with_separate_relational_snapshots` compatibility entry point;
+it does not provide the same consistency guarantee.
+
+This removes one source of time-of-check/time-of-use inconsistency. It does
+not prove that an adapter's observations are complete, truthful, or
+transactionally synchronized with an external system's action execution.

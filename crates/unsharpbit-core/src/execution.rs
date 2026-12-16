@@ -1322,6 +1322,51 @@ mod tests {
     }
 
     #[test]
+    fn action_learning_goal_loop_stops_before_a_drifted_action_executes() {
+        let mut world = SimulatedWorld::new(["source exists"]);
+        let actions = [Action::new(
+            "build", ["source exists"], [crate::Fact::inferred("artifact complete")],
+        )];
+        let mut knowledge = KnowledgeBase::new();
+        let mut learner = crate::action_learning::ActionModelLearner::new();
+        for _ in 0..3 {
+            learner.record_attempt(
+                "build", vec!["source exists".to_owned()],
+                vec!["source exists".to_owned(), "artifact complete".to_owned()],
+                ExecutionStatus::Succeeded,
+            ).unwrap();
+        }
+        for outcome in [
+            crate::action_learning::PredictionOutcome::Observed, crate::action_learning::PredictionOutcome::Observed,
+            crate::action_learning::PredictionOutcome::Observed, crate::action_learning::PredictionOutcome::Observed,
+            crate::action_learning::PredictionOutcome::Observed, crate::action_learning::PredictionOutcome::Observed,
+            crate::action_learning::PredictionOutcome::Observed, crate::action_learning::PredictionOutcome::Observed,
+            crate::action_learning::PredictionOutcome::NotObserved, crate::action_learning::PredictionOutcome::NotObserved,
+            crate::action_learning::PredictionOutcome::NotObserved, crate::action_learning::PredictionOutcome::NotObserved,
+            crate::action_learning::PredictionOutcome::NotObserved, crate::action_learning::PredictionOutcome::NotObserved,
+            crate::action_learning::PredictionOutcome::NotObserved, crate::action_learning::PredictionOutcome::NotObserved,
+        ] {
+            learner.record_prediction_evaluation(crate::action_learning::PredictionEvaluation {
+                action_name: "build".to_owned(), context: vec!["source exists".to_owned()],
+                results: vec![crate::action_learning::EffectPredictionResult {
+                    fact: "artifact complete".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome,
+                }],
+            });
+        }
+        let outcome = run_goal_with_action_learning(
+            &mut world, &crate::Goal::new(["artifact complete"]), &actions,
+            crate::SearchLimits::default(), 2, &mut knowledge, &mut learner,
+        ).unwrap();
+        let RunOutcome::ActionRequiresRevalidation { action_name, drifted_effects, receipts, .. } = outcome else {
+            panic!("expected the drift guard to stop before executing the action");
+        };
+        assert_eq!(action_name, "build");
+        assert_eq!(drifted_effects.len(), 1);
+        assert!(receipts.is_empty());
+        assert!(!world.contains("artifact complete"));
+    }
+
+    #[test]
     fn goal_loop_evaluates_frozen_action_prediction_before_learning_new_attempt() {
         let mut world = SimulatedWorld::new(["source exists"]);
         let actions = [Action::new(

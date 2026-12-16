@@ -61,7 +61,7 @@ impl RelationalFact {
 }
 
 /// Explicit polarity supplied by an observation source.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum RelationTruth {
     Holds,
     DoesNotHold,

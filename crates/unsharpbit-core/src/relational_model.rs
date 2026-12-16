@@ -398,14 +398,7 @@ fn canonical_newly_observed_patterns(
             if !used[index] {
                 used[index] = true;
                 assignment.push(index);
-                visit(
-                    facts,
-                    bound_to_variable,
-                    unbound,
-                    used,
-                    assignment,
-                    best,
-                );
+                visit(facts, bound_to_variable, unbound, used, assignment, best);
                 assignment.pop();
                 used[index] = false;
             }
@@ -2447,9 +2440,24 @@ mod tests {
     fn relational_change_patterns_canonicalize_multiple_unbound_entities() {
         let mut model = RelationalTransitionModel::new();
         for (api, worker, job, outcome) in [
-            ("api-a", "worker-a", "job-a", RelationalAttemptOutcome::Succeeded),
-            ("api-b", "worker-b", "job-b", RelationalAttemptOutcome::Failed),
-            ("api-c", "worker-c", "job-c", RelationalAttemptOutcome::Succeeded),
+            (
+                "api-a",
+                "worker-a",
+                "job-a",
+                RelationalAttemptOutcome::Succeeded,
+            ),
+            (
+                "api-b",
+                "worker-b",
+                "job-b",
+                RelationalAttemptOutcome::Failed,
+            ),
+            (
+                "api-c",
+                "worker-c",
+                "job-c",
+                RelationalAttemptOutcome::Succeeded,
+            ),
         ] {
             let mut before = RelationalState::new();
             before
@@ -2469,7 +2477,12 @@ mod tests {
 
         let mut query = RelationalState::new();
         query
-            .observe(observation("api-new", "uses", "db-new", RelationTruth::Holds))
+            .observe(observation(
+                "api-new",
+                "uses",
+                "db-new",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         let evidence = model.change_pattern_evidence_in_matching_contexts("launch", &query, 7, 8);
         let produced = RelationalChangePattern::NewlyObserved(PatternRelation::new(
@@ -2484,7 +2497,10 @@ mod tests {
         ));
         assert_eq!(evidence[&produced].observed_rate(), Some((3, 3)));
         assert_eq!(evidence[&handled].observed_rate(), Some((3, 3)));
-        assert_eq!((evidence[&handled].succeeded, evidence[&handled].failed), (2, 1));
+        assert_eq!(
+            (evidence[&handled].succeeded, evidence[&handled].failed),
+            (2, 1)
+        );
     }
 
     #[test]
@@ -2498,12 +2514,7 @@ mod tests {
             let worker = format!("worker-{index}");
             let job = format!("job-{index}");
             after
-                .observe(observation(
-                    &worker,
-                    "handles",
-                    &job,
-                    RelationTruth::Holds,
-                ))
+                .observe(observation(&worker, "handles", &job, RelationTruth::Holds))
                 .unwrap();
         }
         let mut model = RelationalTransitionModel::new();

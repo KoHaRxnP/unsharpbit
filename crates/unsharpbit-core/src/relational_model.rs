@@ -116,6 +116,124 @@ impl RelationalState {
     }
 }
 
+/// Direction of a relation relative to an entity.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum EntityRelationRole {
+    Outgoing,
+    Incoming,
+}
+
+/// One explicitly observed relation signature in an entity's history.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct EntityRelationSignature {
+    pub role: EntityRelationRole,
+    pub relation: RelationType,
+    pub truth: RelationTruth,
+}
+
+/// Historical observations for one caller-identified entity.
+///
+/// Identity is exact: equal EntityIds are treated as the same entity only
+/// within the identity guarantees of the observation provider. No cross-ID
+/// entity resolution or disappearance inference is performed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityHistory {
+    pub first_seen_sequence: u64,
+    pub last_seen_sequence: u64,
+    pub observed_in_snapshots: u64,
+    relation_observations: BTreeMap<EntityRelationSignature, u64>,
+}
+
+impl EntityHistory {
+    pub fn relation_observations(
+        &self,
+    ) -> impl Iterator<Item = (&EntityRelationSignature, u64)> {
+        self.relation_observations
+            .iter()
+            .map(|(signature, count)| (signature, *count))
+    }
+}
+
+/// Accumulates entity profiles across explicitly sequenced partial snapshots.
+///
+/// A sequence is accepted only once and must increase strictly. An entity is
+/// considered observed in a snapshot when it occurs as either endpoint of a
+/// known relation, including explicitly negative relations. Missing relations
+/// remain unknown; absence from a later partial snapshot does not mean deletion.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EntityHistoryModel {
+    last_snapshot_sequence: Option<u64>,
+    entities: BTreeMap<EntityId, EntityHistory>,
+}
+
+impl EntityHistoryModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn last_snapshot_sequence(&self) -> Option<u64> {
+        self.last_snapshot_sequence
+    }
+
+    pub fn entity(&self, id: &EntityId) -> Option<&EntityHistory> {
+        self.entities.get(id)
+    }
+
+    pub fn entities(&self) -> impl Iterator<Item = (&EntityId, &EntityHistory)> {
+        self.entities.iter()
+    }
+
+    /// Record one partial snapshot without treating omitted facts as false.
+    pub fn record_snapshot(
+        &mut self,
+        sequence: u64,
+        state: &RelationalState,
+    ) -> Result<(), RelationalModelError> {
+        if self
+            .last_snapshot_sequence
+            .is_some_and(|previous| sequence <= previous)
+        {
+            return Err(RelationalModelError::NonMonotonicSnapshotSequence);
+        }
+
+        let mut observed: BTreeMap<EntityId, BTreeSet<EntityRelationSignature>> = BTreeMap::new();
+        for (fact, truth) in state.known_relations() {
+            observed
+                .entry(fact.subject.clone())
+                .or_default()
+                .insert(EntityRelationSignature {
+                    role: EntityRelationRole::Outgoing,
+                    relation: fact.relation.clone(),
+                    truth,
+                });
+            observed
+                .entry(fact.object.clone())
+                .or_default()
+                .insert(EntityRelationSignature {
+                    role: EntityRelationRole::Incoming,
+                    relation: fact.relation.clone(),
+                    truth,
+                });
+        }
+
+        for (entity, signatures) in observed {
+            let history = self.entities.entry(entity).or_insert_with(|| EntityHistory {
+                first_seen_sequence: sequence,
+                last_seen_sequence: sequence,
+                observed_in_snapshots: 0,
+                relation_observations: BTreeMap::new(),
+            });
+            history.last_seen_sequence = sequence;
+            history.observed_in_snapshots += 1;
+            for signature in signatures {
+                *history.relation_observations.entry(signature).or_default() += 1;
+            }
+        }
+        self.last_snapshot_sequence = Some(sequence);
+        Ok(())
+    }
+}
+
 /// A pattern endpoint is either a named variable or a fixed entity identity.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum PatternTerm {
@@ -812,6 +930,7 @@ pub enum RelationalModelError {
     EmptyPatternVariable,
     EmptyPattern,
     ConflictingObservation,
+    NonMonotonicSnapshotSequence,
 }
 
 /// Exact action-history model. It does not claim temporal succession proves causation.
@@ -1447,6 +1566,94 @@ mod tests {
             fact: fact(s, r, o),
             truth,
         }
+    }
+
+    #[test]
+    fn entity_history_tracks_exact_identity_and_relation_changes_over_time() {
+        let mut history = EntityHistoryModel::new();
+        let mut first = RelationalState::new();
+        first
+            .observe(observation("service-a", "uses", "database-a", RelationTruth::Holds))
+            .unwrap();
+        history.record_snapshot(10, &first).unwrap();
+
+        let mut second = RelationalState::new();
+        second
+            .observe(observation("service-a", "uses", "database-a", RelationTruth::DoesNotHold))
+            .unwrap();
+        second
+            .observe(observation("service-a", "calls", "worker-a", RelationTruth::Holds))
+            .unwrap();
+        history.record_snapshot(12, &second).unwrap();
+
+        let service = history.entity(&entity("service-a")).unwrap();
+        assert_eq!(service.first_seen_sequence, 10);
+        assert_eq!(service.last_seen_sequence, 12);
+        assert_eq!(service.observed_in_snapshots, 2);
+        let signatures: BTreeMap<_, _> = service
+            .relation_observations()
+            .map(|(signature, count)| (signature.clone(), count))
+            .collect();
+        assert_eq!(
+            signatures[&EntityRelationSignature {
+                role: EntityRelationRole::Outgoing,
+                relation: relation("uses"),
+                truth: RelationTruth::Holds,
+            }],
+            1
+        );
+        assert_eq!(
+            signatures[&EntityRelationSignature {
+                role: EntityRelationRole::Outgoing,
+                relation: relation("uses"),
+                truth: RelationTruth::DoesNotHold,
+            }],
+            1
+        );
+        assert_eq!(
+            signatures[&EntityRelationSignature {
+                role: EntityRelationRole::Outgoing,
+                relation: relation("calls"),
+                truth: RelationTruth::Holds,
+            }],
+            1
+        );
+        assert!(history.entity(&entity("service-b")).is_none());
+    }
+
+    #[test]
+    fn entity_history_rejects_duplicate_or_out_of_order_snapshot_sequences() {
+        let mut history = EntityHistoryModel::new();
+        let state = RelationalState::new();
+        history.record_snapshot(4, &state).unwrap();
+        assert_eq!(
+            history.record_snapshot(4, &state),
+            Err(RelationalModelError::NonMonotonicSnapshotSequence)
+        );
+        assert_eq!(
+            history.record_snapshot(3, &state),
+            Err(RelationalModelError::NonMonotonicSnapshotSequence)
+        );
+        assert_eq!(history.last_snapshot_sequence(), Some(4));
+    }
+
+    #[test]
+    fn entity_history_does_not_infer_disappearance_from_partial_snapshots() {
+        let mut history = EntityHistoryModel::new();
+        let mut first = RelationalState::new();
+        first
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        history.record_snapshot(1, &first).unwrap();
+        history
+            .record_snapshot(2, &RelationalState::new())
+            .unwrap();
+
+        let api = history.entity(&entity("api")).unwrap();
+        assert_eq!(api.first_seen_sequence, 1);
+        assert_eq!(api.last_seen_sequence, 1);
+        assert_eq!(api.observed_in_snapshots, 1);
+        assert_eq!(history.entities().count(), 2);
     }
 
     #[test]

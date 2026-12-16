@@ -127,6 +127,14 @@ pub struct LedgerRunOptions {
     pub context: RunEvidenceContext,
 }
 
+/// Bounds for a goal loop that may actively gather missing information.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InformationGatheringOptions {
+    pub limits: crate::SearchLimits,
+    pub max_steps: usize,
+    pub max_information_rounds: usize,
+}
+
 /// Failure while executing an action or recording its observation.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ExecutionError<E> {
@@ -576,7 +584,7 @@ where
         }
 
         let search =
-            crate::breadth_first_search(&state, goal, actions, limits).map_err(RunError::Search)?;
+            crate::breadth_first_search(&state, goal, actions, options.limits).map_err(RunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
             crate::SearchOutcome::NoPlan { expanded_states } => {
@@ -675,9 +683,7 @@ pub fn run_goal_with_information_gathering<E, G>(
     gatherer: &mut G,
     goal: &crate::Goal,
     actions: &[Action],
-    limits: crate::SearchLimits,
-    max_steps: usize,
-    max_information_rounds: usize,
+    options: InformationGatheringOptions,
     knowledge: &mut KnowledgeBase,
 ) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
 where
@@ -723,7 +729,7 @@ where
             crate::breadth_first_search(&state, goal, actions, limits).map_err(RunError::Search)?;
         match search {
             crate::SearchOutcome::Found(found) => {
-                if receipts.len() >= max_steps {
+                if receipts.len() >= options.max_steps {
                     return Ok(RunOutcome::StepLimitReached {
                         steps: receipts.len(),
                         receipts,
@@ -761,7 +767,7 @@ where
                 });
             }
             crate::SearchOutcome::NoPlan { .. } => {
-                if information_rounds >= max_information_rounds {
+                if information_rounds >= options.max_information_rounds {
                     return Ok(RunOutcome::NoPlan {
                         steps: receipts.len(),
                         expanded_states: 0,

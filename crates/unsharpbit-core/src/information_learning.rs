@@ -13,12 +13,24 @@ pub struct InformationFactExperience {
     pub attempts: u64,
     pub established: u64,
     pub not_established: u64,
+    /// Rounds in which this fact was evaluated for downstream plan impact.
+    pub planning_assessed_rounds: u64,
+    /// Assessed rounds where this fact was individually necessary for a plan found by search.
+    pub planning_enabled_rounds: u64,
 }
 
 impl InformationFactExperience {
     /// Descriptive historical establishment fraction, not a probability guarantee.
     pub fn establishment_rate(&self) -> Option<(u64, u64)> {
         (self.attempts > 0).then_some((self.established, self.attempts))
+    }
+
+    /// Descriptive fraction of assessed rounds where this fact individually
+    /// enabled a planner result. This is a model-relative diagnostic, not
+    /// evidence of causal impact in the external environment.
+    pub fn planning_enablement_rate(&self) -> Option<(u64, u64)> {
+        (self.planning_assessed_rounds > 0)
+            .then_some((self.planning_enabled_rounds, self.planning_assessed_rounds))
     }
 }
 
@@ -95,6 +107,42 @@ impl InformationGatheringExperience {
             }
         }
         self.facts = updated;
+        Ok(())
+    }
+
+    /// Record a gathering round and the facts individually necessary for a
+    /// plan to become available in the declared search model. Every requested
+    /// fact receives an assessment; only members of `plan_enabled_facts`
+    /// receive a positive result. Updates remain atomic.
+    pub fn record_round_with_planning_impact(
+        &mut self,
+        requests: &[InformationRequest],
+        observations: &[ExecutionObservation],
+        plan_enabled_facts: &BTreeSet<String>,
+    ) -> Result<(), InformationExperienceError> {
+        let mut updated = self.clone();
+        updated.record_round(requests, observations)?;
+        let requested = requests
+            .iter()
+            .map(|request| request.fact.trim())
+            .collect::<BTreeSet<_>>();
+        for fact in requested {
+            let entry = updated
+                .facts
+                .get_mut(fact)
+                .expect("record_round inserted every requested fact");
+            entry.planning_assessed_rounds = entry
+                .planning_assessed_rounds
+                .checked_add(1)
+                .ok_or(InformationExperienceError::CounterOverflow)?;
+            if plan_enabled_facts.contains(fact) {
+                entry.planning_enabled_rounds = entry
+                    .planning_enabled_rounds
+                    .checked_add(1)
+                    .ok_or(InformationExperienceError::CounterOverflow)?;
+            }
+        }
+        *self = updated;
         Ok(())
     }
 

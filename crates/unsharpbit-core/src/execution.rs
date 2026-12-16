@@ -326,6 +326,15 @@ pub enum RunOutcome {
         receipt: ExecutionReceipt,
         receipts: Vec<ExecutionReceipt>,
     },
+    /// A previously learned action effect shows a potential drift signal.
+    /// The action was not executed; the caller should gather fresh evidence
+    /// or choose another strategy before retrying.
+    ActionRequiresRevalidation {
+        steps: usize,
+        action_name: String,
+        drifted_effects: Vec<crate::action_learning::DriftedEffect>,
+        receipts: Vec<ExecutionReceipt>,
+    },
     StepLimitReached {
         steps: usize,
         receipts: Vec<ExecutionReceipt>,
@@ -575,6 +584,20 @@ where
                 receipts,
             });
         };
+
+        // Do not blindly execute an action whose supported positive effects
+        // have a strong recent prospective drift signal. Stop before execution
+        // so the caller can collect fresh evidence or select another strategy.
+        let drifted_effects =
+            learner.potentially_drifted_effects(&action.name, before_facts.clone(), 3, 8);
+        if !drifted_effects.is_empty() {
+            return Ok(RunOutcome::ActionRequiresRevalidation {
+                steps: receipts.len(),
+                action_name: action.name.clone(),
+                drifted_effects,
+                receipts,
+            });
+        }
 
         // Freeze a prediction from prior exact-context evidence before
         // executing. Low-support estimates are retained as abstentions.

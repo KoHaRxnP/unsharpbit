@@ -372,3 +372,24 @@ The diagnostic currently uses the same bounded search budget once for the
 complete batch and once per accepted fact, so large batches can increase
 computation cost. Held-out task-level evaluation is still required before
 treating this ranking as an improvement in intelligence.
+
+## Bounded hierarchical context abstraction
+
+The joint-context model now supports explicit partial-pattern queries. A query
+such as `load=low` may retrieve exact contexts that also contain
+`region=east` or `region=west`, but only when the caller permits the omitted
+dimensions and requires adequate support in multiple distinct contexts.
+
+The result retains the source contexts, per-context omission counts, pooled
+descriptive counts, and a pooled Wilson interval. It also computes the
+intersection of the supported contexts' Wilson intervals. A common overlap is
+reported as `ConsistentAcrossObservedContexts`; no common overlap is reported
+as `HeterogeneousAcrossObservedContexts`; too few supported contexts yields
+`InsufficientEvidence`. Callers must not use a heterogeneous pooled estimate
+as if it described every matching context.
+
+This is an explicit abstraction query, not automatic concept discovery,
+causal inference, or proof that omitted dimensions are irrelevant. The current
+feature vocabulary is supplied by the caller as `name=value` strings. The
+result is not yet connected to action ordering or execution; held-out context
+validation is required before that policy step.

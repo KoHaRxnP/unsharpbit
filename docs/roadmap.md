@@ -885,3 +885,20 @@ attempts. Outcome counts remain separate, and the evidence is still temporal
 association rather than a causal action-effect rule. This is a bounded
 abstraction step, not yet a learned transition model that can safely predict
 effects in unseen states.
+
+### Generalizing newly observed relational endpoints
+
+The entity-independent change-pattern evidence now also represents a narrowly
+bounded class of newly observed relations. When a matched pre-action context
+has exactly one unbound entity across the attempt's newly observed relations,
+that endpoint is represented by the anonymous variable `$unbound0`. This
+allows observations such as a service being related to a previously unseen
+job identifier to be aggregated across different job IDs.
+
+The variant is explicitly named `NewlyObserved`: it records that the relation
+was absent from the pre-action observation and present afterward. It does not
+claim the action created the entity or caused the relation. If an attempt has
+multiple unbound entities, the method abstains from aggregating its
+newly-observed relations rather than inventing a correspondence between them.
+Unbound entities are not yet modeled as persistent objects with learned
+identity, attributes, or lifecycle.

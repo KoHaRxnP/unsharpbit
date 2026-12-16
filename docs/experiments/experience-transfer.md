@@ -324,3 +324,8 @@ changes the planner's state. Unknown contexts produce no prediction; low
 support produces abstention. The threshold is currently a fixed conservative
 default in this execution API and should become caller-configurable before
 broader use. Evaluation history is in-memory and currently unbounded.
+
+
+### Context-scoped prospective performance
+
+Each frozen effect prediction now retains its empirical rate and Wilson interval alongside the eventual outcome. `ActionModelLearner` aggregates prospective outcomes by exact action name, exact pre-action observation context, and fact. Observed, NotObserved, and Abstained counts remain separate; the descriptive observed rate excludes abstentions. This prevents evidence from distinct observed states from being silently pooled. It is not a calibration guarantee: the candidate set contains historically observed positive deltas, and absent facts are not treated as negative effects. The raw evaluation history and aggregate counters are currently in-memory; history retention still needs a bounded policy.

@@ -794,18 +794,22 @@ impl RelationalTransitionModel {
         max_relations: usize,
     ) -> Option<RelationalPredictionErrorAnalysis> {
         let analysis = self.analyze_prediction_error(
-            action_name,
-            current,
-            assessment,
-            observed,
-            max_entities,
-            max_relations,
+            action_name, current, assessment, observed, max_entities, max_relations,
         )?;
+        self.retain_prediction_error_analysis(analysis.clone());
+        Some(analysis)
+    }
+
+    /// Retain a previously frozen analysis and begin prospective validation.
+    pub fn retain_prediction_error_analysis(
+        &mut self,
+        analysis: RelationalPredictionErrorAnalysis,
+    ) -> usize {
         self.prediction_error_analyses
-            .entry(action_name.to_owned())
+            .entry(analysis.action_name.clone())
             .or_default()
             .push(analysis.clone());
-        Some(analysis)
+        self.retain_refinement_hypotheses(&analysis)
     }
 
     pub fn prediction_error_analyses_for(

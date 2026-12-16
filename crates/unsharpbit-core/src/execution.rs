@@ -304,7 +304,7 @@ impl Executor for SimulatedWorld {
 }
 
 /// Outcome of a bounded plan/execute/observe/replan loop.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RunOutcome {
     GoalReached {
         steps: usize,

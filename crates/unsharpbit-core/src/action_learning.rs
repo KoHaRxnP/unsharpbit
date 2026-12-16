@@ -206,6 +206,27 @@ impl PredictionPerformance {
     }
 }
 
+/// Interpretation of a comparison between two consecutive decisive windows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PredictionDriftStatus {
+    /// There are not enough decisive evaluations to compare both windows.
+    InsufficientData,
+    /// The intervals overlap; available evidence does not distinguish the windows.
+    NoClearChange,
+    /// The Wilson intervals do not overlap; investigate possible model drift.
+    PotentialDrift,
+}
+
+/// A context- and fact-specific comparison of older and recent predictions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PredictionDriftAssessment {
+    pub status: PredictionDriftStatus,
+    pub older: PredictionPerformance,
+    pub recent: PredictionPerformance,
+    pub older_interval_95: Option<(f64, f64)>,
+    pub recent_interval_95: Option<(f64, f64)>,
+}
+
 /// Error while recording an observed action transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActionLearningError {
@@ -381,6 +402,77 @@ impl ActionModelLearner {
             .get(&(action_name.to_owned(), context, fact.to_owned()))
     }
 
+    /// Compare the last two consecutive windows of decisive outcomes.
+    ///
+    /// Abstentions are ignored when forming windows. The assessment is
+    /// deliberately conservative: non-overlapping Wilson intervals indicate
+    /// a potential change, not proof of environmental or causal drift.
+    /// Windows are isolated by exact action, context, and predicted fact.
+    pub fn assess_prediction_drift(
+        &self,
+        action_name: &str,
+        context: impl IntoIterator<Item = String>,
+        fact: &str,
+        window_size: usize,
+    ) -> PredictionDriftAssessment {
+        let context: Vec<String> = context
+            .into_iter()
+            .filter(|value| !value.trim().is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut decisive = self
+            .prediction_evaluations
+            .iter()
+            .filter(|evaluation| evaluation.action_name == action_name && evaluation.context == context)
+            .flat_map(|evaluation| evaluation.results.iter())
+            .filter(|result| result.fact == fact)
+            .filter_map(|result| match result.outcome {
+                PredictionOutcome::Observed => Some(true),
+                PredictionOutcome::NotObserved => Some(false),
+                PredictionOutcome::Abstained => None,
+            })
+            .collect::<Vec<_>>();
+
+        if window_size == 0 || decisive.len() < window_size.saturating_mul(2) {
+            return PredictionDriftAssessment {
+                status: PredictionDriftStatus::InsufficientData,
+                older: PredictionPerformance::default(),
+                recent: PredictionPerformance::default(),
+                older_interval_95: None,
+                recent_interval_95: None,
+            };
+        }
+
+        let recent_values = decisive.split_off(decisive.len() - window_size);
+        let older_values = decisive.split_off(decisive.len() - window_size);
+        let summarize = |values: &[bool]| PredictionPerformance {
+            observed: values.iter().filter(|value| **value).count() as u64,
+            not_observed: values.iter().filter(|value| !**value).count() as u64,
+            abstained: 0,
+        };
+        let older = summarize(&older_values);
+        let recent = summarize(&recent_values);
+        let older_interval_95 = older.observed_rate_interval_95();
+        let recent_interval_95 = recent.observed_rate_interval_95();
+        let status = match (older_interval_95, recent_interval_95) {
+            (Some((older_low, older_high)), Some((recent_low, recent_high)))
+                if older_high < recent_low || recent_high < older_low =>
+            {
+                PredictionDriftStatus::PotentialDrift
+            }
+            _ => PredictionDriftStatus::NoClearChange,
+        };
+
+        PredictionDriftAssessment {
+            status,
+            older,
+            recent,
+            older_interval_95,
+            recent_interval_95,
+        }
+    }
+
     /// Return all learned contexts for an action in deterministic order.
     pub fn models_for_action(&self, action_name: &str) -> Vec<&ActionContextModel> {
         self.contexts
@@ -497,6 +589,62 @@ mod tests {
         assert_eq!(estimate.rate, 1.0);
         assert!(estimate.lower_95 < 1.0);
         assert_eq!(estimate.upper_95, 1.0);
+    }
+
+    #[test]
+    fn prediction_drift_detects_large_context_local_change_between_windows() {
+        let mut learner = ActionModelLearner::new();
+        for outcome in [
+            PredictionOutcome::Observed, PredictionOutcome::Observed,
+            PredictionOutcome::Observed, PredictionOutcome::Observed,
+            PredictionOutcome::Observed, PredictionOutcome::Observed,
+            PredictionOutcome::Observed, PredictionOutcome::Observed,
+            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
+        ] {
+            learner.record_prediction_evaluation(PredictionEvaluation {
+                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome }],
+            });
+        }
+        let assessment = learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 8);
+        assert_eq!(assessment.status, PredictionDriftStatus::PotentialDrift);
+        assert_eq!(assessment.older.observed_rate(), Some((8, 8)));
+        assert_eq!(assessment.recent.observed_rate(), Some((0, 8)));
+    }
+
+    #[test]
+    fn prediction_drift_ignores_abstentions_and_requires_two_full_windows() {
+        let mut learner = ActionModelLearner::new();
+        for outcome in [PredictionOutcome::Observed, PredictionOutcome::Abstained, PredictionOutcome::NotObserved] {
+            learner.record_prediction_evaluation(PredictionEvaluation {
+                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.7, lower_95: 0.2, upper_95: 0.9, outcome }],
+            });
+        }
+        let assessment = learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 2);
+        assert_eq!(assessment.status, PredictionDriftStatus::InsufficientData);
+    }
+
+    #[test]
+    fn prediction_drift_does_not_pool_different_contexts() {
+        let mut learner = ActionModelLearner::new();
+        for _ in 0..8 {
+            learner.record_prediction_evaluation(PredictionEvaluation {
+                action_name: "compile".to_owned(), context: vec!["other".to_owned()],
+                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome: PredictionOutcome::NotObserved }],
+            });
+        }
+        for _ in 0..8 {
+            learner.record_prediction_evaluation(PredictionEvaluation {
+                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome: PredictionOutcome::Observed }],
+            });
+        }
+        let assessment = learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 4);
+        assert_eq!(assessment.status, PredictionDriftStatus::InsufficientData);
     }
 
     #[test]

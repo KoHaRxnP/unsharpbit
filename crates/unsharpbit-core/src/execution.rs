@@ -1297,6 +1297,54 @@ mod tests {
         );
         assert!(ledger.entries().is_empty());
     }
+
+    #[test]
+    fn goal_loop_evaluates_frozen_action_prediction_before_learning_new_attempt() {
+        let mut world = SimulatedWorld::new(["source exists"]);
+        let actions = [Action::new(
+            "build",
+            ["source exists"],
+            [crate::Fact::inferred("artifact complete")],
+        )];
+        let goal = crate::Goal::new(["artifact complete"]);
+        let mut knowledge = KnowledgeBase::new();
+        let mut learner = crate::action_learning::ActionModelLearner::new();
+
+        for _ in 0..3 {
+            learner
+                .record_attempt(
+                    "build",
+                    vec!["source exists".to_owned()],
+                    vec!["source exists".to_owned(), "artifact complete".to_owned()],
+                    ExecutionStatus::Succeeded,
+                )
+                .unwrap();
+        }
+
+        let outcome = run_goal_with_action_learning(
+            &mut world,
+            &goal,
+            &actions,
+            crate::SearchLimits::default(),
+            2,
+            &mut knowledge,
+            &mut learner,
+        )
+        .unwrap();
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 1, .. }));
+        let evaluations = learner.prediction_evaluations();
+        assert_eq!(evaluations.len(), 1);
+        assert_eq!(
+            evaluations[0].results[0].outcome,
+            crate::action_learning::PredictionOutcome::Observed
+        );
+        let model = learner
+            .model_for("build", vec!["source exists".to_owned()])
+            .unwrap();
+        assert_eq!(model.attempts, 4);
+    }
+
     #[test]
     fn goal_loop_learns_transitions_from_actual_before_and_after_snapshots() {
         let mut world = SimulatedWorld::new(["source exists"]);

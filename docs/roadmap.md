@@ -539,4 +539,7 @@ drift, and only then allow supported predictions to participate in search.
 
 Only exact requested statements returned by the adapter are accepted as direct observations. Empty responses remain unknown and are never interpreted as negative facts. Accepted observations are ingested with explicit gatherer provenance and used for a fresh planning cycle; execution still requires a normal plan and the usual executor boundary.
 
+
+Information requests are now goal-directed: the core walks backward from goal conditions through declared action effects and preconditions, and excludes actions that cannot contribute to any goal condition. Goal conditions remain directly queryable so the gatherer can establish that the goal already holds without unnecessary execution. This is structural relevance over the supplied symbolic action model, not semantic reasoning over arbitrary code or a guarantee that a requested fact is observable.
+
 This is an initial information-gathering loop, not yet an autonomous experiment designer. It does not estimate information gain, compare query costs, derive negation, or guarantee that a requested fact is observable. The adapter owns the real observation mechanism and must enforce its own access and safety boundaries. Requests are currently derived from missing preconditions across the supplied action set, so prioritization and relevance ranking remain future work.

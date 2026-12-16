@@ -339,3 +339,10 @@ Prospective outcome aggregates also expose a Wilson 95% interval through `Predic
 `ActionModelLearner::assess_prediction_drift` compares the two most recent consecutive windows of decisive outcomes for one exact action, pre-action context, and predicted fact. Abstentions are excluded from window construction. Each window receives a Wilson 95% interval for its observed fraction. Non-overlapping intervals are reported as `PotentialDrift`; overlapping intervals are `NoClearChange`; insufficient history (or a zero-sized window) is `InsufficientData`.
 
 This is a conservative diagnostic, not proof of a changed environment or causal drift. A detected difference can also arise from sampling variation, changes in snapshot coverage, or other unmodeled conditions. It does not automatically rewrite the learned action model, disable an action, or change planning behavior. The caller must treat the result as a reason to investigate and gather fresh evidence, not as an authoritative verdict.
+
+
+## Execution guard for potential drift
+
+The action-learning goal loop now checks the selected action's supported learned positive effects before execution. For each effect with at least three prior attempts, it checks the latest two windows of eight decisive prospective evaluations in the exact action/context/fact partition. If any effect is classified `PotentialDrift`, the loop returns `RunOutcome::ActionRequiresRevalidation` with the action name and per-effect assessments; it does not execute that action and does not fabricate a receipt. The caller retains control to gather fresh observations or choose another strategy.
+
+This is intentionally a stop-and-review guard, not automatic replanning or an information-gathering policy. The current thresholds (3 attempts, two windows of 8) are fixed defaults in this API. A lack of a drift signal is not evidence that an action is safe: insufficient history, unknown contexts, unmodeled effects, and snapshot limitations remain possible. The guard only responds to supported positive effects already represented by the learner.

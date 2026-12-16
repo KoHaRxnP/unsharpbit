@@ -60,6 +60,64 @@ pub struct InformationRequest {
     pub requesting_actions: Vec<String>,
 }
 
+/// Derive the smallest conservative set of information requests relevant to a goal.
+////
+//// Relevance is computed backwards from goal conditions through declared action
+//// effects and preconditions. Actions that cannot contribute to any goal
+//// condition are excluded. Goal conditions themselves remain directly
+//// queryable, allowing an adapter to verify that a goal already holds.
+pub fn derive_information_requests(
+    state: &crate::State,
+    goal: &crate::Goal,
+    actions: &[Action],
+    already_queried: &BTreeSet<String>,
+) -> Vec<InformationRequest> {
+    let mut relevant_facts = goal.conditions.iter().cloned().collect::<BTreeSet<_>>();
+    let mut relevant_actions = BTreeSet::new();
+    let mut changed = true;
+
+    while changed {
+        changed = false;
+        for action in actions {
+            if relevant_actions.contains(&action.name) {
+                continue;
+            }
+            if action.effects.iter().any(|effect| relevant_facts.contains(&effect.statement)) {
+                relevant_actions.insert(action.name.clone());
+                for precondition in &action.preconditions {
+                    changed |= relevant_facts.insert(precondition.clone());
+                }
+                changed = true;
+            }
+        }
+    }
+
+    let mut requests = BTreeMap::<String, BTreeSet<String>>::new();
+    for condition in &goal.conditions {
+        if !state.has_observed(condition) && !already_queried.contains(condition) {
+            requests.entry(condition.clone()).or_default();
+        }
+    }
+    for action in actions {
+        if !relevant_actions.contains(&action.name) {
+            continue;
+        }
+        for precondition in &action.preconditions {
+            if !state.has_observed(precondition) && !already_queried.contains(precondition) {
+                requests.entry(precondition.clone()).or_default().insert(action.name.clone());
+            }
+        }
+    }
+
+    requests
+        .into_iter()
+        .map(|(fact, names)| InformationRequest {
+            fact,
+            requesting_actions: names.into_iter().collect(),
+        })
+        .collect()
+}
+
 /// Adapter for actively gathering direct evidence about requested facts.
 ///
 /// Returning no observation for a request means only that the adapter did not
@@ -775,31 +833,14 @@ where
                         receipts,
                     });
                 }
-                let mut requests = BTreeMap::<String, BTreeSet<String>>::new();
-                for action in actions {
-                    for precondition in &action.preconditions {
-                        if !state.has_observed(precondition) && !queried.contains(precondition) {
-                            requests
-                                .entry(precondition.clone())
-                                .or_default()
-                                .insert(action.name.clone());
-                        }
-                    }
-                }
-                if requests.is_empty() {
+                let batch = derive_information_requests(&state, goal, actions, &queried);
+                if batch.is_empty() {
                     return Ok(RunOutcome::NoPlan {
                         steps: receipts.len(),
                         expanded_states: 0,
                         receipts,
                     });
                 }
-                let batch = requests
-                    .into_iter()
-                    .map(|(fact, names)| InformationRequest {
-                        fact,
-                        requesting_actions: names.into_iter().collect(),
-                    })
-                    .collect::<Vec<_>>();
                 queried.extend(batch.iter().map(|request| request.fact.clone()));
                 information_rounds += 1;
                 let requested = batch

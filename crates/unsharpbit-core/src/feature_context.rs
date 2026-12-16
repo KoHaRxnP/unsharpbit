@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::experience::{ActionOutcome, ExperienceError, FeatureExperience};
+use crate::experience_statistics::FeatureRateEstimate;
 
 /// Evidence for one exact joint feature configuration.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,8 +120,186 @@ impl FeatureContextExperienceModel {
     }
 }
 
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ContextAbstractionError {
+    MalformedFeature(String),
+    DuplicateFeatureName(String),
+    CounterOverflow,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContextAbstractionQuery {
+    pub max_additional_features: usize,
+    pub minimum_decisive_per_context: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContextAbstractionStatus {
+    InsufficientEvidence,
+    ConsistentAcrossObservedContexts,
+    HeterogeneousAcrossObservedContexts,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextAbstractionEvidence {
+    pub action_name: String,
+    pub required_features: Vec<String>,
+    pub additional_feature_counts: Vec<usize>,
+    pub contributing_contexts: Vec<FeatureContextEvidence>,
+    pub aggregate: FeatureExperience,
+    pub estimate: Option<FeatureRateEstimate>,
+    pub status: ContextAbstractionStatus,
+}
+
+impl FeatureContextExperienceModel {
+    /// Match a less-specific feature pattern against bounded stored contexts.
+    /// Omitted dimensions are marginalized explicitly and checked for
+    /// heterogeneity rather than assumed irrelevant.
+    pub fn evidence_for_abstraction(
+        &self,
+        action_name: &str,
+        required_features: impl IntoIterator<Item = String>,
+        query: ContextAbstractionQuery,
+    ) -> Result<Option<ContextAbstractionEvidence>, ContextAbstractionError> {
+        let required: Vec<String> = required_features
+            .into_iter()
+            .filter(|feature| !feature.trim().is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut required_by_name = BTreeMap::new();
+        for feature in &required {
+            let Some((name, value)) = feature.split_once('=') else {
+                return Err(ContextAbstractionError::MalformedFeature(feature.clone()));
+            };
+            if name.trim().is_empty() || value.trim().is_empty() {
+                return Err(ContextAbstractionError::MalformedFeature(feature.clone()));
+            }
+            if required_by_name.insert(name.to_owned(), value.to_owned()).is_some() {
+                return Err(ContextAbstractionError::DuplicateFeatureName(name.to_owned()));
+            }
+        }
+
+        let mut contributing_contexts = Vec::new();
+        let mut additional_feature_counts = Vec::new();
+        let mut aggregate = FeatureExperience::default();
+        let mut common_lower: f64 = 0.0;
+        let mut common_upper: f64 = 1.0;
+        let mut supported_contexts = 0usize;
+
+        for evidence in self.contexts_for_action(action_name) {
+            let context_features = evidence.features.iter().collect::<BTreeSet<_>>();
+            if !required.iter().all(|feature| context_features.contains(feature)) {
+                continue;
+            }
+            let additional = evidence.features.len().saturating_sub(required.len());
+            if additional > query.max_additional_features {
+                continue;
+            }
+
+            aggregate.attempts = aggregate.attempts.checked_add(evidence.experience.attempts)
+                .ok_or(ContextAbstractionError::CounterOverflow)?;
+            aggregate.successes = aggregate.successes.checked_add(evidence.experience.successes)
+                .ok_or(ContextAbstractionError::CounterOverflow)?;
+            aggregate.failures = aggregate.failures.checked_add(evidence.experience.failures)
+                .ok_or(ContextAbstractionError::CounterOverflow)?;
+            aggregate.inconclusive = aggregate.inconclusive.checked_add(evidence.experience.inconclusive)
+                .ok_or(ContextAbstractionError::CounterOverflow)?;
+
+            let decisive = evidence.experience.successes.checked_add(evidence.experience.failures)
+                .ok_or(ContextAbstractionError::CounterOverflow)?;
+            if decisive >= query.minimum_decisive_per_context && decisive > 0 {
+                if let Some(estimate) = FeatureRateEstimate::from_experience(&evidence.experience) {
+                    common_lower = common_lower.max(estimate.lower_95);
+                    common_upper = common_upper.min(estimate.upper_95);
+                    supported_contexts += 1;
+                }
+            }
+            additional_feature_counts.push(additional);
+            contributing_contexts.push(evidence);
+        }
+
+        if contributing_contexts.is_empty() {
+            return Ok(None);
+        }
+        let status = if supported_contexts == 0 {
+            ContextAbstractionStatus::InsufficientEvidence
+        } else if common_lower <= common_upper {
+            ContextAbstractionStatus::ConsistentAcrossObservedContexts
+        } else {
+            ContextAbstractionStatus::HeterogeneousAcrossObservedContexts
+        };
+        let estimate = FeatureRateEstimate::from_experience(&aggregate);
+        Ok(Some(ContextAbstractionEvidence {
+            action_name: action_name.to_owned(),
+            required_features: required,
+            additional_feature_counts,
+            contributing_contexts,
+            aggregate,
+            estimate,
+            status,
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn abstraction_query_pools_only_contexts_within_explicit_dimension_budget() {
+        let mut model = FeatureContextExperienceModel::new();
+        for _ in 0..8 {
+            model.record("deploy", ["load=low".into(), "region=east".into()], ActionOutcome::Succeeded).unwrap();
+            model.record("deploy", ["load=low".into(), "region=west".into()], ActionOutcome::Succeeded).unwrap();
+            model.record("deploy", ["load=high".into(), "region=east".into()], ActionOutcome::Failed).unwrap();
+        }
+        let result = model.evidence_for_abstraction(
+            "deploy",
+            ["load=low".to_owned()],
+            ContextAbstractionQuery { max_additional_features: 1, minimum_decisive_per_context: 4 },
+        ).unwrap().unwrap();
+        assert_eq!(result.contributing_contexts.len(), 2);
+        assert_eq!(result.aggregate.attempts, 16);
+        assert_eq!(result.aggregate.successes, 16);
+        assert_eq!(result.status, ContextAbstractionStatus::ConsistentAcrossObservedContexts);
+        let narrow = model.evidence_for_abstraction(
+            "deploy",
+            ["load=low".to_owned()],
+            ContextAbstractionQuery { max_additional_features: 0, minimum_decisive_per_context: 4 },
+        ).unwrap();
+        assert!(narrow.is_none());
+    }
+
+    #[test]
+    fn abstraction_reports_heterogeneity_instead_of_hiding_it_in_pooled_rate() {
+        let mut model = FeatureContextExperienceModel::new();
+        for _ in 0..20 {
+            model.record("deploy", ["load=low".into(), "region=east".into()], ActionOutcome::Succeeded).unwrap();
+            model.record("deploy", ["load=low".into(), "region=west".into()], ActionOutcome::Failed).unwrap();
+        }
+        let result = model.evidence_for_abstraction(
+            "deploy",
+            ["load=low".to_owned()],
+            ContextAbstractionQuery { max_additional_features: 1, minimum_decisive_per_context: 10 },
+        ).unwrap().unwrap();
+        assert_eq!(result.status, ContextAbstractionStatus::HeterogeneousAcrossObservedContexts);
+        assert_eq!(result.contributing_contexts.len(), 2);
+    }
+
+    #[test]
+    fn abstraction_rejects_conflicting_values_for_one_feature_dimension() {
+        let model = FeatureContextExperienceModel::new();
+        assert_eq!(
+            model.evidence_for_abstraction(
+                "deploy",
+                ["load=low".to_owned(), "load=high".to_owned()],
+                ContextAbstractionQuery { max_additional_features: 1, minimum_decisive_per_context: 1 },
+            ),
+            Err(ContextAbstractionError::DuplicateFeatureName("load".to_owned()))
+        );
+    }
+
     use super::*;
 
     #[test]

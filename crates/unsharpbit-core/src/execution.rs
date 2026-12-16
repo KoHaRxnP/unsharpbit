@@ -52,7 +52,6 @@ pub trait SnapshotProvider {
     fn snapshot(&self) -> Result<Vec<ExecutionObservation>, Self::Error>;
 }
 
-
 /// Adapter that supplies typed relational snapshots for prospective structural learning.
 pub trait RelationalSnapshotProvider {
     type Error;
@@ -108,12 +107,12 @@ where
     let report = executor
         .execute(action)
         .map_err(RelationalExecutionError::Execution)?;
-    let after = snapshots
-        .relational_snapshot()
-        .map_err(|source| RelationalExecutionError::AfterSnapshot {
+    let after = snapshots.relational_snapshot().map_err(|source| {
+        RelationalExecutionError::AfterSnapshot {
             report: report.clone(),
             source,
-        })?;
+        }
+    })?;
     let observed = match report.status {
         ExecutionStatus::Succeeded => RelationalAttemptOutcome::Succeeded,
         ExecutionStatus::Failed => RelationalAttemptOutcome::Failed,

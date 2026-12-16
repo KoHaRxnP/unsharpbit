@@ -2278,7 +2278,12 @@ mod tests {
         }
         let mut after = before.clone();
         after
-            .observe(observation("hub", "connects", "left", RelationTruth::DoesNotHold))
+            .observe(observation(
+                "hub",
+                "connects",
+                "left",
+                RelationTruth::DoesNotHold,
+            ))
             .unwrap();
 
         let mut model = RelationalTransitionModel::new();
@@ -2290,8 +2295,7 @@ mod tests {
                 RelationalAttemptOutcome::Succeeded,
             )
             .unwrap();
-        let evidence =
-            model.change_pattern_evidence_in_matching_contexts("update", &before, 7, 8);
+        let evidence = model.change_pattern_evidence_in_matching_contexts("update", &before, 7, 8);
         assert!(evidence.is_empty());
     }
 

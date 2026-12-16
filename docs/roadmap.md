@@ -670,6 +670,6 @@ actions, or alter planning. Those integrations require prospective validation
 on later attempts and explicit abstention when structure or evidence is
 insufficient.
 
-Patterns are currently caller-defined; automatic concept induction,
+The matching API still accepts caller-defined patterns; automatic semantic concept induction,
 pattern scoring, confidence estimation, and planner integration remain future
 work.

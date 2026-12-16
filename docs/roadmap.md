@@ -604,3 +604,11 @@ context must meet the decisive-sample threshold before the result can be
 classified as consistent or heterogeneous. Matching contexts below that
 threshold are counted separately and force an insufficient-evidence result,
 rather than being silently excluded from the consistency check.
+
+Heterogeneous abstractions can now be refined with
+`FeatureContextExperienceModel::refine_abstraction`. It enumerates observed
+omitted dimensions that have multiple values and constructs child abstractions
+for each value, subject to caller-provided support thresholds. This produces
+explicit refinement candidates rather than silently accepting a pooled
+representation. It remains symbolic splitting over caller-defined features;
+it does not infer semantic relevance or causal structure.

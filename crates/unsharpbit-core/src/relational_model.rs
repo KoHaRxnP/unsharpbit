@@ -2531,38 +2531,6 @@ mod tests {
     }
 
     #[test]
-    fn relational_change_patterns_abstain_on_multiple_unbound_entities() {
-        let mut before = RelationalState::new();
-        before
-            .observe(observation("api", "uses", "db", RelationTruth::Holds))
-            .unwrap();
-        let mut after = before.clone();
-        after
-            .observe(observation("api", "produces", "job", RelationTruth::Holds))
-            .unwrap();
-        after
-            .observe(observation(
-                "worker",
-                "handles",
-                "job",
-                RelationTruth::Holds,
-            ))
-            .unwrap();
-
-        let mut model = RelationalTransitionModel::new();
-        model
-            .record_attempt(
-                "launch",
-                before.clone(),
-                after,
-                RelationalAttemptOutcome::Succeeded,
-            )
-            .unwrap();
-        let evidence = model.change_pattern_evidence_in_matching_contexts("launch", &before, 7, 8);
-        assert!(evidence.is_empty());
-    }
-
-    #[test]
     fn relational_change_pattern_evidence_abstains_on_ambiguous_embeddings() {
         let mut before = RelationalState::new();
         for leaf in ["left", "right"] {

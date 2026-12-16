@@ -62,6 +62,8 @@ pub struct InformationRequest {
     pub goal_distance: usize,
     /// Number of distinct declared actions that require this fact.
     pub supporting_action_count: usize,
+    /// Adapter-estimated cost in caller-defined non-negative units.
+    pub estimated_cost: u64,
 }
 
 /// Derive goal-relevant information requests, ordered by structural proximity to the goal.
@@ -163,12 +165,42 @@ pub fn derive_information_requests(
     batch
 }
 
+/// Compare request utility per estimated cost using only declared graph structure.
+///
+/// Utility is proportional to the number of supporting actions and inversely
+/// proportional to distance from a goal. This is a scheduling heuristic, not
+/// an expected-value or information-gain estimate.
+fn compare_information_request_value(
+    left: &InformationRequest,
+    right: &InformationRequest,
+) -> std::cmp::Ordering {
+    let left_utility = (left.supporting_action_count as u128).saturating_add(1);
+    let right_utility = (right.supporting_action_count as u128).saturating_add(1);
+    let left_cost = u128::from(left.estimated_cost.max(1));
+    let right_cost = u128::from(right.estimated_cost.max(1));
+    let left_distance = (right.goal_distance as u128).saturating_add(1);
+    let right_distance = (left.goal_distance as u128).saturating_add(1);
+
+    (left_utility.saturating_mul(left_distance).saturating_mul(right_cost))
+        .cmp(&right_utility.saturating_mul(right_distance).saturating_mul(left_cost))
+        .reverse()
+        .then_with(|| left.goal_distance.cmp(&right.goal_distance))
+        .then_with(|| right.supporting_action_count.cmp(&left.supporting_action_count))
+        .then_with(|| left.fact.cmp(&right.fact))
+}
+
 /// Adapter for actively gathering direct evidence about requested facts.
 ///
 /// Returning no observation for a request means only that the adapter did not
 /// establish it. It does not establish the fact's negation.
 pub trait InformationGatherer {
     type Error: std::fmt::Display;
+
+    /// Estimate the relative cost of observing one request. Zero is treated as one.
+    /// The unit is adapter-defined and must be consistent within a gathering round.
+    fn estimate_cost(&self, _request: &InformationRequest) -> u64 {
+        1
+    }
 
     fn gather(
         &mut self,
@@ -236,6 +268,10 @@ pub struct InformationGatheringOptions {
     pub limits: crate::SearchLimits,
     pub max_steps: usize,
     pub max_information_rounds: usize,
+    /// Maximum adapter-estimated cost spent in one information round.
+    pub max_information_cost_per_round: u64,
+    /// Maximum number of requests sent in one information round.
+    pub max_information_requests_per_round: usize,
 }
 
 /// Failure while executing an action or recording its observation.
@@ -878,22 +914,49 @@ where
                         receipts,
                     });
                 }
-                let batch = derive_information_requests(&state, goal, actions, &queried);
-                if batch.is_empty() {
+                let candidates = derive_information_requests(&state, goal, actions, &queried);
+                if candidates.is_empty() {
                     return Ok(RunOutcome::NoPlan {
                         steps: receipts.len(),
                         expanded_states: 0,
                         receipts,
                     });
                 }
-                queried.extend(batch.iter().map(|request| request.fact.clone()));
+                let mut batch = candidates
+                    .into_iter()
+                    .map(|mut request| {
+                        request.estimated_cost = gatherer.estimate_cost(&request).max(1);
+                        request
+                    })
+                    .collect::<Vec<_>>();
+                batch.sort_by(compare_information_request_value);
+                let mut selected = Vec::new();
+                let mut spent = 0u64;
+                for request in batch {
+                    if selected.len() >= options.max_information_requests_per_round {
+                        break;
+                    }
+                    let next_spent = spent.saturating_add(request.estimated_cost);
+                    if next_spent <= options.max_information_cost_per_round {
+                        spent = next_spent;
+                        selected.push(request);
+                    }
+                }
+                if selected.is_empty() {
+                    return Ok(RunOutcome::NoPlan {
+                        steps: receipts.len(),
+                        expanded_states: 0,
+                        receipts,
+                    });
+                }
+                queried.extend(selected.iter().map(|request| request.fact.clone()));
                 information_rounds += 1;
-                let requested = batch
+                let requested = selected
                     .iter()
                     .map(|request| request.fact.as_str())
                     .collect::<BTreeSet<_>>();
                 let observations = gatherer
-                    .gather(&batch)
+                    .gather(&selected)
                     .map_err(|error| RunError::InformationGatherer(error.to_string()))?;
                 let accepted = observations
                     .into_iter()
@@ -1238,6 +1301,8 @@ mod tests {
                 limits: crate::SearchLimits::default(),
                 max_steps: 2,
                 max_information_rounds: 1,
+                max_information_cost_per_round: 8,
+                max_information_requests_per_round: 8,
             },
             &mut knowledge,
         )
@@ -1281,6 +1346,8 @@ mod tests {
                 limits: crate::SearchLimits::default(),
                 max_steps: 2,
                 max_information_rounds: 2,
+                max_information_cost_per_round: 8,
+                max_information_requests_per_round: 8,
             },
             &mut knowledge,
         )

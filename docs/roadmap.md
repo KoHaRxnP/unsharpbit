@@ -563,3 +563,22 @@ unassessed facts remain exploratory. This is a counterfactual diagnostic over
 the declared action model, not causal evidence or a guarantee of goal
 achievement. Synergistic facts may not receive individual credit, and the
 extra searches add computation proportional to the accepted batch size.
+
+### M5.5 — Bounded hierarchical context abstraction (implemented foundation)
+
+`FeatureContextExperienceModel::evidence_for_abstraction` can retrieve
+experience for an explicitly specified partial feature pattern. A query
+declares both the maximum number of omitted context dimensions and minimum
+support per contributing context, as well as the minimum number of distinct
+contexts required. The result retains every contributing exact context and
+reports whether their Wilson intervals share a common overlap.
+
+This creates a controlled abstraction step from exact joint contexts to a
+less-specific representation without silently treating omitted dimensions as
+irrelevant. Heterogeneous contexts are surfaced rather than hidden by a pooled
+average; insufficient support remains an explicit abstention. The estimate is
+descriptive and is not yet used to rank or execute actions. Feature naming
+still depends on caller-supplied `name=value` strings, so the system has not
+learned a semantic ontology or discovered abstractions by itself. Next work
+must validate abstractions on held-out contexts, represent temporal and
+relational structure, and only then connect supported abstractions to planning.

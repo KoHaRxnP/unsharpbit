@@ -368,15 +368,14 @@ impl FeatureContextExperienceModel {
         if contributing_contexts.is_empty() {
             return Ok(None);
         }
-        let status = if supported_contexts < query.minimum_contexts.max(1)
-            || unsupported_contexts > 0
-        {
-            ContextAbstractionStatus::InsufficientEvidence
-        } else if common_lower <= common_upper {
-            ContextAbstractionStatus::ConsistentAcrossObservedContexts
-        } else {
-            ContextAbstractionStatus::HeterogeneousAcrossObservedContexts
-        };
+        let status =
+            if supported_contexts < query.minimum_contexts.max(1) || unsupported_contexts > 0 {
+                ContextAbstractionStatus::InsufficientEvidence
+            } else if common_lower <= common_upper {
+                ContextAbstractionStatus::ConsistentAcrossObservedContexts
+            } else {
+                ContextAbstractionStatus::HeterogeneousAcrossObservedContexts
+            };
         let estimate = FeatureRateEstimate::from_experience(&aggregate);
         Ok(Some(ContextAbstractionEvidence {
             action_name: action_name.to_owned(),
@@ -599,30 +598,40 @@ mod tests {
     fn abstraction_abstains_when_any_matching_context_lacks_minimum_support() {
         let mut model = FeatureContextExperienceModel::new();
         for _ in 0..12 {
-            model.record(
-                "deploy",
-                ["load=low".into(), "region=east".into()],
-                ActionOutcome::Succeeded,
-            ).unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=east".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
         }
-        model.record(
-            "deploy",
-            ["load=low".into(), "region=west".into()],
-            ActionOutcome::Succeeded,
-        ).unwrap();
+        model
+            .record(
+                "deploy",
+                ["load=low".into(), "region=west".into()],
+                ActionOutcome::Succeeded,
+            )
+            .unwrap();
 
-        let result = model.evidence_for_abstraction(
-            "deploy",
-            ["load=low".to_owned()],
-            ContextAbstractionQuery {
-                max_additional_features: 1,
-                minimum_decisive_per_context: 8,
-                minimum_contexts: 2,
-            },
-        ).unwrap().unwrap();
+        let result = model
+            .evidence_for_abstraction(
+                "deploy",
+                ["load=low".to_owned()],
+                ContextAbstractionQuery {
+                    max_additional_features: 1,
+                    minimum_decisive_per_context: 8,
+                    minimum_contexts: 2,
+                },
+            )
+            .unwrap()
+            .unwrap();
         assert_eq!(result.supported_context_count, 1);
         assert_eq!(result.unsupported_context_count, 1);
-        assert_eq!(result.status, ContextAbstractionStatus::InsufficientEvidence);
+        assert_eq!(
+            result.status,
+            ContextAbstractionStatus::InsufficientEvidence
+        );
     }
 
     #[test]

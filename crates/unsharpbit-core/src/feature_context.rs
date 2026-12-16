@@ -131,6 +131,9 @@ pub enum ContextAbstractionError {
 pub struct ContextAbstractionQuery {
     pub max_additional_features: usize,
     pub minimum_decisive_per_context: u64,
+    /// Minimum number of distinct contexts required before abstraction is
+    /// considered supported. Values below one are treated as one.
+    pub minimum_contexts: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -241,7 +244,7 @@ impl FeatureContextExperienceModel {
         if contributing_contexts.is_empty() {
             return Ok(None);
         }
-        let status = if supported_contexts == 0 {
+        let status = if supported_contexts < query.minimum_contexts.max(1) {
             ContextAbstractionStatus::InsufficientEvidence
         } else if common_lower <= common_upper {
             ContextAbstractionStatus::ConsistentAcrossObservedContexts

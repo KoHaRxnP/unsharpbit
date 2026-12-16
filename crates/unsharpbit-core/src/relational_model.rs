@@ -589,11 +589,15 @@ fn additional_relation_counts(
 ) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::<String, usize>::new();
     for relation in &base.relations {
-        *counts.entry(relation.relation.as_str().to_owned()).or_default() += 1;
+        *counts
+            .entry(relation.relation.as_str().to_owned())
+            .or_default() += 1;
     }
     let mut observed = BTreeMap::<String, usize>::new();
     for fact in state.holding_relations() {
-        *observed.entry(fact.relation.as_str().to_owned()).or_default() += 1;
+        *observed
+            .entry(fact.relation.as_str().to_owned())
+            .or_default() += 1;
     }
     observed
         .into_iter()
@@ -674,8 +678,13 @@ impl RelationalTransitionModel {
         let predicted = assessment.prediction?;
         let wrong = matches!(
             (predicted, observed),
-            (RelationalPredictedOutcome::Succeeded, RelationalAttemptOutcome::Failed)
-                | (RelationalPredictedOutcome::Failed, RelationalAttemptOutcome::Succeeded)
+            (
+                RelationalPredictedOutcome::Succeeded,
+                RelationalAttemptOutcome::Failed
+            ) | (
+                RelationalPredictedOutcome::Failed,
+                RelationalAttemptOutcome::Succeeded
+            )
         );
         if !wrong {
             return None;
@@ -685,7 +694,8 @@ impl RelationalTransitionModel {
         let mut evidence = BTreeMap::<(String, usize), (u64, u64, u64)>::new();
 
         for attempt in self.attempts_for(action_name) {
-            let Some(pattern) = canonical_pattern(&attempt.before, max_entities, max_relations) else {
+            let Some(pattern) = canonical_pattern(&attempt.before, max_entities, max_relations)
+            else {
                 continue;
             };
             if !match_pattern(&attempt.before, &base_pattern, 1).is_empty()
@@ -697,7 +707,9 @@ impl RelationalTransitionModel {
                     match attempt.outcome {
                         RelationalAttemptOutcome::Succeeded => entry.0 = entry.0.saturating_add(1),
                         RelationalAttemptOutcome::Failed => entry.1 = entry.1.saturating_add(1),
-                        RelationalAttemptOutcome::Inconclusive => entry.2 = entry.2.saturating_add(1),
+                        RelationalAttemptOutcome::Inconclusive => {
+                            entry.2 = entry.2.saturating_add(1)
+                        }
                     }
                 }
             }
@@ -724,7 +736,9 @@ impl RelationalTransitionModel {
             });
         }
         candidates.sort_by(|left, right| {
-            right.discriminates_observed_outcome.cmp(&left.discriminates_observed_outcome)
+            right
+                .discriminates_observed_outcome
+                .cmp(&left.discriminates_observed_outcome)
                 .then_with(|| left.relation_type.cmp(&right.relation_type))
                 .then_with(|| left.additional_count.cmp(&right.additional_count))
         });

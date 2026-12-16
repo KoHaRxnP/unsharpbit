@@ -151,6 +151,8 @@ pub struct ContextAbstractionEvidence {
     pub contributing_contexts: Vec<FeatureContextEvidence>,
     pub aggregate: FeatureExperience,
     pub estimate: Option<FeatureRateEstimate>,
+    pub supported_context_count: usize,
+    pub unsupported_context_count: usize,
     pub status: ContextAbstractionStatus,
 }
 
@@ -311,6 +313,7 @@ impl FeatureContextExperienceModel {
         let mut common_lower: f64 = 0.0;
         let mut common_upper: f64 = 1.0;
         let mut supported_contexts = 0usize;
+        let mut unsupported_contexts = 0usize;
 
         for evidence in self.contexts_for_action(action_name) {
             let context_features = evidence.features.iter().collect::<BTreeSet<_>>();
@@ -352,7 +355,11 @@ impl FeatureContextExperienceModel {
                     common_lower = common_lower.max(estimate.lower_95);
                     common_upper = common_upper.min(estimate.upper_95);
                     supported_contexts += 1;
+                } else {
+                    unsupported_contexts += 1;
                 }
+            } else {
+                unsupported_contexts += 1;
             }
             additional_feature_counts.push(additional);
             contributing_contexts.push(evidence);
@@ -361,7 +368,9 @@ impl FeatureContextExperienceModel {
         if contributing_contexts.is_empty() {
             return Ok(None);
         }
-        let status = if supported_contexts < query.minimum_contexts.max(1) {
+        let status = if supported_contexts < query.minimum_contexts.max(1)
+            || unsupported_contexts > 0
+        {
             ContextAbstractionStatus::InsufficientEvidence
         } else if common_lower <= common_upper {
             ContextAbstractionStatus::ConsistentAcrossObservedContexts
@@ -376,6 +385,8 @@ impl FeatureContextExperienceModel {
             contributing_contexts,
             aggregate,
             estimate,
+            supported_context_count: supported_contexts,
+            unsupported_context_count: unsupported_contexts,
             status,
         }))
     }
@@ -582,6 +593,36 @@ mod tests {
             .discover_abstractions("deploy", 2, 2, 2, 0)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn abstraction_abstains_when_any_matching_context_lacks_minimum_support() {
+        let mut model = FeatureContextExperienceModel::new();
+        for _ in 0..12 {
+            model.record(
+                "deploy",
+                ["load=low".into(), "region=east".into()],
+                ActionOutcome::Succeeded,
+            ).unwrap();
+        }
+        model.record(
+            "deploy",
+            ["load=low".into(), "region=west".into()],
+            ActionOutcome::Succeeded,
+        ).unwrap();
+
+        let result = model.evidence_for_abstraction(
+            "deploy",
+            ["load=low".to_owned()],
+            ContextAbstractionQuery {
+                max_additional_features: 1,
+                minimum_decisive_per_context: 8,
+                minimum_contexts: 2,
+            },
+        ).unwrap().unwrap();
+        assert_eq!(result.supported_context_count, 1);
+        assert_eq!(result.unsupported_context_count, 1);
+        assert_eq!(result.status, ContextAbstractionStatus::InsufficientEvidence);
     }
 
     #[test]

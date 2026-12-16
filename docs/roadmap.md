@@ -739,3 +739,22 @@ and matching uses positive relational structure. Inconclusive attempts are
 kept separate. The system does not automatically install a candidate as a new
 rule, rewrite prior predictions, or change action selection. A candidate must
 be validated prospectively before it can influence planning.
+
+
+#### Prospective validation of refinement hypotheses
+
+A misprediction-derived candidate can now be retained as a bounded hypothesis.
+Only later attempts for the same action, matching the base structural pattern
+and the exact additional relation-type count, contribute validation evidence.
+The discovery attempt is deliberately recorded before the hypothesis is
+registered, so it cannot validate itself. Success, failure, and inconclusive
+outcomes remain separate. A candidate exposes a supported outcome only after
+the caller's decisive-support threshold is met and all decisive validation
+outcomes agree; mixed evidence abstains.
+
+Hypotheses are capped at 256 per action and duplicate base-pattern/feature
+hypotheses are not added. This is prospective validation of an interpretable
+feature, not proof that the feature is causal or sufficient. It does not yet
+promote a hypothesis into the planner's action model. Policy integration still
+requires explicit validation across relevant contexts and protection against
+distribution shift.

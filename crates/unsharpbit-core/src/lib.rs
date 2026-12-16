@@ -13,6 +13,7 @@ pub mod cost;
 pub mod execution;
 pub mod experience;
 pub mod experience_statistics;
+pub mod information_learning;
 pub mod feature_context;
 pub mod feature_context_analysis;
 pub mod knowledge;

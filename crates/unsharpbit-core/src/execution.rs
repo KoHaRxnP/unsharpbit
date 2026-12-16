@@ -179,6 +179,30 @@ pub struct RelationalGoalRunOptions {
 pub type RelationalGoalRunResult<ExecutionError, SnapshotError, RelationalError> =
     Result<RunOutcome, RelationalGoalRunError<ExecutionError, SnapshotError, RelationalError>>;
 
+
+/// Reorder equally viable search branches using prospective outcome evidence.
+/// Predicted failures are deprioritized, never removed; unknown actions remain
+/// eligible and original order breaks ties deterministically.
+fn order_actions_by_prediction<F>(actions: &[Action], mut predict: F) -> Vec<Action>
+where
+    F: FnMut(&Action) -> Option<crate::relational_model::RelationalPredictedOutcome>,
+{
+    let mut ranked: Vec<_> = actions
+        .iter()
+        .enumerate()
+        .map(|(index, action)| {
+            let rank = match predict(action) {
+                Some(crate::relational_model::RelationalPredictedOutcome::Succeeded) => 0,
+                None => 1,
+                Some(crate::relational_model::RelationalPredictedOutcome::Failed) => 2,
+            };
+            (rank, index, action.clone())
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, index, _)| (*rank, *index));
+    ranked.into_iter().map(|(_, _, action)| action).collect()
+}
+
 /// Goal-directed execution loop with prospective relational learning.
 ///
 /// Each iteration plans from a fresh environment snapshot. The relational
@@ -229,7 +253,24 @@ where
                 receipts,
             });
         }
-        let search = crate::breadth_first_search(&state, goal, actions, options.limits)
+        // Capture relational context once per planning iteration. The
+        // resulting predictions influence branch order, not action eligibility.
+        let relational_before = relational_snapshots
+            .relational_snapshot()
+            .map_err(RelationalGoalRunError::RelationalSnapshot)?;
+        let ordered_actions = order_actions_by_prediction(actions, |candidate| {
+            model
+                .assess_outcome_with_refinements(
+                    &candidate.name,
+                    &relational_before,
+                    options.minimum_decisive_attempts,
+                    options.max_entities,
+                    options.max_relations,
+                )
+                .outcome
+                .prediction
+        });
+        let search = crate::breadth_first_search(&state, goal, &ordered_actions, options.limits)
             .map_err(RelationalGoalRunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
@@ -261,9 +302,6 @@ where
             });
         };
 
-        let relational_before = relational_snapshots
-            .relational_snapshot()
-            .map_err(RelationalGoalRunError::RelationalSnapshot)?;
         let policy_assessment = model.assess_outcome_with_refinements(
             &action.name,
             &relational_before,
@@ -1602,6 +1640,41 @@ mod tests {
                 .map(|statement| ExecutionObservation { statement })
                 .collect())
         }
+    }
+
+
+    #[test]
+    fn relational_prediction_reorders_search_branches_without_removing_actions() {
+        use crate::relational_model::RelationalPredictedOutcome::{Failed, Succeeded};
+
+        let preferred = Action::new("preferred", ["ready"], [crate::Fact::inferred("goal")]);
+        let unknown = Action::new("unknown", ["ready"], [crate::Fact::inferred("goal")]);
+        let risky = Action::new("risky", ["ready"], [crate::Fact::inferred("goal")]);
+        let actions = vec![risky.clone(), unknown.clone(), preferred.clone()];
+
+        let ordered = order_actions_by_prediction(&actions, |action| match action.name.as_str() {
+            "preferred" => Some(Succeeded),
+            "risky" => Some(Failed),
+            _ => None,
+        });
+
+        assert_eq!(
+            ordered.iter().map(|action| action.name.as_str()).collect::<Vec<_>>(),
+            vec!["preferred", "unknown", "risky"]
+        );
+        assert!(ordered.contains(&risky));
+        assert!(ordered.contains(&unknown));
+        assert!(ordered.contains(&preferred));
+    }
+
+    #[test]
+    fn relational_prediction_order_preserves_original_order_for_equal_evidence() {
+        let actions = vec![
+            Action::new("first", ["ready"], [crate::Fact::inferred("goal")]),
+            Action::new("second", ["ready"], [crate::Fact::inferred("goal")]),
+        ];
+        let ordered = order_actions_by_prediction(&actions, |_| None);
+        assert_eq!(ordered, actions);
     }
 
     #[test]

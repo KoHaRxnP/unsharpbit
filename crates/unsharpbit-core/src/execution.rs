@@ -97,13 +97,14 @@ where
     let before = snapshots
         .relational_snapshot()
         .map_err(RelationalExecutionError::BeforeSnapshot)?;
-    let assessment = model.assess_outcome(
+    let policy_assessment = model.assess_outcome_with_refinements(
         &action.name,
         &before,
         minimum_decisive_attempts,
         max_entities,
         max_relations,
     );
+    let assessment = policy_assessment.outcome;
     let report = executor
         .execute(action)
         .map_err(RelationalExecutionError::Execution)?;
@@ -263,13 +264,14 @@ where
         let relational_before = relational_snapshots
             .relational_snapshot()
             .map_err(RelationalGoalRunError::RelationalSnapshot)?;
-        let assessment = model.assess_outcome(
+        let policy_assessment = model.assess_outcome_with_refinements(
             &action.name,
             &relational_before,
             options.minimum_decisive_attempts,
             options.max_entities,
             options.max_relations,
         );
+        let assessment = policy_assessment.outcome;
         let report = executor
             .execute(action)
             .map_err(RelationalGoalRunError::Execution)?;

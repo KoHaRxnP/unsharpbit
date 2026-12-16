@@ -775,3 +775,20 @@ prediction for audit. Both single-action relational execution and the
 goal-directed relational loop use this policy assessment before executing an
 action. The refinement remains advisory prediction evidence: it does not
 authorize an action, bypass execution verification, or claim causal discovery.
+
+
+#### Relational predictions guide search branch ordering
+
+The relational goal loop now evaluates the current relational snapshot against
+the learned action model for each declared action before search. Search receives
+a stable action ordering: actions with a prospective success prediction are
+considered first, actions without a prediction retain the middle priority, and
+actions with a prospective failure prediction are considered last. Original
+declaration order breaks ties.
+
+This changes deterministic tie-breaking among equally short plans; it does not
+remove actions, make a prediction a precondition, or prefer a longer plan over
+a shorter one. The ordinary bounded breadth-first search still decides plan
+reachability and shortest action count, and execution still uses fresh
+observations and verification. This is a first conservative policy integration,
+not yet a cost-optimal or risk-calibrated planner.

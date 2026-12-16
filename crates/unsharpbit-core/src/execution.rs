@@ -199,6 +199,35 @@ fn compare_information_request_value(
     .then_with(|| left.fact.cmp(&right.fact))
 }
 
+/// Select a bounded batch using a deterministic utility-per-cost heuristic.
+///
+/// Selection is greedy rather than an optimal knapsack solver. Requests that
+/// exceed the remaining budget are skipped so cheaper later requests can fit.
+pub fn select_information_requests(
+    mut candidates: Vec<InformationRequest>,
+    max_cost: u64,
+    max_requests: usize,
+) -> Vec<InformationRequest> {
+    for request in &mut candidates {
+        request.estimated_cost = request.estimated_cost.max(1);
+    }
+    candidates.sort_by(compare_information_request_value);
+
+    let mut selected = Vec::new();
+    let mut spent = 0u64;
+    for request in candidates {
+        if selected.len() >= max_requests {
+            break;
+        }
+        let next_spent = spent.saturating_add(request.estimated_cost);
+        if next_spent <= max_cost {
+            spent = next_spent;
+            selected.push(request);
+        }
+    }
+    selected
+}
+
 /// Adapter for actively gathering direct evidence about requested facts.
 ///
 /// Returning no observation for a request means only that the adapter did not
@@ -932,26 +961,18 @@ where
                         receipts,
                     });
                 }
-                let mut batch = candidates
+                let estimated = candidates
                     .into_iter()
                     .map(|mut request| {
-                        request.estimated_cost = gatherer.estimate_cost(&request).max(1);
+                        request.estimated_cost = gatherer.estimate_cost(&request);
                         request
                     })
                     .collect::<Vec<_>>();
-                batch.sort_by(compare_information_request_value);
-                let mut selected = Vec::new();
-                let mut spent = 0u64;
-                for request in batch {
-                    if selected.len() >= options.max_information_requests_per_round {
-                        break;
-                    }
-                    let next_spent = spent.saturating_add(request.estimated_cost);
-                    if next_spent <= options.max_information_cost_per_round {
-                        spent = next_spent;
-                        selected.push(request);
-                    }
-                }
+                let selected = select_information_requests(
+                    estimated,
+                    options.max_information_cost_per_round,
+                    options.max_information_requests_per_round,
+                );
                 if selected.is_empty() {
                     return Ok(RunOutcome::NoPlan {
                         steps: receipts.len(),
@@ -1268,6 +1289,57 @@ mod tests {
         assert_eq!(requests[3].goal_distance, 1);
         assert_eq!(requests[4].fact, "source exists");
         assert_eq!(requests[4].goal_distance, 2);
+    }
+
+    #[test]
+    fn information_request_selection_respects_cost_and_request_budgets() {
+        let candidates = vec![
+            InformationRequest {
+                fact: "expensive".to_owned(),
+                requesting_actions: vec!["a".to_owned(), "b".to_owned()],
+                goal_distance: 0,
+                supporting_action_count: 2,
+                estimated_cost: 9,
+            },
+            InformationRequest {
+                fact: "cheap-near".to_owned(),
+                requesting_actions: vec!["c".to_owned()],
+                goal_distance: 1,
+                supporting_action_count: 1,
+                estimated_cost: 2,
+            },
+            InformationRequest {
+                fact: "cheap-far".to_owned(),
+                requesting_actions: vec!["d".to_owned()],
+                goal_distance: 3,
+                supporting_action_count: 1,
+                estimated_cost: 1,
+            },
+        ];
+
+        let selected = select_information_requests(candidates, 3, 2);
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].fact, "cheap-near");
+        assert_eq!(selected[1].fact, "cheap-far");
+        assert_eq!(
+            selected.iter().map(|request| request.estimated_cost).sum::<u64>(),
+            3
+        );
+    }
+
+    #[test]
+    fn information_request_selection_normalizes_zero_cost_and_handles_zero_budget() {
+        let candidate = InformationRequest {
+            fact: "goal".to_owned(),
+            requesting_actions: Vec::new(),
+            goal_distance: 0,
+            supporting_action_count: 0,
+            estimated_cost: 0,
+        };
+        assert!(select_information_requests(vec![candidate.clone()], 0, 1).is_empty());
+        let selected = select_information_requests(vec![candidate], 1, 1);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].estimated_cost, 1);
     }
 
     #[test]

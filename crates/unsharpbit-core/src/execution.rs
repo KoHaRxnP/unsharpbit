@@ -695,8 +695,9 @@ where
     let mut pending_observations = Vec::new();
     let mut information_rounds = 0usize;
     let mut cycles = 0usize;
-    let cycle_limit = max_steps
-        .saturating_add(max_information_rounds)
+    let cycle_limit = options
+        .max_steps
+        .saturating_add(options.max_information_rounds)
         .saturating_add(1);
 
     while cycles < cycle_limit {
@@ -726,7 +727,7 @@ where
         }
 
         let search =
-            crate::breadth_first_search(&state, goal, actions, limits).map_err(RunError::Search)?;
+            crate::breadth_first_search(&state, goal, actions, options.limits).map_err(RunError::Search)?;
         match search {
             crate::SearchOutcome::Found(found) => {
                 if receipts.len() >= options.max_steps {
@@ -1045,9 +1046,11 @@ mod tests {
             &mut gatherer,
             &crate::Goal::new(["goal"]),
             &actions,
-            crate::SearchLimits::default(),
-            2,
-            1,
+            InformationGatheringOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 2,
+                max_information_rounds: 1,
+            },
             &mut knowledge,
         )
         .unwrap();
@@ -1078,9 +1081,11 @@ mod tests {
             &mut gatherer,
             &crate::Goal::new(["goal"]),
             &actions,
-            crate::SearchLimits::default(),
-            2,
-            2,
+            InformationGatheringOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 2,
+                max_information_rounds: 2,
+            },
             &mut knowledge,
         )
         .unwrap();

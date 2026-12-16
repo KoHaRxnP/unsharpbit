@@ -285,6 +285,36 @@ pub enum RelationalChange {
     CeasedToHold(RelationalFact),
 }
 
+/// Entity-independent form of an observed relation change, expressed in the
+/// variables of a uniquely matched pre-action context.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum RelationalChangePattern {
+    BeganToHold(PatternRelation),
+    CeasedToHold(PatternRelation),
+}
+
+fn abstract_change(
+    change: &RelationalChange,
+    bindings: &BTreeMap<String, EntityId>,
+) -> Option<RelationalChangePattern> {
+    let (began, fact) = match change {
+        RelationalChange::BeganToHold(fact) => (true, fact),
+        RelationalChange::CeasedToHold(fact) => (false, fact),
+    };
+    let subject = bindings.iter().find_map(|(name, entity)| {
+        (entity == &fact.subject).then(|| PatternTerm::Variable(name.clone()))
+    })?;
+    let object = bindings.iter().find_map(|(name, entity)| {
+        (entity == &fact.object).then(|| PatternTerm::Variable(name.clone()))
+    })?;
+    let relation = PatternRelation::new(subject, fact.relation.clone(), object);
+    Some(if began {
+        RelationalChangePattern::BeganToHold(relation)
+    } else {
+        RelationalChangePattern::CeasedToHold(relation)
+    })
+}
+
 /// Delta between two partial snapshots. Unknown-to-known transitions are
 /// observation-coverage changes, not asserted world changes.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -797,6 +827,61 @@ impl RelationalTransitionModel {
                             attempts: attempts.len() as u64,
                             ..RelationalChangeEvidence::default()
                         });
+                entry.observed = entry.observed.saturating_add(1);
+                match attempt.outcome {
+                    RelationalAttemptOutcome::Succeeded => {
+                        entry.succeeded = entry.succeeded.saturating_add(1);
+                    }
+                    RelationalAttemptOutcome::Failed => {
+                        entry.failed = entry.failed.saturating_add(1);
+                    }
+                    RelationalAttemptOutcome::Inconclusive => {
+                        entry.inconclusive = entry.inconclusive.saturating_add(1);
+                    }
+                }
+            }
+        }
+        evidence
+    }
+
+    /// Aggregate observed changes across structurally isomorphic contexts.
+    ///
+    /// Only attempts with exactly one embedding of the supplied context are
+    /// included. This avoids arbitrary variable assignments for contexts with
+    /// automorphisms. Changes are included only when both endpoints are bound
+    /// by the context; effects involving other entities are omitted.
+    /// The denominator counts uniquely mappable matching attempts. Evidence
+    /// remains temporal association, not causal attribution.
+    pub fn change_pattern_evidence_in_matching_contexts(
+        &self,
+        action_name: &str,
+        context: &RelationalState,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> BTreeMap<RelationalChangePattern, RelationalChangeEvidence> {
+        let Some(pattern) = canonical_pattern(context, max_entities, max_relations) else {
+            return BTreeMap::new();
+        };
+        let mapped: Vec<_> = self
+            .attempts_for(action_name)
+            .iter()
+            .filter_map(|attempt| {
+                let matches = match_pattern(&attempt.before, &pattern, 2);
+                (matches.len() == 1).then(|| (attempt, &matches[0].bindings))
+            })
+            .collect();
+        let mut evidence = BTreeMap::new();
+        for (attempt, bindings) in &mapped {
+            for change in &attempt.delta.changes {
+                let Some(pattern_change) = abstract_change(change, bindings) else {
+                    continue;
+                };
+                let entry = evidence
+                    .entry(pattern_change)
+                    .or_insert_with(|| RelationalChangeEvidence {
+                        attempts: mapped.len() as u64,
+                        ..RelationalChangeEvidence::default()
+                    });
                 entry.observed = entry.observed.saturating_add(1);
                 match attempt.outcome {
                     RelationalAttemptOutcome::Succeeded => {
@@ -2110,6 +2195,43 @@ mod tests {
     }
 
     #[test]
+    fn relational_change_patterns_transfer_across_entity_identities() {
+        let mut model = RelationalTransitionModel::new();
+        for (service, database, outcome) in [
+            ("api-a", "db-a", RelationalAttemptOutcome::Succeeded),
+            ("api-b", "db-b", RelationalAttemptOutcome::Succeeded),
+            ("api-c", "db-c", RelationalAttemptOutcome::Failed),
+        ] {
+            let mut before = RelationalState::new();
+            before
+                .observe(observation(service, "uses", database, RelationTruth::Holds))
+                .unwrap();
+            before
+                .observe(observation(service, "ready", database, RelationTruth::Holds))
+                .unwrap();
+            let mut after = before.clone();
+            after
+                .observe(observation(service, "ready", database, RelationTruth::DoesNotHold))
+                .unwrap();
+            model.record_attempt("deploy", before, after, outcome).unwrap();
+        }
+
+        let mut query = RelationalState::new();
+        query
+            .observe(observation("api-new", "uses", "db-new", RelationTruth::Holds))
+            .unwrap();
+        let evidence =
+            model.change_pattern_evidence_in_matching_contexts("deploy", &query, 7, 8);
+        let change = RelationalChangePattern::CeasedToHold(PatternRelation::new(
+            PatternTerm::Variable("v0".to_owned()),
+            RelationType("ready".to_owned()),
+            PatternTerm::Variable("v1".to_owned()),
+        ));
+        let observed = &evidence[&change];
+        assert_eq!(observed.observed_rate(), Some((3, 3)));
+        assert_eq!((observed.succeeded, observed.failed), (2, 1));
+    }
+
     fn relational_change_evidence_keeps_outcomes_and_full_denominator_separate() {
         let relation = fact("A", "owns", "B");
         let mut before = RelationalState::new();

@@ -956,6 +956,102 @@ pub fn run_simulated_goal(
 mod tests {
     use super::*;
 
+    struct InformationWorld {
+        facts: BTreeSet<String>,
+    }
+
+    impl Executor for InformationWorld {
+        type Error = &'static str;
+
+        fn execute(&mut self, action: &Action) -> Result<ExecutionReport, Self::Error> {
+            if action.name == "complete" && self.facts.contains("permission granted") {
+                self.facts.insert("goal".to_owned());
+                Ok(ExecutionReport {
+                    status: ExecutionStatus::Succeeded,
+                    observations: vec![ExecutionObservation { statement: "goal".to_owned() }],
+                })
+            } else {
+                Ok(ExecutionReport { status: ExecutionStatus::Failed, observations: Vec::new() })
+            }
+        }
+    }
+
+    impl SnapshotProvider for InformationWorld {
+        type Error = &'static str;
+
+        fn snapshot(&self) -> Result<Vec<ExecutionObservation>, Self::Error> {
+            Ok(self.facts.iter().map(|statement| ExecutionObservation {
+                statement: statement.clone(),
+            }).collect())
+        }
+    }
+
+    #[derive(Default)]
+    struct StaticInformationGatherer {
+        observed: Vec<String>,
+        requests: Vec<InformationRequest>,
+    }
+
+    impl InformationGatherer for StaticInformationGatherer {
+        type Error = &'static str;
+
+        fn gather(&mut self, requests: &[InformationRequest]) -> Result<Vec<ExecutionObservation>, Self::Error> {
+            self.requests.extend_from_slice(requests);
+            Ok(self.observed.iter().cloned().map(|statement| ExecutionObservation {
+                statement,
+            }).collect())
+        }
+    }
+
+    #[test]
+    fn active_information_gathering_resolves_a_missing_precondition_then_replans() {
+        let mut world = InformationWorld {
+            facts: BTreeSet::from(["source exists".to_owned()]),
+        };
+        let mut gatherer = StaticInformationGatherer {
+            observed: vec!["permission granted".to_owned()],
+            requests: Vec::new(),
+        };
+        let actions = [Action::new(
+            "complete",
+            ["permission granted"],
+            [crate::Fact::inferred("goal")],
+        )];
+        let mut knowledge = KnowledgeBase::new();
+
+        let outcome = run_goal_with_information_gathering(
+            &mut world, &mut gatherer, &crate::Goal::new(["goal"]), &actions,
+            crate::SearchLimits::default(), 2, 1, &mut knowledge,
+        ).unwrap();
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 1, .. }));
+        assert_eq!(gatherer.requests.len(), 1);
+        assert_eq!(gatherer.requests[0].fact, "permission granted");
+        assert_eq!(gatherer.requests[0].requesting_actions, ["complete"]);
+        assert!(knowledge.is_observed("permission granted"));
+        assert!(knowledge.is_observed("goal"));
+    }
+
+    #[test]
+    fn information_gathering_never_treats_missing_responses_as_negative_facts() {
+        let mut world = InformationWorld { facts: BTreeSet::new() };
+        let mut gatherer = StaticInformationGatherer::default();
+        let actions = [Action::new(
+            "complete", ["permission granted"], [crate::Fact::inferred("goal")],
+        )];
+        let mut knowledge = KnowledgeBase::new();
+
+        let outcome = run_goal_with_information_gathering(
+            &mut world, &mut gatherer, &crate::Goal::new(["goal"]), &actions,
+            crate::SearchLimits::default(), 2, 2, &mut knowledge,
+        ).unwrap();
+
+        assert!(matches!(outcome, RunOutcome::NoPlan { steps: 0, .. }));
+        assert!(!knowledge.is_observed("permission granted"));
+        assert!(!knowledge.is_unknown("permission granted"));
+        assert_eq!(gatherer.requests.len(), 1);
+    }
+
     struct DivergingExecutor {
         facts: BTreeSet<String>,
     }

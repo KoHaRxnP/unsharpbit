@@ -418,3 +418,18 @@ to meet the minimum decisive support threshold, as well as the minimum number
 of supported contexts. If even one matching context is under-supported, the
 overall result abstains as `InsufficientEvidence`. This prevents a
 well-sampled subset from masking an unresolved context in the same abstraction.
+
+## Refining heterogeneous abstractions
+
+A parent abstraction marked `HeterogeneousAcrossObservedContexts` can be
+passed to `refine_abstraction`. The model examines dimensions omitted by the
+parent that vary across its contributing exact contexts. For each such
+dimension, it creates child abstractions conditioned on each observed value.
+The caller sets per-child support thresholds; unsupported child evidence
+retains the normal `InsufficientEvidence` status. A consistent parent is not
+refined, and dimensions with fewer than two observed values are skipped.
+
+This is an explicit symbolic refinement operation, not semantic feature
+selection. A split is only a candidate explanation of the heterogeneity. It
+does not prove that the split dimension is causal or that the child abstractions
+will transfer to unseen combinations.

@@ -106,16 +106,21 @@ impl InformationGatheringExperience {
             match (left_history, right_history) {
                 (None, Some(_)) => std::cmp::Ordering::Less,
                 (Some(_), None) => std::cmp::Ordering::Greater,
-                (Some(left), Some(right)) => (u128::from(right.established)
-                    * u128::from(left.attempts))
-                .cmp(&(u128::from(left.established) * u128::from(right.attempts)))
-                .then_with(|| left.goal_distance.cmp(&right.goal_distance))
-                .then_with(|| {
-                    right
-                        .supporting_action_count
-                        .cmp(&left.supporting_action_count)
-                })
-                .then_with(|| left.fact.cmp(&right.fact)),
+                (Some(left_history), Some(right_history)) => {
+                    (u128::from(right_history.established)
+                        * u128::from(left_history.attempts))
+                    .cmp(
+                        &(u128::from(left_history.established)
+                            * u128::from(right_history.attempts)),
+                    )
+                    .then_with(|| left.goal_distance.cmp(&right.goal_distance))
+                    .then_with(|| {
+                        right
+                            .supporting_action_count
+                            .cmp(&left.supporting_action_count)
+                    })
+                    .then_with(|| left.fact.cmp(&right.fact))
+                },
                 (None, None) => left
                     .goal_distance
                     .cmp(&right.goal_distance)

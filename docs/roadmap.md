@@ -546,3 +546,10 @@ The gatherer may now estimate a relative cost for each request. A configurable p
 
 
 This is an initial information-gathering loop, not yet an autonomous experiment designer. It does not estimate information gain, compare query costs, derive negation, or guarantee that a requested fact is observable. The adapter owns the real observation mechanism and must enforce its own access and safety boundaries. Query-cost modeling, outcome-aware request selection, and safe alternative-probe generation remain future work.
+
+
+### M5 — Information-gathering experience (exact-fact observability model)
+
+`InformationGatheringExperience` records, per exact requested fact, how often an adapter established that fact versus returned no matching observation. Duplicate requests count once per round, unrequested statements are ignored, and updates are atomic. The model can order future requests by keeping untried facts ahead of tried facts and preferring higher historical establishment fractions among tried facts, while preserving structural goal-distance/support tie-breaks.
+
+This is a descriptive adapter-observability signal, not a probability guarantee, a claim that missing facts are false, or a measure of information gain or downstream task utility. It is deliberately exact-fact scoped: it does not generalize between related requests or pool different adapters. The current goal-loop API does not yet retain or automatically apply this model; callers can retain it across runs and use its ordering API. The next integration step is to give each observation mechanism a stable identity, feed validated gatherer outcomes into the model, and evaluate whether experience-conditioned request selection improves goal completion under held-out environments.

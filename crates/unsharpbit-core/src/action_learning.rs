@@ -424,7 +424,9 @@ impl ActionModelLearner {
         let mut decisive = self
             .prediction_evaluations
             .iter()
-            .filter(|evaluation| evaluation.action_name == action_name && evaluation.context == context)
+            .filter(|evaluation| {
+                evaluation.action_name == action_name && evaluation.context == context
+            })
             .flat_map(|evaluation| evaluation.results.iter())
             .filter(|result| result.fact == fact)
             .filter_map(|result| match result.outcome {
@@ -595,21 +597,37 @@ mod tests {
     fn prediction_drift_detects_large_context_local_change_between_windows() {
         let mut learner = ActionModelLearner::new();
         for outcome in [
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
-            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
-            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
-            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
         ] {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome }],
+                action_name: "compile".to_owned(),
+                context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.9,
+                    lower_95: 0.5,
+                    upper_95: 1.0,
+                    outcome,
+                }],
             });
         }
-        let assessment = learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 8);
+        let assessment =
+            learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 8);
         assert_eq!(assessment.status, PredictionDriftStatus::PotentialDrift);
         assert_eq!(assessment.older.observed_rate(), Some((8, 8)));
         assert_eq!(assessment.recent.observed_rate(), Some((0, 8)));
@@ -618,13 +636,25 @@ mod tests {
     #[test]
     fn prediction_drift_ignores_abstentions_and_requires_two_full_windows() {
         let mut learner = ActionModelLearner::new();
-        for outcome in [PredictionOutcome::Observed, PredictionOutcome::Abstained, PredictionOutcome::NotObserved] {
+        for outcome in [
+            PredictionOutcome::Observed,
+            PredictionOutcome::Abstained,
+            PredictionOutcome::NotObserved,
+        ] {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.7, lower_95: 0.2, upper_95: 0.9, outcome }],
+                action_name: "compile".to_owned(),
+                context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.7,
+                    lower_95: 0.2,
+                    upper_95: 0.9,
+                    outcome,
+                }],
             });
         }
-        let assessment = learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 2);
+        let assessment =
+            learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 2);
         assert_eq!(assessment.status, PredictionDriftStatus::InsufficientData);
     }
 
@@ -633,17 +663,32 @@ mod tests {
         let mut learner = ActionModelLearner::new();
         for _ in 0..8 {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context: vec!["other".to_owned()],
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome: PredictionOutcome::NotObserved }],
+                action_name: "compile".to_owned(),
+                context: vec!["other".to_owned()],
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.9,
+                    lower_95: 0.5,
+                    upper_95: 1.0,
+                    outcome: PredictionOutcome::NotObserved,
+                }],
             });
         }
         for _ in 0..8 {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome: PredictionOutcome::Observed }],
+                action_name: "compile".to_owned(),
+                context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.9,
+                    lower_95: 0.5,
+                    upper_95: 1.0,
+                    outcome: PredictionOutcome::Observed,
+                }],
             });
         }
-        let assessment = learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 4);
+        let assessment =
+            learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 4);
         assert_eq!(assessment.status, PredictionDriftStatus::InsufficientData);
     }
 

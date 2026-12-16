@@ -2475,12 +2475,12 @@ mod tests {
         let produced = RelationalChangePattern::NewlyObserved(PatternRelation::new(
             PatternTerm::Variable("v0".to_owned()),
             RelationType::new("produces").unwrap(),
-            PatternTerm::Variable("$unbound0".to_owned()),
+            PatternTerm::Variable("$unbound1".to_owned()),
         ));
         let handled = RelationalChangePattern::NewlyObserved(PatternRelation::new(
-            PatternTerm::Variable("$unbound1".to_owned()),
-            RelationType::new("handles").unwrap(),
             PatternTerm::Variable("$unbound0".to_owned()),
+            RelationType::new("handles").unwrap(),
+            PatternTerm::Variable("$unbound1".to_owned()),
         ));
         assert_eq!(evidence[&produced].observed_rate(), Some((3, 3)));
         assert_eq!(evidence[&handled].observed_rate(), Some((3, 3)));
@@ -2495,11 +2495,13 @@ mod tests {
             .unwrap();
         let mut after = before.clone();
         for index in 0..6 {
+            let worker = format!("worker-{index}");
+            let job = format!("job-{index}");
             after
                 .observe(observation(
-                    format!("worker-{index}"),
+                    &worker,
                     "handles",
-                    format!("job-{index}"),
+                    &job,
                     RelationTruth::Holds,
                 ))
                 .unwrap();

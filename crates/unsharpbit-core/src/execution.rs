@@ -181,12 +181,22 @@ fn compare_information_request_value(
     let left_distance = (right.goal_distance as u128).saturating_add(1);
     let right_distance = (left.goal_distance as u128).saturating_add(1);
 
-    (left_utility.saturating_mul(left_distance).saturating_mul(right_cost))
-        .cmp(&right_utility.saturating_mul(right_distance).saturating_mul(left_cost))
-        .reverse()
-        .then_with(|| left.goal_distance.cmp(&right.goal_distance))
-        .then_with(|| right.supporting_action_count.cmp(&left.supporting_action_count))
-        .then_with(|| left.fact.cmp(&right.fact))
+    (left_utility
+        .saturating_mul(left_distance)
+        .saturating_mul(right_cost))
+    .cmp(
+        &right_utility
+            .saturating_mul(right_distance)
+            .saturating_mul(left_cost),
+    )
+    .reverse()
+    .then_with(|| left.goal_distance.cmp(&right.goal_distance))
+    .then_with(|| {
+        right
+            .supporting_action_count
+            .cmp(&left.supporting_action_count)
+    })
+    .then_with(|| left.fact.cmp(&right.fact))
 }
 
 /// Adapter for actively gathering direct evidence about requested facts.

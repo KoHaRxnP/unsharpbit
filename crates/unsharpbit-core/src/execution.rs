@@ -486,8 +486,7 @@ where
         let eligible_actions: Vec<_> = ordered_actions
             .into_iter()
             .filter(|candidate| {
-                !failed_actions_by_state
-                    .contains(&(state_identity.clone(), candidate.name.clone()))
+                !failed_actions_by_state.contains(&(state_identity.clone(), candidate.name.clone()))
             })
             .collect();
         let search = crate::breadth_first_search(&state, goal, &eligible_actions, options.limits)
@@ -1837,7 +1836,6 @@ mod tests {
         }
     }
 
-
     struct RecoveryWorldSnapshots {
         completed: std::rc::Rc<std::cell::Cell<bool>>,
     }
@@ -1846,7 +1844,11 @@ mod tests {
         type Error = &'static str;
 
         fn world_snapshot(&self) -> Result<RelationalWorldSnapshot, Self::Error> {
-            let statement = if self.completed.get() { "goal" } else { "ready" };
+            let statement = if self.completed.get() {
+                "goal"
+            } else {
+                "ready"
+            };
             Ok(RelationalWorldSnapshot {
                 observations: vec![ExecutionObservation {
                     statement: statement.to_owned(),

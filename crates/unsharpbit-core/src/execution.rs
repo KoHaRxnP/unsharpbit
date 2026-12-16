@@ -121,19 +121,20 @@ where
         }
     };
     let verdict = model.evaluate_prediction(&action.name, &assessment, observed);
-    if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
-        model.record_prediction_error_analysis(
-            &action.name,
-            &before,
-            &assessment,
-            observed,
-            max_entities,
-            max_relations,
-        );
-    }
+    let refinement_analysis =
+        if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
+            model.analyze_prediction_error(
+                &action.name, &before, &assessment, observed, max_entities, max_relations,
+            )
+        } else {
+            None
+        };
     model
         .record_attempt(&action.name, before, after, observed)
         .map_err(RelationalExecutionError::Learning)?;
+    if let Some(analysis) = refinement_analysis {
+        model.retain_prediction_error_analysis(analysis);
+    }
     Ok(RelationalExecutionResult {
         report,
         assessment,
@@ -303,19 +304,25 @@ where
             }
         };
         let verdict = model.evaluate_prediction(&action.name, &assessment, observed);
-        if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
-            model.record_prediction_error_analysis(
-                &action.name,
-                &relational_before,
-                &assessment,
-                observed,
-                options.max_entities,
-                options.max_relations,
-            );
-        }
+        let refinement_analysis =
+            if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
+                model.analyze_prediction_error(
+                    &action.name,
+                    &relational_before,
+                    &assessment,
+                    observed,
+                    options.max_entities,
+                    options.max_relations,
+                )
+            } else {
+                None
+            };
         model
             .record_attempt(&action.name, relational_before, relational_after, observed)
             .map_err(RelationalGoalRunError::Learning)?;
+        if let Some(analysis) = refinement_analysis {
+            model.retain_prediction_error_analysis(analysis);
+        }
 
         let mut updated_knowledge = knowledge.clone();
         for observation in after {

@@ -495,13 +495,27 @@ mod tests {
     fn prospective_performance_counts_observed_missed_and_abstained_separately() {
         let mut learner = ActionModelLearner::new();
         let context = vec!["source".to_owned()];
-        for outcome in [PredictionOutcome::Observed, PredictionOutcome::NotObserved, PredictionOutcome::Abstained, PredictionOutcome::Observed] {
+        for outcome in [
+            PredictionOutcome::Observed,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::Abstained,
+            PredictionOutcome::Observed,
+        ] {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context: context.clone(),
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.75, lower_95: 0.3, upper_95: 0.95, outcome }],
+                action_name: "compile".to_owned(),
+                context: context.clone(),
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.75,
+                    lower_95: 0.3,
+                    upper_95: 0.95,
+                    outcome,
+                }],
             });
         }
-        let performance = learner.prediction_performance("compile", context, "artifact").unwrap();
+        let performance = learner
+            .prediction_performance("compile", context, "artifact")
+            .unwrap();
         assert_eq!(performance.observed, 2);
         assert_eq!(performance.not_observed, 1);
         assert_eq!(performance.abstained, 1);
@@ -511,14 +525,36 @@ mod tests {
     #[test]
     fn prospective_performance_keeps_exact_contexts_separate() {
         let mut learner = ActionModelLearner::new();
-        for (context, outcome) in [(vec!["small".to_owned()], PredictionOutcome::Observed), (vec!["large".to_owned()], PredictionOutcome::NotObserved)] {
+        for (context, outcome) in [
+            (vec!["small".to_owned()], PredictionOutcome::Observed),
+            (vec!["large".to_owned()], PredictionOutcome::NotObserved),
+        ] {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context,
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.8, lower_95: 0.4, upper_95: 0.98, outcome }],
+                action_name: "compile".to_owned(),
+                context,
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.8,
+                    lower_95: 0.4,
+                    upper_95: 0.98,
+                    outcome,
+                }],
             });
         }
-        assert_eq!(learner.prediction_performance("compile", vec!["small".to_owned()], "artifact").unwrap().observed_rate(), Some((1, 1)));
-        assert_eq!(learner.prediction_performance("compile", vec!["large".to_owned()], "artifact").unwrap().observed_rate(), Some((0, 1)));
+        assert_eq!(
+            learner
+                .prediction_performance("compile", vec!["small".to_owned()], "artifact")
+                .unwrap()
+                .observed_rate(),
+            Some((1, 1))
+        );
+        assert_eq!(
+            learner
+                .prediction_performance("compile", vec!["large".to_owned()], "artifact")
+                .unwrap()
+                .observed_rate(),
+            Some((0, 1))
+        );
     }
 
     #[test]

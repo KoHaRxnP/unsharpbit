@@ -191,10 +191,18 @@ pub struct PredictionPerformance {
 
 impl PredictionPerformance {
     pub fn decisive(&self) -> u64 {
-        self.observed + self.not_observed
+        self.observed.saturating_add(self.not_observed)
     }
+
+    /// Descriptive observed fraction among decisive prospective predictions.
     pub fn observed_rate(&self) -> Option<(u64, u64)> {
         (self.decisive() > 0).then_some((self.observed, self.decisive()))
+    }
+
+    /// Wilson 95% interval for the observed fraction; abstentions are excluded.
+    pub fn observed_rate_interval_95(&self) -> Option<(f64, f64)> {
+        let decisive = self.decisive();
+        (decisive > 0).then(|| wilson_interval(self.observed, decisive))
     }
 }
 
@@ -489,6 +497,28 @@ mod tests {
         assert_eq!(estimate.rate, 1.0);
         assert!(estimate.lower_95 < 1.0);
         assert_eq!(estimate.upper_95, 1.0);
+    }
+
+    #[test]
+    fn prospective_performance_interval_excludes_abstentions_and_exposes_uncertainty() {
+        let mut learner = ActionModelLearner::new();
+        for outcome in [PredictionOutcome::Observed, PredictionOutcome::Abstained, PredictionOutcome::Observed] {
+            learner.record_prediction_evaluation(PredictionEvaluation {
+                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.7, lower_95: 0.2, upper_95: 0.9, outcome }],
+            });
+        }
+        let performance = learner.prediction_performance("compile", vec!["source".to_owned()], "artifact").unwrap();
+        let (lower, upper) = performance.observed_rate_interval_95().unwrap();
+        assert_eq!(performance.observed_rate(), Some((2, 2)));
+        assert!(lower < 1.0);
+        assert_eq!(upper, 1.0);
+    }
+
+    #[test]
+    fn prospective_performance_interval_is_unavailable_without_decisive_predictions() {
+        let performance = PredictionPerformance { observed: 0, not_observed: 0, abstained: 3 };
+        assert_eq!(performance.observed_rate_interval_95(), None);
     }
 
     #[test]

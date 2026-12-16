@@ -1779,6 +1779,78 @@ pub fn run_simulated_goal(
 mod tests {
     use super::*;
 
+    struct AtomicWorldSnapshots {
+        calls: std::cell::Cell<usize>,
+    }
+
+    impl RelationalWorldSnapshotProvider for AtomicWorldSnapshots {
+        type Error = &'static str;
+
+        fn world_snapshot(&self) -> Result<RelationalWorldSnapshot, Self::Error> {
+            let call = self.calls.get();
+            self.calls.set(call + 1);
+            let statement = if call == 0 { "ready" } else { "goal" };
+            Ok(RelationalWorldSnapshot {
+                observations: vec![ExecutionObservation {
+                    statement: statement.to_owned(),
+                }],
+                relations: crate::relational_model::RelationalState::new(),
+            })
+        }
+    }
+
+    struct CompletingExecutor;
+
+    impl Executor for CompletingExecutor {
+        type Error = &'static str;
+
+        fn execute(&mut self, _action: &Action) -> Result<ExecutionReport, Self::Error> {
+            Ok(ExecutionReport {
+                status: ExecutionStatus::Succeeded,
+                observations: vec![ExecutionObservation {
+                    statement: "goal".to_owned(),
+                }],
+            })
+        }
+    }
+
+    #[test]
+    fn relational_goal_loop_uses_one_atomic_world_snapshot_per_phase() {
+        let snapshots = AtomicWorldSnapshots {
+            calls: std::cell::Cell::new(0),
+        };
+        let mut executor = CompletingExecutor;
+        let mut knowledge = KnowledgeBase::new();
+        let mut model = crate::relational_model::RelationalTransitionModel::new();
+        let goal = crate::Goal::new(["goal"]);
+        let actions = [Action::new(
+            "complete",
+            ["ready"],
+            [crate::Fact::inferred("goal")],
+        )];
+
+        let outcome = run_goal_with_relational_learning(
+            &mut executor,
+            &snapshots,
+            &goal,
+            &actions,
+            &mut knowledge,
+            &mut model,
+            RelationalGoalRunOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 2,
+                minimum_decisive_attempts: 1,
+                max_entities: 8,
+                max_relations: 16,
+            },
+        )
+        .expect("coherent world execution should complete");
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 1, .. }));
+        assert_eq!(snapshots.calls.get(), 3);
+    }
+
+
     struct InformationWorld {
         facts: BTreeSet<String>,
     }

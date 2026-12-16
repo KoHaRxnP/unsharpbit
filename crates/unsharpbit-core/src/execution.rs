@@ -1067,6 +1067,65 @@ mod tests {
     }
 
     #[test]
+    fn information_requests_follow_goal_relevance_backwards_and_exclude_unrelated_actions() {
+        let mut state = crate::State::new();
+        state.record(crate::Fact::observed("source exists"));
+        let actions = [
+            Action::new(
+                "prepare",
+                ["source exists"],
+                [crate::Fact::inferred("ready")],
+            ),
+            Action::new(
+                "finish",
+                ["ready"],
+                [crate::Fact::inferred("goal")],
+            ),
+            Action::new(
+                "unrelated",
+                ["secret available"],
+                [crate::Fact::inferred("decoration")],
+            ),
+        ];
+        let requests = derive_information_requests(
+            &state,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            &BTreeSet::new(),
+        );
+        let facts = requests.iter().map(|request| request.fact.as_str()).collect::<BTreeSet<_>>();
+
+        assert!(facts.contains("ready"));
+        assert!(facts.contains("goal"));
+        assert!(!facts.contains("secret available"));
+        assert_eq!(
+            requests.iter().find(|request| request.fact == "ready").unwrap().requesting_actions,
+            ["finish"],
+        );
+        assert!(requests.iter().find(|request| request.fact == "goal").unwrap().requesting_actions.is_empty());
+    }
+
+    #[test]
+    fn information_requests_skip_facts_already_queried() {
+        let state = crate::State::new();
+        let actions = [Action::new(
+            "finish",
+            ["ready"],
+            [crate::Fact::inferred("goal")],
+        )];
+        let queried = BTreeSet::from(["ready".to_owned()]);
+        let requests = derive_information_requests(
+            &state,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            &queried,
+        );
+
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].fact, "goal");
+    }
+
+    #[test]
     fn active_information_gathering_resolves_a_missing_precondition_then_replans() {
         let mut world = InformationWorld {
             facts: BTreeSet::from(["source exists".to_owned()]),

@@ -488,7 +488,11 @@ pub fn assess_relational_outcome(
     // Prefer the most structurally specific learned context. Equally specific
     // candidates remain ambiguous rather than being silently pooled.
     matching.sort_by(|left, right| {
-        right.pattern.relations.len().cmp(&left.pattern.relations.len())
+        right
+            .pattern
+            .relations
+            .len()
+            .cmp(&left.pattern.relations.len())
     });
     let most_specific = matching[0].pattern.relations.len();
     matching.retain(|evidence| evidence.pattern.relations.len() == most_specific);
@@ -978,14 +982,33 @@ mod tests {
             ("api-c", "db-c", RelationalAttemptOutcome::Failed),
         ] {
             let mut before = RelationalState::new();
-            before.observe(observation(service, "depends_on", store, RelationTruth::Holds)).unwrap();
-            model.record_attempt("deploy", before, RelationalState::new(), outcome).unwrap();
+            before
+                .observe(observation(
+                    service,
+                    "depends_on",
+                    store,
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
+            model
+                .record_attempt("deploy", before, RelationalState::new(), outcome)
+                .unwrap();
         }
         let mut unseen = RelationalState::new();
-        unseen.observe(observation("api-new", "depends_on", "db-new", RelationTruth::Holds)).unwrap();
+        unseen
+            .observe(observation(
+                "api-new",
+                "depends_on",
+                "db-new",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
         let assessment = model.assess_outcome("deploy", &unseen, 3, 7, 8);
         assert_eq!(assessment.status, RelationalPredictionStatus::Predicted);
-        assert_eq!(assessment.prediction, Some(RelationalPredictedOutcome::Succeeded));
+        assert_eq!(
+            assessment.prediction,
+            Some(RelationalPredictedOutcome::Succeeded)
+        );
         assert_eq!(assessment.decisive_attempts, 3);
         assert_eq!(assessment.matching_patterns[0].succeeded, 2);
         assert_eq!(assessment.matching_patterns[0].failed, 1);
@@ -994,18 +1017,38 @@ mod tests {
     #[test]
     fn relational_outcome_assessment_abstains_on_ties_and_low_support() {
         let mut model = RelationalTransitionModel::new();
-        for outcome in [RelationalAttemptOutcome::Succeeded, RelationalAttemptOutcome::Failed] {
+        for outcome in [
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Failed,
+        ] {
             let mut before = RelationalState::new();
-            before.observe(observation("service", "uses", "cache", RelationTruth::Holds)).unwrap();
-            model.record_attempt("start", before, RelationalState::new(), outcome).unwrap();
+            before
+                .observe(observation(
+                    "service",
+                    "uses",
+                    "cache",
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
+            model
+                .record_attempt("start", before, RelationalState::new(), outcome)
+                .unwrap();
         }
         let mut current = RelationalState::new();
-        current.observe(observation("worker", "uses", "store", RelationTruth::Holds)).unwrap();
+        current
+            .observe(observation("worker", "uses", "store", RelationTruth::Holds))
+            .unwrap();
         let tie = model.assess_outcome("start", &current, 2, 7, 8);
-        assert_eq!(tie.status, RelationalPredictionStatus::ConflictingOutcomeEvidence);
+        assert_eq!(
+            tie.status,
+            RelationalPredictionStatus::ConflictingOutcomeEvidence
+        );
         assert_eq!(tie.prediction, None);
         let insufficient = model.assess_outcome("start", &current, 3, 7, 8);
-        assert_eq!(insufficient.status, RelationalPredictionStatus::InsufficientDecisiveEvidence);
+        assert_eq!(
+            insufficient.status,
+            RelationalPredictionStatus::InsufficientDecisiveEvidence
+        );
         assert_eq!(insufficient.prediction, None);
     }
 
@@ -1013,12 +1056,31 @@ mod tests {
     fn relational_outcome_assessment_does_not_match_unknown_structure() {
         let mut model = RelationalTransitionModel::new();
         let mut before = RelationalState::new();
-        before.observe(observation("service", "uses", "cache", RelationTruth::Holds)).unwrap();
-        model.record_attempt("start", before, RelationalState::new(), RelationalAttemptOutcome::Succeeded).unwrap();
+        before
+            .observe(observation(
+                "service",
+                "uses",
+                "cache",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
+        model
+            .record_attempt(
+                "start",
+                before,
+                RelationalState::new(),
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
         let mut current = RelationalState::new();
-        current.observe(observation("worker", "owns", "store", RelationTruth::Holds)).unwrap();
+        current
+            .observe(observation("worker", "owns", "store", RelationTruth::Holds))
+            .unwrap();
         let assessment = model.assess_outcome("start", &current, 1, 7, 8);
-        assert_eq!(assessment.status, RelationalPredictionStatus::NoMatchingPattern);
+        assert_eq!(
+            assessment.status,
+            RelationalPredictionStatus::NoMatchingPattern
+        );
         assert_eq!(assessment.prediction, None);
     }
 

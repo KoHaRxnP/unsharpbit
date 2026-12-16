@@ -598,3 +598,9 @@ not semantic concept formation. Candidate enumeration is deliberately capped,
 and the discovered abstractions are not yet used by action selection or
 planning. The next critical step is held-out validation across unseen context
 combinations before any abstraction is allowed to influence decisions.
+
+Abstraction support is intentionally conservative: every matching exact
+context must meet the decisive-sample threshold before the result can be
+classified as consistent or heterogeneous. Matching contexts below that
+threshold are counted separately and force an insufficient-evidence result,
+rather than being silently excluded from the consistency check.

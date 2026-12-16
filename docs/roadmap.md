@@ -723,3 +723,19 @@ the environment may already have changed. If either post-action snapshot
 fails, it does not score the prediction or invent a transition. Relational
 predictions remain advisory; this first integration does not use their scores
 to reorder actions, alter the search model, or bypass goal verification.
+
+
+### Relational prediction-error analysis
+
+When a frozen relational prediction is decisively incorrect, execution now
+compares the current context with prior contexts that contain the same matched
+structural pattern. It records candidate refinements based on additional
+relation-type multiplicities and their historical outcome counts. These
+diagnostics are retained per action and exposed for inspection.
+
+This is a bounded descriptive refinement signal, not causal discovery:
+relation labels and counts may be confounded, historical support may be sparse,
+and matching uses positive relational structure. Inconclusive attempts are
+kept separate. The system does not automatically install a candidate as a new
+rule, rewrite prior predictions, or change action selection. A candidate must
+be validated prospectively before it can influence planning.

@@ -279,7 +279,7 @@ fn bind_term(
 }
 
 /// A relation change established by explicit observations on both sides.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum RelationalChange {
     BeganToHold(RelationalFact),
     CeasedToHold(RelationalFact),
@@ -340,6 +340,27 @@ pub struct RelationalAttempt {
     pub after: RelationalState,
     pub outcome: RelationalAttemptOutcome,
     pub delta: RelationalDelta,
+}
+
+/// Descriptive frequency of an explicitly observed relational change after
+/// attempts of one action. This is temporal association, not causal attribution.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RelationalChangeEvidence {
+    /// All retained attempts of this action, including attempts without a
+    /// decisive before/after observation for this relation.
+    pub attempts: u64,
+    /// Attempts where this exact change was observed.
+    pub observed: u64,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub inconclusive: u64,
+}
+
+impl RelationalChangeEvidence {
+    /// Fraction of retained attempts with this observed change.
+    pub fn observed_rate(&self) -> Option<(u64, u64)> {
+        (self.attempts > 0).then_some((self.observed, self.attempts))
+    }
 }
 
 /// Canonical positive relational context shared across entity identities.  
@@ -705,6 +726,43 @@ impl RelationalTransitionModel {
             .get(action_name)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Summarize exact relational changes observed after this action.
+    ///
+    /// The denominator includes every retained attempt, even when a relation
+    /// was unknown or no longer observable. No causal effect or deletion is
+    /// inferred from these frequencies, and contexts are not pooled into a
+    /// transferable rule.
+    pub fn change_evidence_for(
+        &self,
+        action_name: &str,
+    ) -> BTreeMap<RelationalChange, RelationalChangeEvidence> {
+        let attempts = self.attempts_for(action_name);
+        let mut evidence = BTreeMap::new();
+        for attempt in attempts {
+            for change in &attempt.delta.changes {
+                let entry = evidence.entry(change.clone()).or_insert_with(|| {
+                    RelationalChangeEvidence {
+                        attempts: attempts.len() as u64,
+                        ..RelationalChangeEvidence::default()
+                    }
+                });
+                entry.observed = entry.observed.saturating_add(1);
+                match attempt.outcome {
+                    RelationalAttemptOutcome::Succeeded => {
+                        entry.succeeded = entry.succeeded.saturating_add(1);
+                    }
+                    RelationalAttemptOutcome::Failed => {
+                        entry.failed = entry.failed.saturating_add(1);
+                    }
+                    RelationalAttemptOutcome::Inconclusive => {
+                        entry.inconclusive = entry.inconclusive.saturating_add(1);
+                    }
+                }
+            }
+        }
+        evidence
     }
 
     fn update_refinement_validations(
@@ -1931,6 +1989,35 @@ mod tests {
             ),
             (0, 0, 2)
         );
+    }
+
+    #[test]
+    fn relational_change_evidence_keeps_outcomes_and_full_denominator_separate() {
+        let relation = fact("A", "owns", "B");
+        let mut before = RelationalState::new();
+        before.observe(RelationObservation {
+            fact: relation.clone(),
+            truth: RelationTruth::DoesNotHold,
+        }).unwrap();
+        let mut after = RelationalState::new();
+        after.observe(RelationObservation {
+            fact: relation.clone(),
+            truth: RelationTruth::Holds,
+        }).unwrap();
+
+        let mut model = RelationalTransitionModel::new();
+        model.record_attempt("acquire", before.clone(), after.clone(),
+            RelationalAttemptOutcome::Succeeded).unwrap();
+        model.record_attempt("acquire", before.clone(), after,
+            RelationalAttemptOutcome::Failed).unwrap();
+        model.record_attempt("acquire", before, RelationalState::new(),
+            RelationalAttemptOutcome::Inconclusive).unwrap();
+
+        let evidence = model.change_evidence_for("acquire");
+        let change = RelationalChange::BeganToHold(relation);
+        let observed = &evidence[&change];
+        assert_eq!(observed.observed_rate(), Some((2, 3)));
+        assert_eq!((observed.succeeded, observed.failed, observed.inconclusive), (1, 1, 0));
     }
 
     #[test]

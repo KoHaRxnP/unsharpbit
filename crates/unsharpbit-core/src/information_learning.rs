@@ -106,17 +106,24 @@ impl InformationGatheringExperience {
             match (left_history, right_history) {
                 (None, Some(_)) => std::cmp::Ordering::Less,
                 (Some(_), None) => std::cmp::Ordering::Greater,
-                (Some(left), Some(right)) => {
-                    (u128::from(right.established) * u128::from(left.attempts))
-                        .cmp(&(u128::from(left.established) * u128::from(right.attempts)))
-                        .then_with(|| left.goal_distance.cmp(&right.goal_distance))
-                        .then_with(|| right.supporting_action_count.cmp(&left.supporting_action_count))
-                        .then_with(|| left.fact.cmp(&right.fact))
-                }
+                (Some(left), Some(right)) => (u128::from(right.established)
+                    * u128::from(left.attempts))
+                .cmp(&(u128::from(left.established) * u128::from(right.attempts)))
+                .then_with(|| left.goal_distance.cmp(&right.goal_distance))
+                .then_with(|| {
+                    right
+                        .supporting_action_count
+                        .cmp(&left.supporting_action_count)
+                })
+                .then_with(|| left.fact.cmp(&right.fact)),
                 (None, None) => left
                     .goal_distance
                     .cmp(&right.goal_distance)
-                    .then_with(|| right.supporting_action_count.cmp(&left.supporting_action_count))
+                    .then_with(|| {
+                        right
+                            .supporting_action_count
+                            .cmp(&left.supporting_action_count)
+                    })
                     .then_with(|| left.fact.cmp(&right.fact)),
             }
         });
@@ -144,22 +151,46 @@ mod tests {
             .record_round(
                 &[request("available"), request("unavailable")],
                 &[
-                    ExecutionObservation { statement: "available".into() },
-                    ExecutionObservation { statement: "unrequested".into() },
+                    ExecutionObservation {
+                        statement: "available".into(),
+                    },
+                    ExecutionObservation {
+                        statement: "unrequested".into(),
+                    },
                 ],
             )
             .unwrap();
 
-        assert_eq!(experience.experience_for("available").unwrap().establishment_rate(), Some((1, 1)));
-        assert_eq!(experience.experience_for("unavailable").unwrap().establishment_rate(), Some((0, 1)));
-        assert_eq!(experience.experience_for("unavailable").unwrap().not_established, 1);
+        assert_eq!(
+            experience
+                .experience_for("available")
+                .unwrap()
+                .establishment_rate(),
+            Some((1, 1))
+        );
+        assert_eq!(
+            experience
+                .experience_for("unavailable")
+                .unwrap()
+                .establishment_rate(),
+            Some((0, 1))
+        );
+        assert_eq!(
+            experience
+                .experience_for("unavailable")
+                .unwrap()
+                .not_established,
+            1
+        );
         assert_eq!(experience.experience_for("unrequested"), None);
     }
 
     #[test]
     fn duplicate_requests_are_counted_once_per_round() {
         let mut experience = InformationGatheringExperience::new();
-        experience.record_round(&[request("fact"), request("fact")], &[]).unwrap();
+        experience
+            .record_round(&[request("fact"), request("fact")], &[])
+            .unwrap();
         assert_eq!(experience.experience_for("fact").unwrap().attempts, 1);
     }
 
@@ -175,7 +206,14 @@ mod tests {
     #[test]
     fn higher_establishment_rate_precedes_lower_rate_after_first_attempt() {
         let mut experience = InformationGatheringExperience::new();
-        experience.record_round(&[request("often")], &[ExecutionObservation { statement: "often".into() }]).unwrap();
+        experience
+            .record_round(
+                &[request("often")],
+                &[ExecutionObservation {
+                    statement: "often".into(),
+                }],
+            )
+            .unwrap();
         experience.record_round(&[request("rare")], &[]).unwrap();
         let mut requests = [request("rare"), request("often")];
         experience.order_requests(&mut requests);
@@ -185,7 +223,10 @@ mod tests {
     #[test]
     fn empty_fact_rejects_batch_without_mutation() {
         let mut experience = InformationGatheringExperience::new();
-        assert_eq!(experience.record_round(&[request(" ")], &[]), Err(InformationExperienceError::EmptyFact));
+        assert_eq!(
+            experience.record_round(&[request(" ")], &[]),
+            Err(InformationExperienceError::EmptyFact)
+        );
         assert_eq!(experience.fact_count(), 0);
     }
 }

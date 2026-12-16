@@ -346,3 +346,29 @@ This is a conservative diagnostic, not proof of a changed environment or causal 
 The action-learning goal loop now checks the selected action's supported learned positive effects before execution. For each effect with at least three prior attempts, it checks the latest two windows of eight decisive prospective evaluations in the exact action/context/fact partition. If any effect is classified `PotentialDrift`, the loop returns `RunOutcome::ActionRequiresRevalidation` with the action name and per-effect assessments; it does not execute that action and does not fabricate a receipt. The caller retains control to gather fresh observations or choose another strategy.
 
 This is intentionally a stop-and-review guard, not automatic replanning or an information-gathering policy. The current thresholds (3 attempts, two windows of 8) are fixed defaults in this API. A lack of a drift signal is not evidence that an action is safe: insufficient history, unknown contexts, unmodeled effects, and snapshot limitations remain possible. The guard only responds to supported positive effects already represented by the learner.
+
+## Information gathering: downstream planning impact
+
+The information-gathering loop now evaluates whether an accepted fact changes
+the planner's ability to produce a plan. After a successful gatherer response,
+the core reuses the same pre-gather snapshot, goal, action set, and search
+limits. It first checks whether the complete accepted batch yields a plan. If
+so, it removes each accepted fact in turn and searches again. A fact is
+credited as individually plan-enabling only when the complete batch yields a
+plan and the plan disappears when that fact is omitted.
+
+`InformationFactExperience` keeps these assessments separate from
+whether the adapter could observe the fact. The experience model prioritizes
+facts with higher historical plan-enablement fractions when both candidates
+have assessments; candidates without an assessment remain exploratory and
+precede assessed candidates. Observability rate remains a secondary signal.
+
+This is a counterfactual diagnostic over the declared symbolic planner, not a
+causal claim about the external environment and not proof that executing the
+resulting plan will achieve the goal. Facts that are useful only in
+combination may receive no individual credit. Search-budget exhaustion during
+a leave-one-out check is not treated as evidence that a fact was necessary.
+The diagnostic currently uses the same bounded search budget once for the
+complete batch and once per accepted fact, so large batches can increase
+computation cost. Held-out task-level evaluation is still required before
+treating this ranking as an improvement in intelligence.

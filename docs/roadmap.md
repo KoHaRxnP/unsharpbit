@@ -834,3 +834,19 @@ that no plan is available and preserves the execution receipts.
 This is bounded recovery, not a general solution to uncertain external side
 effects, concurrent actors, or action idempotency. Those require explicit
 adapter capabilities and richer execution-state evidence.
+
+## Descriptive relational change evidence
+
+The relational transition model now exposes `change_evidence_for(action)`.
+For each exact relation change observed on both sides of an attempt, it reports
+how often that change appeared after the action, split by executor-reported
+success, failure, and inconclusive outcomes. Its denominator includes all
+retained attempts for that action, including attempts where the relation was
+unknown or not observable.
+
+This is deliberately descriptive evidence, not causal attribution. Attempts
+may overlap with external events, contexts are not pooled into transferable
+rules, and missing observations are not interpreted as deletions. The API
+makes the model's evidence inspectable so later learning can build on explicit
+uncertainty rather than treating every before/after difference as an action
+effect.

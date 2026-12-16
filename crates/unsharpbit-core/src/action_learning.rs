@@ -190,7 +190,9 @@ pub struct PredictionPerformance {
 }
 
 impl PredictionPerformance {
-    pub fn decisive(&self) -> u64 { self.observed + self.not_observed }
+    pub fn decisive(&self) -> u64 {
+        self.observed + self.not_observed
+    }
     pub fn observed_rate(&self) -> Option<(u64, u64)> {
         (self.decisive() > 0).then_some((self.observed, self.decisive()))
     }
@@ -333,7 +335,11 @@ impl ActionModelLearner {
     /// Retain the result of a prediction made before an execution attempt.
     pub fn record_prediction_evaluation(&mut self, evaluation: PredictionEvaluation) {
         for result in &evaluation.results {
-            let key = (evaluation.action_name.clone(), evaluation.context.clone(), result.fact.clone());
+            let key = (
+                evaluation.action_name.clone(),
+                evaluation.context.clone(),
+                result.fact.clone(),
+            );
             let counts = self.prediction_performance.entry(key).or_default();
             let counter = match result.outcome {
                 PredictionOutcome::Observed => &mut counts.observed,
@@ -351,9 +357,20 @@ impl ActionModelLearner {
     }
 
     /// Return prospective performance for an exact action/context/fact key.
-    pub fn prediction_performance(&self, action_name: &str, context: impl IntoIterator<Item = String>, fact: &str) -> Option<&PredictionPerformance> {
-        let context: Vec<String> = context.into_iter().filter(|value| !value.trim().is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
-        self.prediction_performance.get(&(action_name.to_owned(), context, fact.to_owned()))
+    pub fn prediction_performance(
+        &self,
+        action_name: &str,
+        context: impl IntoIterator<Item = String>,
+        fact: &str,
+    ) -> Option<&PredictionPerformance> {
+        let context: Vec<String> = context
+            .into_iter()
+            .filter(|value| !value.trim().is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        self.prediction_performance
+            .get(&(action_name.to_owned(), context, fact.to_owned()))
     }
 
     /// Return all learned contexts for an action in deterministic order.

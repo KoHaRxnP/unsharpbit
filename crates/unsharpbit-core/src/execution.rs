@@ -149,6 +149,7 @@ pub fn derive_information_requests(
                 requesting_actions: names.into_iter().collect(),
                 goal_distance,
                 supporting_action_count,
+                estimated_cost: 1,
             }
         })
         .collect::<Vec<_>>();

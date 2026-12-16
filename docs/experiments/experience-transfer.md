@@ -290,3 +290,20 @@ action may already have changed the environment; callers must not mistake a
 failure to observe the result for proof that execution did not occur. Since no
 valid after-snapshot exists, the learner does not fabricate a transition
 record for that attempt.
+
+
+### Frozen predictions and outcome evaluation
+
+`ActionModelLearner::predict` creates an immutable prediction from the
+exact pre-action observation context before execution. Each candidate effect
+carries its observed-after frequency, Wilson interval, and caller-selected
+support flag. A prediction created at time T is not rewritten by later
+training updates.
+
+`ActionPrediction::evaluate` compares that frozen prediction with a
+later direct snapshot. Each candidate is classified as Observed,
+NotObserved, or Abstained. NotObserved means only that the fact was not
+present in that snapshot; it is not proof of negation or causal failure.
+Unknown exact contexts produce no prediction, and low-support estimates
+abstain. This is the foundation for prospective evaluation; these predictions
+are not yet fed into search or used to assert world-state facts.

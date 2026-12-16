@@ -319,26 +319,109 @@ fn abstract_change(
     })
 }
 
-fn abstract_newly_observed(
-    fact: &RelationalFact,
+/// Canonicalize the complete newly-observed relation graph, keeping one
+/// consistent anonymous-variable assignment across all facts in an attempt.
+/// Enumerating bounded permutations makes the result independent of entity IDs
+/// and input ordering, including graphs with symmetric vertices.
+fn canonical_newly_observed_patterns(
+    facts: &[RelationalFact],
     bindings: &BTreeMap<String, EntityId>,
-    unbound_entity: &EntityId,
-) -> Option<RelationalChangePattern> {
-    let term_for = |entity: &EntityId| {
-        bindings
-            .iter()
-            .find_map(|(name, bound)| {
-                (bound == entity).then(|| PatternTerm::Variable(name.clone()))
-            })
-            .or_else(|| {
-                (entity == unbound_entity).then(|| PatternTerm::Variable("$unbound0".to_owned()))
-            })
-    };
-    let subject = term_for(&fact.subject)?;
-    let object = term_for(&fact.object)?;
-    Some(RelationalChangePattern::NewlyObserved(
-        PatternRelation::new(subject, fact.relation.clone(), object),
-    ))
+) -> Option<Vec<RelationalChangePattern>> {
+    const MAX_UNBOUND_ENTITIES: usize = 5;
+    if facts.is_empty() {
+        return None;
+    }
+
+    let bound_to_variable: BTreeMap<_, _> = bindings
+        .iter()
+        .map(|(name, entity)| (entity.clone(), name.clone()))
+        .collect();
+    let unbound: Vec<_> = facts
+        .iter()
+        .flat_map(|fact| [&fact.subject, &fact.object])
+        .filter(|entity| !bound_to_variable.contains_key(*entity))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if unbound.len() > MAX_UNBOUND_ENTITIES {
+        return None;
+    }
+
+    fn visit(
+        facts: &[RelationalFact],
+        bound_to_variable: &BTreeMap<EntityId, String>,
+        unbound: &[EntityId],
+        used: &mut [bool],
+        assignment: &mut Vec<usize>,
+        best: &mut Option<Vec<RelationalChangePattern>>,
+    ) {
+        if assignment.len() == unbound.len() {
+            let variable_for: BTreeMap<_, _> = assignment
+                .iter()
+                .enumerate()
+                .map(|(variable, entity_index)| {
+                    (
+                        unbound[*entity_index].clone(),
+                        format!("$unbound{variable}"),
+                    )
+                })
+                .collect();
+            let term_for = |entity: &EntityId| {
+                bound_to_variable
+                    .get(entity)
+                    .cloned()
+                    .or_else(|| variable_for.get(entity).cloned())
+                    .map(PatternTerm::Variable)
+            };
+            let mut candidate: Vec<_> = facts
+                .iter()
+                .filter_map(|fact| {
+                    Some(RelationalChangePattern::NewlyObserved(
+                        PatternRelation::new(
+                            term_for(&fact.subject)?,
+                            fact.relation.clone(),
+                            term_for(&fact.object)?,
+                        ),
+                    ))
+                })
+                .collect();
+            candidate.sort();
+            candidate.dedup();
+            if best.as_ref().is_none_or(|current| candidate < *current) {
+                *best = Some(candidate);
+            }
+            return;
+        }
+
+        for index in 0..unbound.len() {
+            if !used[index] {
+                used[index] = true;
+                assignment.push(index);
+                visit(
+                    facts,
+                    bound_to_variable,
+                    unbound,
+                    used,
+                    assignment,
+                    best,
+                );
+                assignment.pop();
+                used[index] = false;
+            }
+        }
+    }
+
+    let mut best = None;
+    visit(
+        facts,
+        &bound_to_variable,
+        &unbound,
+        &mut vec![false; unbound.len()],
+        &mut Vec::new(),
+        &mut best,
+    );
+    best
 }
 
 /// Delta between two partial snapshots. Unknown-to-known transitions are
@@ -910,25 +993,16 @@ impl RelationalTransitionModel {
                 }
             }
 
-            // A single unbound endpoint can be represented as an anonymous
-            // per-attempt variable. Multiple unbound entities are abstained
-            // on rather than assigned an arbitrary cross-attempt ordering.
-            let unbound_entities: BTreeSet<_> = attempt
-                .delta
-                .newly_observed
-                .iter()
-                .flat_map(|fact| [&fact.subject, &fact.object])
-                .filter(|entity| !bindings.values().any(|bound| bound == *entity))
-                .cloned()
-                .collect();
-            if unbound_entities.len() == 1 {
-                let unbound = unbound_entities.iter().next().expect("one entity");
-                for fact in &attempt.delta.newly_observed {
-                    if let Some(pattern_change) = abstract_newly_observed(fact, bindings, unbound) {
-                        patterns.push(pattern_change);
-                    }
-                }
+            // Canonicalize the whole newly-observed subgraph at once. The
+            // bounded permutation search assigns anonymous variables by graph
+            // structure, never by caller-provided entity IDs.
+            if let Some(mut newly_observed) =
+                canonical_newly_observed_patterns(&attempt.delta.newly_observed, bindings)
+            {
+                patterns.append(&mut newly_observed);
             }
+            patterns.sort();
+            patterns.dedup();
 
             for pattern_change in patterns {
                 let entry =
@@ -2367,6 +2441,80 @@ mod tests {
         let observed = &evidence[&pattern];
         assert_eq!(observed.observed_rate(), Some((3, 3)));
         assert_eq!((observed.succeeded, observed.failed), (2, 1));
+    }
+
+    #[test]
+    fn relational_change_patterns_canonicalize_multiple_unbound_entities() {
+        let mut model = RelationalTransitionModel::new();
+        for (api, worker, job, outcome) in [
+            ("api-a", "worker-a", "job-a", RelationalAttemptOutcome::Succeeded),
+            ("api-b", "worker-b", "job-b", RelationalAttemptOutcome::Failed),
+            ("api-c", "worker-c", "job-c", RelationalAttemptOutcome::Succeeded),
+        ] {
+            let mut before = RelationalState::new();
+            before
+                .observe(observation(api, "uses", "database", RelationTruth::Holds))
+                .unwrap();
+            let mut after = before.clone();
+            after
+                .observe(observation(api, "produces", job, RelationTruth::Holds))
+                .unwrap();
+            after
+                .observe(observation(worker, "handles", job, RelationTruth::Holds))
+                .unwrap();
+            model
+                .record_attempt("launch", before, after, outcome)
+                .unwrap();
+        }
+
+        let mut query = RelationalState::new();
+        query
+            .observe(observation("api-new", "uses", "db-new", RelationTruth::Holds))
+            .unwrap();
+        let evidence = model.change_pattern_evidence_in_matching_contexts("launch", &query, 7, 8);
+        let produced = RelationalChangePattern::NewlyObserved(PatternRelation::new(
+            PatternTerm::Variable("v0".to_owned()),
+            RelationType::new("produces").unwrap(),
+            PatternTerm::Variable("$unbound0".to_owned()),
+        ));
+        let handled = RelationalChangePattern::NewlyObserved(PatternRelation::new(
+            PatternTerm::Variable("$unbound1".to_owned()),
+            RelationType::new("handles").unwrap(),
+            PatternTerm::Variable("$unbound0".to_owned()),
+        ));
+        assert_eq!(evidence[&produced].observed_rate(), Some((3, 3)));
+        assert_eq!(evidence[&handled].observed_rate(), Some((3, 3)));
+        assert_eq!((evidence[&handled].succeeded, evidence[&handled].failed), (2, 1));
+    }
+
+    #[test]
+    fn relational_change_patterns_abstain_when_unbound_graph_exceeds_budget() {
+        let mut before = RelationalState::new();
+        before
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let mut after = before.clone();
+        for index in 0..6 {
+            after
+                .observe(observation(
+                    format!("worker-{index}"),
+                    "handles",
+                    format!("job-{index}"),
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
+        }
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_attempt(
+                "launch",
+                before.clone(),
+                after,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        let evidence = model.change_pattern_evidence_in_matching_contexts("launch", &before, 7, 8);
+        assert!(evidence.is_empty());
     }
 
     #[test]

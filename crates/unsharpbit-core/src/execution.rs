@@ -176,11 +176,7 @@ pub fn run_goal_with_relational_learning<E, R>(
     knowledge: &mut KnowledgeBase,
     model: &mut crate::relational_model::RelationalTransitionModel,
     options: RelationalGoalRunOptions,
-) -> RelationalGoalRunResult<
-    <E as Executor>::Error,
-    <E as SnapshotProvider>::Error,
-    R::Error,
->
+) -> RelationalGoalRunResult<<E as Executor>::Error, <E as SnapshotProvider>::Error, R::Error>
 where
     E: Executor + SnapshotProvider,
     R: RelationalSnapshotProvider,

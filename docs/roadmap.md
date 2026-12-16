@@ -705,3 +705,21 @@ typed relational observations. Predictions do not authorize execution, change
 the planner, or substitute for postcondition verification. The current
 assessment remains a bounded structural majority heuristic; prospective
 performance is retained for inspection but is not yet used to adapt policy.
+
+
+### Goal-directed relational learning loop
+
+`run_goal_with_relational_learning` connects structural outcome prediction to
+the bounded goal-directed executor. Each cycle plans from a fresh ordinary
+environment snapshot, obtains a typed relational pre-action snapshot, freezes
+the advisory prediction, executes one selected action, and obtains fresh
+post-action snapshots before evaluating and recording the transition. The
+planner never substitutes a predicted state for an observed one and replans
+from the next environment snapshot. Executor-reported observations are
+ingested separately from relational transition evidence.
+
+The loop retains execution reports in post-execution snapshot errors because
+the environment may already have changed. If either post-action snapshot
+fails, it does not score the prediction or invent a transition. Relational
+predictions remain advisory; this first integration does not use their scores
+to reorder actions, alter the search model, or bypass goal verification.

@@ -429,7 +429,7 @@ impl ActionModelLearner {
             })
             .flat_map(|evaluation| evaluation.results.iter())
             .filter(|result| result.fact == fact)
-            .filter_map(|result| match result.outcome {
+            .filter_map(|result| match &result.outcome {
                 PredictionOutcome::Observed => Some(true),
                 PredictionOutcome::NotObserved => Some(false),
                 PredictionOutcome::Abstained => None,

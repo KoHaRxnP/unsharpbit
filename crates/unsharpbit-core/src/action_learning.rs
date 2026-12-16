@@ -500,7 +500,10 @@ impl ActionModelLearner {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let Some(model) = self.contexts.get(&(action_name.to_owned(), context.clone())) else {
+        let Some(model) = self
+            .contexts
+            .get(&(action_name.to_owned(), context.clone()))
+        else {
             return Vec::new();
         };
         model
@@ -509,12 +512,17 @@ impl ActionModelLearner {
             .filter(|estimate| estimate.supported)
             .filter_map(|estimate| {
                 let assessment = self.assess_prediction_drift(
-                    action_name, context.clone(), &estimate.fact, window_size,
+                    action_name,
+                    context.clone(),
+                    &estimate.fact,
+                    window_size,
                 );
-                (assessment.status == PredictionDriftStatus::PotentialDrift).then_some(DriftedEffect {
-                    fact: estimate.fact,
-                    assessment,
-                })
+                (assessment.status == PredictionDriftStatus::PotentialDrift).then_some(
+                    DriftedEffect {
+                        fact: estimate.fact,
+                        assessment,
+                    },
+                )
             })
             .collect()
     }
@@ -641,17 +649,43 @@ mod tests {
     fn drift_guard_returns_only_supported_effects_with_potential_drift() {
         let mut learner = ActionModelLearner::new();
         for _ in 0..3 {
-            learner.record_attempt("compile", facts(&["source"]), facts(&["artifact"]), ExecutionStatus::Succeeded).unwrap();
+            learner
+                .record_attempt(
+                    "compile",
+                    facts(&["source"]),
+                    facts(&["artifact"]),
+                    ExecutionStatus::Succeeded,
+                )
+                .unwrap();
         }
         for outcome in [
-            PredictionOutcome::Observed, PredictionOutcome::Observed, PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::Observed, PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved, PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
-            PredictionOutcome::NotObserved, PredictionOutcome::NotObserved, PredictionOutcome::NotObserved, PredictionOutcome::NotObserved,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::NotObserved,
         ] {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context: facts(&["source"]),
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome }],
+                action_name: "compile".to_owned(),
+                context: facts(&["source"]),
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.9,
+                    lower_95: 0.5,
+                    upper_95: 1.0,
+                    outcome,
+                }],
             });
         }
         let drifted = learner.potentially_drifted_effects("compile", facts(&["source"]), 3, 8);

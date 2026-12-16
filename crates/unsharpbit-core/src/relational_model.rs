@@ -2276,13 +2276,21 @@ mod tests {
                 .observe(observation("hub", "connects", leaf, RelationTruth::Holds))
                 .unwrap();
         }
-        let mut after = before.clone();
+        let mut after = RelationalState::new();
         after
             .observe(observation(
                 "hub",
                 "connects",
                 "left",
                 RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
+        after
+            .observe(observation(
+                "hub",
+                "connects",
+                "right",
+                RelationTruth::Holds,
             ))
             .unwrap();
 

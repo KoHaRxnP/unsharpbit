@@ -968,10 +968,15 @@ mod tests {
                 self.facts.insert("goal".to_owned());
                 Ok(ExecutionReport {
                     status: ExecutionStatus::Succeeded,
-                    observations: vec![ExecutionObservation { statement: "goal".to_owned() }],
+                    observations: vec![ExecutionObservation {
+                        statement: "goal".to_owned(),
+                    }],
                 })
             } else {
-                Ok(ExecutionReport { status: ExecutionStatus::Failed, observations: Vec::new() })
+                Ok(ExecutionReport {
+                    status: ExecutionStatus::Failed,
+                    observations: Vec::new(),
+                })
             }
         }
     }
@@ -980,9 +985,13 @@ mod tests {
         type Error = &'static str;
 
         fn snapshot(&self) -> Result<Vec<ExecutionObservation>, Self::Error> {
-            Ok(self.facts.iter().map(|statement| ExecutionObservation {
-                statement: statement.clone(),
-            }).collect())
+            Ok(self
+                .facts
+                .iter()
+                .map(|statement| ExecutionObservation {
+                    statement: statement.clone(),
+                })
+                .collect())
         }
     }
 
@@ -995,11 +1004,17 @@ mod tests {
     impl InformationGatherer for StaticInformationGatherer {
         type Error = &'static str;
 
-        fn gather(&mut self, requests: &[InformationRequest]) -> Result<Vec<ExecutionObservation>, Self::Error> {
+        fn gather(
+            &mut self,
+            requests: &[InformationRequest],
+        ) -> Result<Vec<ExecutionObservation>, Self::Error> {
             self.requests.extend_from_slice(requests);
-            Ok(self.observed.iter().cloned().map(|statement| ExecutionObservation {
-                statement,
-            }).collect())
+            Ok(self
+                .observed
+                .iter()
+                .cloned()
+                .map(|statement| ExecutionObservation { statement })
+                .collect())
         }
     }
 
@@ -1020,9 +1035,16 @@ mod tests {
         let mut knowledge = KnowledgeBase::new();
 
         let outcome = run_goal_with_information_gathering(
-            &mut world, &mut gatherer, &crate::Goal::new(["goal"]), &actions,
-            crate::SearchLimits::default(), 2, 1, &mut knowledge,
-        ).unwrap();
+            &mut world,
+            &mut gatherer,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            crate::SearchLimits::default(),
+            2,
+            1,
+            &mut knowledge,
+        )
+        .unwrap();
 
         assert!(matches!(outcome, RunOutcome::GoalReached { steps: 1, .. }));
         assert_eq!(gatherer.requests.len(), 1);
@@ -1034,17 +1056,28 @@ mod tests {
 
     #[test]
     fn information_gathering_never_treats_missing_responses_as_negative_facts() {
-        let mut world = InformationWorld { facts: BTreeSet::new() };
+        let mut world = InformationWorld {
+            facts: BTreeSet::new(),
+        };
         let mut gatherer = StaticInformationGatherer::default();
         let actions = [Action::new(
-            "complete", ["permission granted"], [crate::Fact::inferred("goal")],
+            "complete",
+            ["permission granted"],
+            [crate::Fact::inferred("goal")],
         )];
         let mut knowledge = KnowledgeBase::new();
 
         let outcome = run_goal_with_information_gathering(
-            &mut world, &mut gatherer, &crate::Goal::new(["goal"]), &actions,
-            crate::SearchLimits::default(), 2, 2, &mut knowledge,
-        ).unwrap();
+            &mut world,
+            &mut gatherer,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            crate::SearchLimits::default(),
+            2,
+            2,
+            &mut knowledge,
+        )
+        .unwrap();
 
         assert!(matches!(outcome, RunOutcome::NoPlan { steps: 0, .. }));
         assert!(!knowledge.is_observed("permission granted"));

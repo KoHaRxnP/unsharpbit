@@ -123,7 +123,12 @@ where
     let verdict = model.evaluate_prediction(&action.name, &assessment, observed);
     if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
         model.record_prediction_error_analysis(
-            &action.name, &before, &assessment, observed, max_entities, max_relations,
+            &action.name,
+            &before,
+            &assessment,
+            observed,
+            max_entities,
+            max_relations,
         );
     }
     model

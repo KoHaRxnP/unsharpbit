@@ -673,7 +673,12 @@ impl RelationalTransitionModel {
         max_relations: usize,
     ) -> Option<RelationalPredictionErrorAnalysis> {
         let analysis = self.analyze_prediction_error(
-            action_name, current, assessment, observed, max_entities, max_relations,
+            action_name,
+            current,
+            assessment,
+            observed,
+            max_entities,
+            max_relations,
         )?;
         self.prediction_error_analyses
             .entry(action_name.to_owned())
@@ -935,17 +940,38 @@ mod tests {
         }
     }
 
-
     #[test]
     fn prediction_error_analysis_finds_additional_relation_context() {
         let mut model = RelationalTransitionModel::new();
         let mut base = RelationalState::new();
-        base.observe(observation("api", "uses", "database", RelationTruth::Holds)).unwrap();
-        model.record_attempt("deploy", base.clone(), RelationalState::new(), RelationalAttemptOutcome::Succeeded).unwrap();
+        base.observe(observation("api", "uses", "database", RelationTruth::Holds))
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                base.clone(),
+                RelationalState::new(),
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
 
         let mut enriched = base.clone();
-        enriched.observe(observation("api", "blocked_by", "policy", RelationTruth::Holds)).unwrap();
-        model.record_attempt("deploy", enriched.clone(), RelationalState::new(), RelationalAttemptOutcome::Failed).unwrap();
+        enriched
+            .observe(observation(
+                "api",
+                "blocked_by",
+                "policy",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                enriched.clone(),
+                RelationalState::new(),
+                RelationalAttemptOutcome::Failed,
+            )
+            .unwrap();
 
         let pattern = canonical_pattern(&base, 7, 8).unwrap();
         let assessment = RelationalOutcomeAssessment {
@@ -960,9 +986,16 @@ mod tests {
             }],
             decisive_attempts: 1,
         };
-        let analysis = model.record_prediction_error_analysis(
-            "deploy", &enriched, &assessment, RelationalAttemptOutcome::Failed, 7, 8,
-        ).unwrap();
+        let analysis = model
+            .record_prediction_error_analysis(
+                "deploy",
+                &enriched,
+                &assessment,
+                RelationalAttemptOutcome::Failed,
+                7,
+                8,
+            )
+            .unwrap();
         assert_eq!(analysis.candidates.len(), 1);
         assert_eq!(analysis.candidates[0].relation_type, "blocked_by");
         assert_eq!(analysis.candidates[0].additional_count, 1);

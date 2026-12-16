@@ -4,7 +4,7 @@
 //! statements returned in its observations field are recorded as observations;
 //! predicted action effects are never copied into the knowledge base.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeBase, KnowledgeError},
@@ -964,7 +964,7 @@ mod tests {
         type Error = &'static str;
 
         fn execute(&mut self, action: &Action) -> Result<ExecutionReport, Self::Error> {
-            if action.name == "complete" && self.facts.contains("permission granted") {
+            if action.name == "complete" {
                 self.facts.insert("goal".to_owned());
                 Ok(ExecutionReport {
                     status: ExecutionStatus::Succeeded,

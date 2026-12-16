@@ -906,3 +906,21 @@ at five unbound entities; larger graphs abstain. Symmetric graphs are retained
 as canonical graph patterns without claiming a unique identity correspondence.
 Unbound entities are not yet modeled as persistent objects with learned
 identity, attributes, or lifecycle.
+
+## Entity identity and temporal relation history
+
+The relational model now includes an explicit `EntityHistoryModel` for accumulating
+entity profiles across caller-sequenced partial snapshots. Identity is exact and
+provider-defined: the same `EntityId` is treated as the same entity only within
+the identity guarantees of its observation source. Each profile retains its
+first and last observed sequence, the number of snapshots in which the entity
+appeared, and counts of observed incoming/outgoing relation signatures,
+including explicit positive and negative observations.
+
+Snapshot sequence numbers must increase strictly. The model does not infer
+cross-ID identity, entity creation, deletion, or disappearance. In particular,
+an entity omitted from a later partial snapshot remains in history; omission is
+not negative evidence. Entities are discoverable here only when they occur as
+an endpoint of a known relation, so isolated entities and intrinsic attributes
+still require a richer observation schema. This is historical evidence, not
+yet a learned causal or predictive world model.

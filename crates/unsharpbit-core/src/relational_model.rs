@@ -766,6 +766,53 @@ impl RelationalTransitionModel {
         evidence
     }
 
+    /// Summarize exact changes from attempts whose pre-action snapshots
+    /// structurally match the supplied context.
+    ///
+    /// This narrows the denominator to comparable observed structures, but
+    /// change keys retain their original entity identities. It therefore does
+    /// not claim entity-independent effects or causal attribution.
+    pub fn change_evidence_in_matching_contexts(
+        &self,
+        action_name: &str,
+        context: &RelationalState,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> BTreeMap<RelationalChange, RelationalChangeEvidence> {
+        let Some(pattern) = canonical_pattern(context, max_entities, max_relations) else {
+            return BTreeMap::new();
+        };
+        let attempts: Vec<_> = self
+            .attempts_for(action_name)
+            .iter()
+            .filter(|attempt| !match_pattern(&attempt.before, &pattern, 1).is_empty())
+            .collect();
+        let mut evidence = BTreeMap::new();
+        for attempt in &attempts {
+            for change in &attempt.delta.changes {
+                let entry = evidence.entry(change.clone()).or_insert_with(|| {
+                    RelationalChangeEvidence {
+                        attempts: attempts.len() as u64,
+                        ..RelationalChangeEvidence::default()
+                    }
+                });
+                entry.observed = entry.observed.saturating_add(1);
+                match attempt.outcome {
+                    RelationalAttemptOutcome::Succeeded => {
+                        entry.succeeded = entry.succeeded.saturating_add(1);
+                    }
+                    RelationalAttemptOutcome::Failed => {
+                        entry.failed = entry.failed.saturating_add(1);
+                    }
+                    RelationalAttemptOutcome::Inconclusive => {
+                        entry.inconclusive = entry.inconclusive.saturating_add(1);
+                    }
+                }
+            }
+        }
+        evidence
+    }
+
     fn update_refinement_validations(
         &mut self,
         action_name: &str,
@@ -1990,6 +2037,31 @@ mod tests {
             ),
             (0, 0, 2)
         );
+    }
+
+    #[test]
+    fn relational_change_evidence_can_be_scoped_to_matching_contexts() {
+        let mut model = RelationalTransitionModel::new();
+        for (subject, object, outcome, changed) in [
+            ("service-a", "db-a", RelationalAttemptOutcome::Succeeded, true),
+            ("service-b", "db-b", RelationalAttemptOutcome::Failed, false),
+            ("worker-c", "cache-c", RelationalAttemptOutcome::Succeeded, true),
+        ] {
+            let mut before = RelationalState::new();
+            before.observe(observation(subject, "uses", object, RelationTruth::Holds)).unwrap();
+            let mut after = before.clone();
+            if changed {
+                after.observe(observation(subject, "ready", object, RelationTruth::DoesNotHold)).unwrap();
+            }
+            model.record_attempt("deploy", before, after, outcome).unwrap();
+        }
+
+        let mut context = RelationalState::new();
+        context.observe(observation("new-service", "uses", "new-db", RelationTruth::Holds)).unwrap();
+        let evidence = model.change_evidence_in_matching_contexts("deploy", &context, 7, 8);
+        let change = RelationalChange::CeasedToHold(fact("service-a", "ready", "db-a"));
+        assert_eq!(evidence[&change].observed_rate(), Some((1, 2)));
+        assert_eq!((evidence[&change].succeeded, evidence[&change].failed), (1, 0));
     }
 
     #[test]

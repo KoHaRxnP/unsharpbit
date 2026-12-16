@@ -876,12 +876,13 @@ impl RelationalTransitionModel {
                 let Some(pattern_change) = abstract_change(change, bindings) else {
                     continue;
                 };
-                let entry = evidence
-                    .entry(pattern_change)
-                    .or_insert_with(|| RelationalChangeEvidence {
-                        attempts: mapped.len() as u64,
-                        ..RelationalChangeEvidence::default()
-                    });
+                let entry =
+                    evidence
+                        .entry(pattern_change)
+                        .or_insert_with(|| RelationalChangeEvidence {
+                            attempts: mapped.len() as u64,
+                            ..RelationalChangeEvidence::default()
+                        });
                 entry.observed = entry.observed.saturating_add(1);
                 match attempt.outcome {
                     RelationalAttemptOutcome::Succeeded => {
@@ -2218,24 +2219,40 @@ mod tests {
                 .observe(observation(service, "uses", database, RelationTruth::Holds))
                 .unwrap();
             before
-                .observe(observation(service, "ready", database, RelationTruth::Holds))
+                .observe(observation(
+                    service,
+                    "ready",
+                    database,
+                    RelationTruth::Holds,
+                ))
                 .unwrap();
             let mut after = RelationalState::new();
             after
                 .observe(observation(service, "uses", database, RelationTruth::Holds))
                 .unwrap();
             after
-                .observe(observation(service, "ready", database, RelationTruth::DoesNotHold))
+                .observe(observation(
+                    service,
+                    "ready",
+                    database,
+                    RelationTruth::DoesNotHold,
+                ))
                 .unwrap();
-            model.record_attempt("deploy", before, after, outcome).unwrap();
+            model
+                .record_attempt("deploy", before, after, outcome)
+                .unwrap();
         }
 
         let mut query = RelationalState::new();
         query
-            .observe(observation("api-new", "uses", "db-new", RelationTruth::Holds))
+            .observe(observation(
+                "api-new",
+                "uses",
+                "db-new",
+                RelationTruth::Holds,
+            ))
             .unwrap();
-        let evidence =
-            model.change_pattern_evidence_in_matching_contexts("deploy", &query, 7, 8);
+        let evidence = model.change_pattern_evidence_in_matching_contexts("deploy", &query, 7, 8);
         let change = RelationalChangePattern::CeasedToHold(PatternRelation::new(
             PatternTerm::Variable("v0".to_owned()),
             RelationType("ready".to_owned()),

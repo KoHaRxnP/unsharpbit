@@ -624,6 +624,7 @@ pub struct RelationalTransitionModel {
     attempts: BTreeMap<String, Vec<RelationalAttempt>>,
     prediction_evaluations: BTreeMap<String, Vec<RelationalPredictionEvaluation>>,
     prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
+    prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
 }
 
 impl RelationalTransitionModel {
@@ -656,6 +657,36 @@ impl RelationalTransitionModel {
 
     pub fn attempts_for(&self, action_name: &str) -> &[RelationalAttempt] {
         self.attempts
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Analyze and retain a wrong prospective prediction for later inspection.
+    pub fn record_prediction_error_analysis(
+        &mut self,
+        action_name: &str,
+        current: &RelationalState,
+        assessment: &RelationalOutcomeAssessment,
+        observed: RelationalAttemptOutcome,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Option<RelationalPredictionErrorAnalysis> {
+        let analysis = self.analyze_prediction_error(
+            action_name, current, assessment, observed, max_entities, max_relations,
+        )?;
+        self.prediction_error_analyses
+            .entry(action_name.to_owned())
+            .or_default()
+            .push(analysis.clone());
+        Some(analysis)
+    }
+
+    pub fn prediction_error_analyses_for(
+        &self,
+        action_name: &str,
+    ) -> &[RelationalPredictionErrorAnalysis] {
+        self.prediction_error_analyses
             .get(action_name)
             .map(Vec::as_slice)
             .unwrap_or(&[])
@@ -902,6 +933,42 @@ mod tests {
             fact: fact(s, r, o),
             truth,
         }
+    }
+
+
+    #[test]
+    fn prediction_error_analysis_finds_additional_relation_context() {
+        let mut model = RelationalTransitionModel::new();
+        let mut base = RelationalState::new();
+        base.observe(observation("api", "uses", "database", RelationTruth::Holds)).unwrap();
+        model.record_attempt("deploy", base.clone(), RelationalState::new(), RelationalAttemptOutcome::Succeeded).unwrap();
+
+        let mut enriched = base.clone();
+        enriched.observe(observation("api", "blocked_by", "policy", RelationTruth::Holds)).unwrap();
+        model.record_attempt("deploy", enriched.clone(), RelationalState::new(), RelationalAttemptOutcome::Failed).unwrap();
+
+        let pattern = canonical_pattern(&base, 7, 8).unwrap();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: vec![RelationalPatternEvidence {
+                pattern,
+                attempts: 1,
+                succeeded: 1,
+                failed: 0,
+                inconclusive: 0,
+            }],
+            decisive_attempts: 1,
+        };
+        let analysis = model.record_prediction_error_analysis(
+            "deploy", &enriched, &assessment, RelationalAttemptOutcome::Failed, 7, 8,
+        ).unwrap();
+        assert_eq!(analysis.candidates.len(), 1);
+        assert_eq!(analysis.candidates[0].relation_type, "blocked_by");
+        assert_eq!(analysis.candidates[0].additional_count, 1);
+        assert_eq!(analysis.candidates[0].failed, 1);
+        assert!(analysis.candidates[0].discriminates_observed_outcome);
+        assert_eq!(model.prediction_error_analyses_for("deploy").len(), 1);
     }
 
     #[test]

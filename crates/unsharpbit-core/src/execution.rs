@@ -138,7 +138,7 @@ pub enum RelationalGoalRunError<ExecutionError, SnapshotError, RelationalError> 
     EnvironmentSnapshot(SnapshotError),
     RelationalSnapshot(RelationalError),
     Execution(ExecutionError),
-    PostExecutionSnapshot { source: SnapshotError },
+    PostExecutionSnapshot { report: ExecutionReport, source: SnapshotError },
     PostRelationalSnapshot { report: ExecutionReport, source: RelationalError },
     Knowledge(KnowledgeError),
     Learning(crate::relational_model::RelationalModelError),
@@ -218,7 +218,9 @@ where
             execution_id: None,
             ledger_revision: None,
         };
-        let after = executor.snapshot().map_err(RelationalGoalRunError::PostExecutionSnapshot)?;
+        let after = executor.snapshot().map_err(|source| {
+            RelationalGoalRunError::PostExecutionSnapshot { report: report.clone(), source }
+        })?;
         let relational_after = relational_snapshots.relational_snapshot().map_err(|source| {
             RelationalGoalRunError::PostRelationalSnapshot { report: report.clone(), source }
         })?;

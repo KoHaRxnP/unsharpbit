@@ -583,8 +583,8 @@ where
             });
         }
 
-        let search = crate::breadth_first_search(&state, goal, actions, limits)
-            .map_err(RunError::Search)?;
+        let search =
+            crate::breadth_first_search(&state, goal, actions, limits).map_err(RunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
             crate::SearchOutcome::NoPlan { expanded_states } => {

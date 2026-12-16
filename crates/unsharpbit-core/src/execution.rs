@@ -121,6 +121,11 @@ where
         }
     };
     let verdict = model.evaluate_prediction(&action.name, &assessment, observed);
+    if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
+        model.record_prediction_error_analysis(
+            &action.name, &before, &assessment, observed, max_entities, max_relations,
+        );
+    }
     model
         .record_attempt(&action.name, before, after, observed)
         .map_err(RelationalExecutionError::Learning)?;
@@ -293,6 +298,16 @@ where
             }
         };
         let verdict = model.evaluate_prediction(&action.name, &assessment, observed);
+        if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
+            model.record_prediction_error_analysis(
+                &action.name,
+                &relational_before,
+                &assessment,
+                observed,
+                options.max_entities,
+                options.max_relations,
+            );
+        }
         model
             .record_attempt(&action.name, relational_before, relational_after, observed)
             .map_err(RelationalGoalRunError::Learning)?;

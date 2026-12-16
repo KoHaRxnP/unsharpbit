@@ -332,3 +332,10 @@ Each frozen effect prediction now retains its empirical rate and Wilson interval
 
 
 Prospective outcome aggregates also expose a Wilson 95% interval through `PredictionPerformance::observed_rate_interval_95`. The denominator contains only decisive `Observed` and `NotObserved` results; `Abstained` results are reported separately and excluded. With no decisive outcomes the interval is unavailable. This interval describes the historical hit fraction for issued positive predictions, not calibration of the numeric predicted rates and not a causal success probability.
+
+
+## Prospective prediction drift assessment
+
+`ActionModelLearner::assess_prediction_drift` compares the two most recent consecutive windows of decisive outcomes for one exact action, pre-action context, and predicted fact. Abstentions are excluded from window construction. Each window receives a Wilson 95% interval for its observed fraction. Non-overlapping intervals are reported as `PotentialDrift`; overlapping intervals are `NoClearChange`; insufficient history (or a zero-sized window) is `InsufficientData`.
+
+This is a conservative diagnostic, not proof of a changed environment or causal drift. A detected difference can also arise from sampling variation, changes in snapshot coverage, or other unmodeled conditions. It does not automatically rewrite the learned action model, disable an action, or change planning behavior. The caller must treat the result as a reason to investigate and gather fresh evidence, not as an authoritative verdict.

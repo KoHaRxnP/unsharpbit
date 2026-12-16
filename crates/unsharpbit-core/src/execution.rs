@@ -58,7 +58,6 @@ pub trait RelationalSnapshotProvider {
     fn relational_snapshot(&self) -> Result<crate::relational_model::RelationalState, Self::Error>;
 }
 
-
 /// One atomic view of the environment used by symbolic planning and relational
 /// experience learning.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -524,12 +523,12 @@ where
             execution_id: None,
             ledger_revision: None,
         };
-        let world_after = world_snapshots
-            .world_snapshot()
-            .map_err(|source| RelationalGoalRunError::PostExecutionSnapshot {
+        let world_after = world_snapshots.world_snapshot().map_err(|source| {
+            RelationalGoalRunError::PostExecutionSnapshot {
                 report: report.clone(),
                 source,
-            })?;
+            }
+        })?;
         let after = world_after.observations;
         let relational_after = world_after.relations;
         let (revision, _) = ingest_observations(

@@ -329,3 +329,6 @@ broader use. Evaluation history is in-memory and currently unbounded.
 ### Context-scoped prospective performance
 
 Each frozen effect prediction now retains its empirical rate and Wilson interval alongside the eventual outcome. `ActionModelLearner` aggregates prospective outcomes by exact action name, exact pre-action observation context, and fact. Observed, NotObserved, and Abstained counts remain separate; the descriptive observed rate excludes abstentions. This prevents evidence from distinct observed states from being silently pooled. It is not a calibration guarantee: the candidate set contains historically observed positive deltas, and absent facts are not treated as negative effects. The raw evaluation history and aggregate counters are currently in-memory; history retention still needs a bounded policy.
+
+
+Prospective outcome aggregates also expose a Wilson 95% interval through `PredictionPerformance::observed_rate_interval_95`. The denominator contains only decisive `Observed` and `NotObserved` results; `Abstained` results are reported separately and excluded. With no decisive outcomes the interval is unavailable. This interval describes the historical hit fraction for issued positive predictions, not calibration of the numeric predicted rates and not a causal success probability.

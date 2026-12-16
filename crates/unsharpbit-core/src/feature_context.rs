@@ -2,8 +2,9 @@
 //!
 //! Unlike marginal feature aggregates, this model preserves which feature
 //! values occurred together for each attempted action. It supports exact
-//! context retrieval only: it does not generalize to unseen combinations,
-//! infer causality, or turn an executor status into proof of an action's effect.
+//! retrieval, bounded partial-context abstraction, and explicit refinement
+//! candidates. It does not infer semantic concepts or causality, and executor
+//! outcomes are not proof that an action caused an observed change.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -143,6 +144,15 @@ pub enum ContextAbstractionStatus {
     HeterogeneousAcrossObservedContexts,
 }
 
+/// One proposed refinement of a broad context abstraction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextAbstractionRefinement {
+    /// Feature dimension used to split the parent abstraction.
+    pub split_feature: String,
+    /// Child abstractions, one for each observed value of the split feature.
+    pub partitions: Vec<ContextAbstractionEvidence>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContextAbstractionEvidence {
     pub action_name: String,
@@ -270,6 +280,71 @@ fn collect_feature_subsets(
         if *remaining_budget == 0 {
             return;
         }
+    }
+}
+
+impl FeatureContextExperienceModel {
+    /// Refine a heterogeneous abstraction along each observed omitted feature.
+    ///
+    /// This does not guess which feature is semantically important. It
+    /// enumerates observed feature dimensions that vary among the parent's
+    /// contributing contexts, then builds one child abstraction per observed
+    /// value. The caller controls the support threshold for each child.
+    /// Dimensions with fewer than two observed values cannot split a context
+    /// and are omitted. Results are deterministic.
+    pub fn refine_abstraction(
+        &self,
+        parent: &ContextAbstractionEvidence,
+        query: ContextAbstractionQuery,
+    ) -> Result<Vec<ContextAbstractionRefinement>, ContextAbstractionError> {
+        if parent.status != ContextAbstractionStatus::HeterogeneousAcrossObservedContexts {
+            return Ok(Vec::new());
+        }
+
+        let mut dimensions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for context in &parent.contributing_contexts {
+            for feature in &context.features {
+                let Some((name, value)) = feature.split_once('=') else {
+                    return Err(ContextAbstractionError::MalformedFeature(feature.clone()));
+                };
+                if name.trim().is_empty() || value.trim().is_empty() {
+                    return Err(ContextAbstractionError::MalformedFeature(feature.clone()));
+                }
+                if parent.required_features.iter().any(|required| {
+                    required.split_once('=').is_some_and(|(required_name, _)| required_name == name)
+                }) {
+                    continue;
+                }
+                dimensions
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(value.to_owned());
+            }
+        }
+
+        let mut refinements = Vec::new();
+        for (name, values) in dimensions {
+            if values.len() < 2 {
+                continue;
+            }
+            let mut partitions = Vec::new();
+            for value in values {
+                let mut required = parent.required_features.clone();
+                required.push(format!("{name}={value}"));
+                if let Some(evidence) =
+                    self.evidence_for_abstraction(&parent.action_name, required, query)?
+                {
+                    partitions.push(evidence);
+                }
+            }
+            if partitions.len() >= 2 {
+                refinements.push(ContextAbstractionRefinement {
+                    split_feature: name,
+                    partitions,
+                });
+            }
+        }
+        Ok(refinements)
     }
 }
 
@@ -632,6 +707,104 @@ mod tests {
             result.status,
             ContextAbstractionStatus::InsufficientEvidence
         );
+    }
+
+    #[test]
+    fn heterogeneous_abstraction_can_be_refined_by_observed_feature_values() {
+        let mut model = FeatureContextExperienceModel::new();
+        for _ in 0..24 {
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=east".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=west".into()],
+                    ActionOutcome::Failed,
+                )
+                .unwrap();
+        }
+
+        let parent = model
+            .evidence_for_abstraction(
+                "deploy",
+                ["load=low".to_owned()],
+                ContextAbstractionQuery {
+                    max_additional_features: 1,
+                    minimum_decisive_per_context: 8,
+                    minimum_contexts: 2,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(parent.status, ContextAbstractionStatus::HeterogeneousAcrossObservedContexts);
+
+        let refinements = model
+            .refine_abstraction(
+                &parent,
+                ContextAbstractionQuery {
+                    max_additional_features: 0,
+                    minimum_decisive_per_context: 8,
+                    minimum_contexts: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(refinements.len(), 1);
+        assert_eq!(refinements[0].split_feature, "region");
+        assert_eq!(refinements[0].partitions.len(), 2);
+        assert!(refinements[0].partitions.iter().all(|partition| {
+            partition.status == ContextAbstractionStatus::ConsistentAcrossObservedContexts
+                && partition.contributing_contexts.len() == 1
+        }));
+    }
+
+    #[test]
+    fn only_heterogeneous_abstractions_are_refined() {
+        let mut model = FeatureContextExperienceModel::new();
+        for _ in 0..12 {
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=east".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record(
+                    "deploy",
+                    ["load=low".into(), "region=west".into()],
+                    ActionOutcome::Succeeded,
+                )
+                .unwrap();
+        }
+        let parent = model
+            .evidence_for_abstraction(
+                "deploy",
+                ["load=low".to_owned()],
+                ContextAbstractionQuery {
+                    max_additional_features: 1,
+                    minimum_decisive_per_context: 8,
+                    minimum_contexts: 2,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(parent.status, ContextAbstractionStatus::ConsistentAcrossObservedContexts);
+        assert!(model
+            .refine_abstraction(
+                &parent,
+                ContextAbstractionQuery {
+                    max_additional_features: 0,
+                    minimum_decisive_per_context: 8,
+                    minimum_contexts: 1,
+                },
+            )
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

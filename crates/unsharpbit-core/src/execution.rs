@@ -58,6 +58,24 @@ pub trait RelationalSnapshotProvider {
     fn relational_snapshot(&self) -> Result<crate::relational_model::RelationalState, Self::Error>;
 }
 
+
+/// One atomic view of the environment used by symbolic planning and relational
+/// experience learning.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalWorldSnapshot {
+    pub observations: Vec<ExecutionObservation>,
+    pub relations: crate::relational_model::RelationalState,
+}
+
+/// Supplies ordinary and relational state from the same environment revision.
+/// Implementations must capture both views atomically or from one immutable
+/// revision; composing two independent reads does not satisfy this contract.
+pub trait RelationalWorldSnapshotProvider {
+    type Error;
+
+    fn world_snapshot(&self) -> Result<RelationalWorldSnapshot, Self::Error>;
+}
+
 #[derive(Debug)]
 pub enum RelationalExecutionError<ExecutionError, SnapshotError> {
     BeforeSnapshot(SnapshotError),
@@ -208,7 +226,7 @@ where
 /// prediction is frozen before the action, evaluated after fresh snapshots,
 /// and the observed attempt is added only after evaluation. The planner never
 /// advances from predicted effects.
-pub fn run_goal_with_relational_learning<E, R>(
+pub fn run_goal_with_separate_relational_snapshots<E, R>(
     executor: &mut E,
     relational_snapshots: &R,
     goal: &crate::Goal,
@@ -331,6 +349,189 @@ where
                 report: report.clone(),
                 source,
             })?;
+        let (revision, _) = ingest_observations(
+            &report.observations,
+            &format!("execution:{}", action.name),
+            knowledge,
+            None,
+            EvidenceContext::default(),
+        )
+        .map_err(RelationalGoalRunError::Knowledge)?;
+
+        let observed = match report.status {
+            ExecutionStatus::Succeeded => RelationalAttemptOutcome::Succeeded,
+            ExecutionStatus::Failed => RelationalAttemptOutcome::Failed,
+            ExecutionStatus::TimedOut | ExecutionStatus::PartiallyCompleted => {
+                RelationalAttemptOutcome::Inconclusive
+            }
+        };
+        let verdict = model.evaluate_prediction(&action.name, &assessment, observed);
+        let refinement_analysis =
+            if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
+                model.analyze_prediction_error(
+                    &action.name,
+                    &relational_before,
+                    &assessment,
+                    observed,
+                    options.max_entities,
+                    options.max_relations,
+                )
+            } else {
+                None
+            };
+        model
+            .record_attempt(&action.name, relational_before, relational_after, observed)
+            .map_err(RelationalGoalRunError::Learning)?;
+        if let Some(analysis) = refinement_analysis {
+            model.retain_prediction_error_analysis(analysis);
+        }
+
+        let mut updated_knowledge = knowledge.clone();
+        for observation in after {
+            if !updated_knowledge.is_observed(&observation.statement) {
+                updated_knowledge
+                    .observe(observation.statement, "environment:snapshot")
+                    .map_err(RelationalGoalRunError::Knowledge)?;
+            }
+        }
+        *knowledge = updated_knowledge;
+        let receipt = ExecutionReceipt {
+            knowledge_revision: revision,
+            ..receipt
+        };
+        receipts.push(receipt.clone());
+
+        if report.status != ExecutionStatus::Succeeded {
+            return Ok(RunOutcome::ExecutionStopped {
+                steps: receipts.len(),
+                receipt,
+                receipts,
+            });
+        }
+        // Keep the prospective verdict available in the model's evaluation history.
+        let _ = verdict;
+    }
+    unreachable!("the bounded loop returns at the step limit")
+}
+
+pub fn run_goal_with_relational_learning<E, R>(
+    executor: &mut E,
+    world_snapshots: &R,
+    goal: &crate::Goal,
+    actions: &[Action],
+    knowledge: &mut KnowledgeBase,
+    model: &mut crate::relational_model::RelationalTransitionModel,
+    options: RelationalGoalRunOptions,
+) -> RelationalGoalRunResult<E::Error, R::Error, R::Error>
+where
+    E: Executor + SnapshotProvider,
+    R: RelationalSnapshotProvider,
+{
+    use crate::relational_model::RelationalAttemptOutcome;
+    let mut receipts = Vec::new();
+
+    for step in 0..=options.max_steps {
+        let world_before = world_snapshots
+            .world_snapshot()
+            .map_err(RelationalGoalRunError::EnvironmentSnapshot)?;
+        let before = world_before.observations;
+        let mut state = crate::State::new();
+        let mut updated_knowledge = knowledge.clone();
+        for observation in &before {
+            state.record(crate::Fact::observed(observation.statement.clone()));
+            if !updated_knowledge.is_observed(&observation.statement) {
+                updated_knowledge
+                    .observe(observation.statement.clone(), "environment:snapshot")
+                    .map_err(RelationalGoalRunError::Knowledge)?;
+            }
+        }
+        *knowledge = updated_knowledge;
+
+        if goal.is_satisfied_by(&state) {
+            return Ok(RunOutcome::GoalReached {
+                steps: receipts.len(),
+                receipts,
+            });
+        }
+        if step == options.max_steps {
+            return Ok(RunOutcome::StepLimitReached {
+                steps: receipts.len(),
+                receipts,
+            });
+        }
+        // Capture relational context once per planning iteration. The
+        // resulting predictions influence branch order, not action eligibility.
+        let relational_before = world_before.relations;
+        let ordered_actions = order_actions_by_prediction(actions, |candidate| {
+            model
+                .assess_outcome_with_refinements(
+                    &candidate.name,
+                    &relational_before,
+                    options.minimum_decisive_attempts,
+                    options.max_entities,
+                    options.max_relations,
+                )
+                .outcome
+                .prediction
+        });
+        let search = crate::breadth_first_search(&state, goal, &ordered_actions, options.limits)
+            .map_err(RelationalGoalRunError::Search)?;
+        let plan = match search {
+            crate::SearchOutcome::Found(found) => found.plan,
+            crate::SearchOutcome::NoPlan { expanded_states } => {
+                return Ok(RunOutcome::NoPlan {
+                    steps: receipts.len(),
+                    expanded_states,
+                    receipts,
+                })
+            }
+            crate::SearchOutcome::LimitReached {
+                reason,
+                expanded_states,
+                ..
+            } => {
+                return Ok(RunOutcome::SearchLimitReached {
+                    steps: receipts.len(),
+                    reason,
+                    expanded_states,
+                    receipts,
+                })
+            }
+        };
+        let Some(action) = plan.actions.first() else {
+            return Ok(RunOutcome::NoPlan {
+                steps: receipts.len(),
+                expanded_states: 0,
+                receipts,
+            });
+        };
+
+        let policy_assessment = model.assess_outcome_with_refinements(
+            &action.name,
+            &relational_before,
+            options.minimum_decisive_attempts,
+            options.max_entities,
+            options.max_relations,
+        );
+        let assessment = policy_assessment.outcome;
+        let report = executor
+            .execute(action)
+            .map_err(RelationalGoalRunError::Execution)?;
+        let receipt = ExecutionReceipt {
+            action_name: action.name.clone(),
+            status: report.status,
+            knowledge_revision: None,
+            execution_id: None,
+            ledger_revision: None,
+        };
+        let world_after = world_snapshots
+            .world_snapshot()
+            .map_err(|source| RelationalGoalRunError::PostExecutionSnapshot {
+                report: report.clone(),
+                source,
+            })?;
+        let after = world_after.observations;
+        let relational_after = world_after.relations;
         let (revision, _) = ingest_observations(
             &report.observations,
             &format!("execution:{}", action.name),

@@ -62,10 +62,10 @@ pub struct InformationRequest {
 
 /// Derive the smallest conservative set of information requests relevant to a goal.
 ////
-//// Relevance is computed backwards from goal conditions through declared action
-//// effects and preconditions. Actions that cannot contribute to any goal
-//// condition are excluded. Goal conditions themselves remain directly
-//// queryable, allowing an adapter to verify that a goal already holds.
+/// Relevance is computed backwards from goal conditions through declared action
+/// effects and preconditions. Actions that cannot contribute to any goal
+/// condition are excluded. Goal conditions themselves remain directly
+/// queryable, allowing an adapter to verify that a goal already holds.
 pub fn derive_information_requests(
     state: &crate::State,
     goal: &crate::Goal,
@@ -91,7 +91,6 @@ pub fn derive_information_requests(
                 for precondition in &action.preconditions {
                     changed |= relevant_facts.insert(precondition.clone());
                 }
-                changed = true;
             }
         }
     }

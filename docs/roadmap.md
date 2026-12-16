@@ -897,8 +897,12 @@ job identifier to be aggregated across different job IDs.
 
 The variant is explicitly named `NewlyObserved`: it records that the relation
 was absent from the pre-action observation and present afterward. It does not
-claim the action created the entity or caused the relation. If an attempt has
-multiple unbound entities, the method abstains from aggregating its
-newly-observed relations rather than inventing a correspondence between them.
+claim the action created the entity or caused the relation. The complete
+newly-observed relation subgraph is now canonicalized as a unit, assigning
+anonymous variables by bounded permutation search rather than by entity ID or
+input order. This permits multiple unbound entities to transfer across
+attempts while preserving their shared graph structure. The search is capped
+at five unbound entities; larger graphs abstain. Symmetric graphs are retained
+as canonical graph patterns without claiming a unique identity correspondence.
 Unbound entities are not yet modeled as persistent objects with learned
 identity, attributes, or lifecycle.

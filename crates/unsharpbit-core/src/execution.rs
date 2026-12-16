@@ -869,6 +869,33 @@ where
     E: Executor + SnapshotProvider,
     G: InformationGatherer,
 {
+    run_goal_with_information_gathering_experience(
+        executor,
+        gatherer,
+        goal,
+        actions,
+        options,
+        knowledge,
+        None,
+    )
+}
+
+/// Experience-enabled information gathering. The caller owns the model so it
+/// can persist across runs. Keep one model per stable gatherer/observation
+/// mechanism; this exact-fact model does not identify adapters itself.
+pub fn run_goal_with_information_gathering_experience<E, G>(
+    executor: &mut E,
+    gatherer: &mut G,
+    goal: &crate::Goal,
+    actions: &[Action],
+    options: InformationGatheringOptions,
+    knowledge: &mut KnowledgeBase,
+    mut experience: Option<&mut crate::information_learning::InformationGatheringExperience>,
+) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
+where
+    E: Executor + SnapshotProvider,
+    G: InformationGatherer,
+{
     let mut receipts = Vec::new();
     let mut queried = BTreeSet::new();
     let mut pending_observations = Vec::new();
@@ -969,8 +996,12 @@ where
                         request
                     })
                     .collect::<Vec<_>>();
+                let mut ranked = estimated;
+                if let Some(model) = experience.as_deref() {
+                    model.order_requests(&mut ranked);
+                }
                 let selected = select_information_requests(
-                    estimated,
+                    ranked,
                     options.max_information_cost_per_round,
                     options.max_information_requests_per_round,
                 );
@@ -994,6 +1025,11 @@ where
                     .into_iter()
                     .filter(|observation| requested.contains(observation.statement.as_str()))
                     .collect::<Vec<_>>();
+                if let Some(model) = experience.as_deref_mut() {
+                    model
+                        .record_round(&selected, &accepted)
+                        .map_err(|error| RunError::InformationGatherer(error.to_string()))?;
+                }
                 if accepted.is_empty() {
                     return Ok(RunOutcome::NoPlan {
                         steps: receipts.len(),

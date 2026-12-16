@@ -325,6 +325,28 @@ mod tests {
     }
 
     #[test]
+    fn higher_planner_impact_precedes_lower_impact_after_assessment() {
+        let mut experience = InformationGatheringExperience::new();
+        let observed = [ExecutionObservation {
+            statement: "useful".into(),
+        }];
+        experience
+            .record_round_with_planning_impact(
+                &[request("useful")],
+                &observed,
+                &BTreeSet::from(["useful".to_owned()]),
+            )
+            .unwrap();
+        experience
+            .record_round_with_planning_impact(&[request("less useful")], &[], &BTreeSet::new())
+            .unwrap();
+
+        let mut requests = [request("less useful"), request("useful")];
+        experience.order_requests(&mut requests);
+        assert_eq!(requests[0].fact, "useful");
+    }
+
+    #[test]
     fn empty_fact_rejects_batch_without_mutation() {
         let mut experience = InformationGatheringExperience::new();
         assert_eq!(

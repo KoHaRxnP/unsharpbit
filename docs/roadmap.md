@@ -850,3 +850,19 @@ rules, and missing observations are not interpreted as deletions. The API
 makes the model's evidence inspectable so later learning can build on explicit
 uncertainty rather than treating every before/after difference as an action
 effect.
+
+### Context-scoped change evidence
+
+The transition model also provides
+`change_evidence_in_matching_contexts(action, context, ...)`. It selects
+historical attempts whose pre-action relational snapshots match the supplied
+positive structural pattern, then reports exact observed changes with a
+denominator limited to those matching attempts. This allows evidence to be
+inspected separately across structurally different situations instead of
+pooling every use of an action together.
+
+The current change keys still preserve exact entity identities. Structural
+matching narrows which attempts are compared; it does not yet learn a
+transferable, entity-independent effect rule. The method abstains when the
+context cannot be canonicalized within its configured bounds. It also remains
+descriptive rather than causal.

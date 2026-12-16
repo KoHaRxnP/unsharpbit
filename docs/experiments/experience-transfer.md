@@ -393,3 +393,21 @@ causal inference, or proof that omitted dimensions are irrelevant. The current
 feature vocabulary is supplied by the caller as `name=value` strings. The
 result is not yet connected to action ordering or execution; held-out context
 validation is required before that policy step.
+
+## Bounded abstraction candidate discovery
+
+`FeatureContextExperienceModel::discover_abstractions` now proposes partial
+feature patterns directly from stored exact contexts. It enumerates subsets
+formed by omitting at least one and at most the caller-authorized number of
+dimensions, then checks each candidate against other exact contexts. A
+candidate is returned only when enough distinct contexts meet the minimum
+decisive support. Its result preserves the contributing contexts and labels
+their interval relationship as consistent or heterogeneous.
+
+The caller supplies a hard budget for the number of complete candidate
+patterns examined, preventing unbounded subset enumeration. Results are
+deterministic and ordered from more-specific to less-specific patterns, with
+lexical tie-breaking. This is still symbolic feature-subset enumeration over
+caller-defined `name=value` labels; it does not discover semantic features,
+infer relationships, or establish that omitted dimensions are irrelevant.
+No planner or action-selection policy consumes these candidates yet.

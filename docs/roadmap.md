@@ -612,3 +612,27 @@ for each value, subject to caller-provided support thresholds. This produces
 explicit refinement candidates rather than silently accepting a pooled
 representation. It remains symbolic splitting over caller-defined features;
 it does not infer semantic relevance or causal structure.
+
+
+### M5.5 — Explicit relational and temporal state representation
+
+The new `relational_model` module represents directed facts as typed
+subject–relation–object triples. A relational snapshot is partial: each
+relation is either explicitly observed to hold, explicitly observed not to
+hold, or unknown because no observation was supplied. Contradictory evidence
+for one relation is rejected.
+
+A temporal delta distinguishes three cases:
+- A relation began or ceased to hold only when the before and after snapshots
+  explicitly contain opposite observations.
+- A relation newly observed in the after snapshot is recorded as an observation
+  coverage change, not a world transition.
+- A relation missing from the after snapshot is recorded as no longer observed,
+  not as a deletion or negative fact.
+
+`RelationalTransitionModel` retains exact before/after snapshots, executor
+outcome labels, and derived deltas per action. It does not yet infer causal
+relations, generalize across entities or contexts, or influence planning.
+This is a concrete relational representation foundation; the next step is to
+connect it to task-relevant state projections and repository entities without
+collapsing unknown information into falsehood.

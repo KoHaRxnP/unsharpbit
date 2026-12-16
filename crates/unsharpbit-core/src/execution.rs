@@ -428,6 +428,9 @@ where
 {
     use crate::relational_model::RelationalAttemptOutcome;
     let mut receipts = Vec::new();
+    // A completed failure is temporarily excluded only for the exact observed
+    // state in which it failed. Any state change makes it eligible again.
+    let mut failed_actions_by_state: BTreeSet<(Vec<String>, String)> = BTreeSet::new();
 
     for step in 0..=options.max_steps {
         let world_before = world_snapshots
@@ -458,6 +461,13 @@ where
                 receipts,
             });
         }
+        let mut state_identity: Vec<_> = before
+            .iter()
+            .map(|observation| observation.statement.clone())
+            .collect();
+        state_identity.sort();
+        state_identity.dedup();
+
         // Capture relational context once per planning iteration. The
         // resulting predictions influence branch order, not action eligibility.
         let relational_before = world_before.relations;
@@ -473,7 +483,14 @@ where
                 .outcome
                 .prediction
         });
-        let search = crate::breadth_first_search(&state, goal, &ordered_actions, options.limits)
+        let eligible_actions: Vec<_> = ordered_actions
+            .into_iter()
+            .filter(|candidate| {
+                !failed_actions_by_state
+                    .contains(&(state_identity.clone(), candidate.name.clone()))
+            })
+            .collect();
+        let search = crate::breadth_first_search(&state, goal, &eligible_actions, options.limits)
             .map_err(RelationalGoalRunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
@@ -583,6 +600,12 @@ where
         };
         receipts.push(receipt.clone());
 
+        if report.status == ExecutionStatus::Failed {
+            failed_actions_by_state.insert((state_identity, action.name.clone()));
+            // Re-enter planning from the fresh post-action snapshot. The failed
+            // action remains available if the environment has since changed.
+            continue;
+        }
         if report.status != ExecutionStatus::Succeeded {
             return Ok(RunOutcome::ExecutionStopped {
                 steps: receipts.len(),
@@ -1812,6 +1835,89 @@ mod tests {
                 }],
             })
         }
+    }
+
+
+    struct RecoveryWorldSnapshots {
+        completed: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    impl RelationalWorldSnapshotProvider for RecoveryWorldSnapshots {
+        type Error = &'static str;
+
+        fn world_snapshot(&self) -> Result<RelationalWorldSnapshot, Self::Error> {
+            let statement = if self.completed.get() { "goal" } else { "ready" };
+            Ok(RelationalWorldSnapshot {
+                observations: vec![ExecutionObservation {
+                    statement: statement.to_owned(),
+                }],
+                relations: crate::relational_model::RelationalState::new(),
+            })
+        }
+    }
+
+    struct RecoveryExecutor {
+        completed: std::rc::Rc<std::cell::Cell<bool>>,
+        attempts: Vec<String>,
+    }
+
+    impl Executor for RecoveryExecutor {
+        type Error = &'static str;
+
+        fn execute(&mut self, action: &Action) -> Result<ExecutionReport, Self::Error> {
+            self.attempts.push(action.name.clone());
+            let succeeded = action.name == "fallback";
+            if succeeded {
+                self.completed.set(true);
+            }
+            Ok(ExecutionReport {
+                status: if succeeded {
+                    ExecutionStatus::Succeeded
+                } else {
+                    ExecutionStatus::Failed
+                },
+                observations: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn relational_goal_loop_replans_after_completed_failure() {
+        let completed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let snapshots = RecoveryWorldSnapshots {
+            completed: completed.clone(),
+        };
+        let mut executor = RecoveryExecutor {
+            completed,
+            attempts: Vec::new(),
+        };
+        let mut knowledge = KnowledgeBase::new();
+        let mut model = crate::relational_model::RelationalTransitionModel::new();
+        let goal = crate::Goal::new(["goal"]);
+        let actions = [
+            Action::new("fragile", ["ready"], [crate::Fact::inferred("goal")]),
+            Action::new("fallback", ["ready"], [crate::Fact::inferred("goal")]),
+        ];
+
+        let outcome = run_goal_with_relational_learning(
+            &mut executor,
+            &snapshots,
+            &goal,
+            &actions,
+            &mut knowledge,
+            &mut model,
+            RelationalGoalRunOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 3,
+                minimum_decisive_attempts: 1,
+                max_entities: 8,
+                max_relations: 16,
+            },
+        )
+        .expect("the fallback action should complete the goal");
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 2, .. }));
+        assert_eq!(executor.attempts, ["fragile", "fallback"]);
     }
 
     #[test]

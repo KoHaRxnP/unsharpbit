@@ -411,3 +411,10 @@ lexical tie-breaking. This is still symbolic feature-subset enumeration over
 caller-defined `name=value` labels; it does not discover semantic features,
 infer relationships, or establish that omitted dimensions are irrelevant.
 No planner or action-selection policy consumes these candidates yet.
+
+The abstraction result now exposes supported and unsupported context counts.
+A consistency or heterogeneity classification requires every matching context
+to meet the minimum decisive support threshold, as well as the minimum number
+of supported contexts. If even one matching context is under-supported, the
+overall result abstains as `InsufficientEvidence`. This prevents a
+well-sampled subset from masking an unresolved context in the same abstraction.

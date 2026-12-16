@@ -107,6 +107,77 @@ fn wilson_interval(successes: u64, attempts: u64) -> (f64, f64) {
     ((center - margin).max(0.0), (center + margin).min(1.0))
 }
 
+/// A frozen, pre-execution prediction for one exact action/context.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionPrediction {
+    pub action_name: String,
+    pub context: Vec<String>,
+    pub minimum_attempts: u64,
+    pub effects: Vec<ActionEffectEstimate>,
+}
+
+/// Result of comparing one pre-execution prediction with a fresh snapshot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PredictionOutcome {
+    /// The fact was present in the post-action snapshot.
+    Observed,
+    /// The fact was not present in the post-action snapshot. This is not proof
+    /// that the fact is false or that the action had no effect.
+    NotObserved,
+    /// Evidence did not meet the prediction's minimum-attempt threshold.
+    Abstained,
+}
+
+/// Evaluation for one predicted positive observation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EffectPredictionResult {
+    pub fact: String,
+    pub outcome: PredictionOutcome,
+}
+
+/// Evaluation of a frozen prediction against a later direct snapshot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PredictionEvaluation {
+    pub action_name: String,
+    pub context: Vec<String>,
+    pub results: Vec<EffectPredictionResult>,
+}
+
+impl ActionPrediction {
+    /// Compare this pre-execution prediction with direct post-action facts.
+    ///
+    /// The prediction is immutable and contains no information from the
+    /// post-action snapshot. Unsupported effects are reported as abstentions.
+    pub fn evaluate(
+        &self,
+        after: impl IntoIterator<Item = String>,
+    ) -> PredictionEvaluation {
+        let after: BTreeSet<String> = after
+            .into_iter()
+            .filter(|fact| !fact.trim().is_empty())
+            .collect();
+        let results = self
+            .effects
+            .iter()
+            .map(|estimate| EffectPredictionResult {
+                fact: estimate.fact.clone(),
+                outcome: if !estimate.supported {
+                    PredictionOutcome::Abstained
+                } else if after.contains(&estimate.fact) {
+                    PredictionOutcome::Observed
+                } else {
+                    PredictionOutcome::NotObserved
+                },
+            })
+            .collect();
+        PredictionEvaluation {
+            action_name: self.action_name.clone(),
+            context: self.context.clone(),
+            results,
+        }
+    }
+}
+
 /// Error while recording an observed action transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActionLearningError {
@@ -209,6 +280,32 @@ impl ActionModelLearner {
             .into_iter()
             .collect();
         self.contexts.get(&(action_name.to_owned(), context))
+    }
+
+    /// Freeze an exact-context prediction before an action is executed.
+    ///
+    /// Returns `None` when the exact context has never been observed.
+    /// Unsupported low-sample effects are retained and later evaluate as
+    /// abstentions rather than being presented as reliable predictions.
+    pub fn predict(
+        &self,
+        action_name: &str,
+        before: impl IntoIterator<Item = String>,
+        minimum_attempts: u64,
+    ) -> Option<ActionPrediction> {
+        let context: Vec<String> = before
+            .into_iter()
+            .filter(|fact| !fact.trim().is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let model = self.contexts.get(&(action_name.to_owned(), context.clone()))?;
+        Some(ActionPrediction {
+            action_name: action_name.to_owned(),
+            context,
+            minimum_attempts,
+            effects: model.effect_estimates(minimum_attempts),
+        })
     }
 
     /// Return all learned contexts for an action in deterministic order.
@@ -327,6 +424,68 @@ mod tests {
         assert_eq!(estimate.rate, 1.0);
         assert!(estimate.lower_95 < 1.0);
         assert_eq!(estimate.upper_95, 1.0);
+    }
+
+
+    #[test]
+    fn prediction_is_frozen_before_execution_and_evaluated_against_later_snapshot() {
+        let mut learner = ActionModelLearner::new();
+        for _ in 0..4 {
+            learner
+                .record_attempt(
+                    "compile",
+                    facts(&["source"]),
+                    facts(&["source", "artifact"]),
+                    ExecutionStatus::Succeeded,
+                )
+                .unwrap();
+        }
+
+        let prediction = learner
+            .predict("compile", facts(&["source"]), 4)
+            .unwrap();
+        assert_eq!(prediction.effects.len(), 1);
+        assert!(prediction.effects[0].supported);
+
+        // A later training update must not rewrite the already-issued prediction.
+        learner
+            .record_attempt(
+                "compile",
+                facts(&["source"]),
+                facts(&["source"]),
+                ExecutionStatus::Failed,
+            )
+            .unwrap();
+        assert_eq!(prediction.effects[0].observed_after, 4);
+
+        let evaluation = prediction.evaluate(facts(&["source", "artifact"]));
+        assert_eq!(evaluation.results[0].outcome, PredictionOutcome::Observed);
+    }
+
+    #[test]
+    fn unsupported_predictions_abstain_instead_of_claiming_failure() {
+        let mut learner = ActionModelLearner::new();
+        learner
+            .record_attempt(
+                "compile",
+                facts(&["source"]),
+                facts(&["source", "artifact"]),
+                ExecutionStatus::Succeeded,
+            )
+            .unwrap();
+        let prediction = learner
+            .predict("compile", facts(&["source"]), 3)
+            .unwrap();
+        let evaluation = prediction.evaluate(facts(&["source"]));
+        assert_eq!(evaluation.results[0].outcome, PredictionOutcome::Abstained);
+    }
+
+    #[test]
+    fn prediction_for_unknown_exact_context_is_unavailable() {
+        let learner = ActionModelLearner::new();
+        assert!(learner
+            .predict("compile", facts(&["unseen"]), 1)
+            .is_none());
     }
 
     #[test]

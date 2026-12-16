@@ -758,3 +758,20 @@ feature, not proof that the feature is causal or sufficient. It does not yet
 promote a hypothesis into the planner's action model. Policy integration still
 requires explicit validation across relevant contexts and protection against
 distribution shift.
+
+
+#### Validated relational refinements in prospective prediction
+
+The relational policy assessment now checks retained refinement hypotheses
+before execution. A refinement is applicable only when the current relational
+snapshot matches its base pattern and the exact additional relation-type count,
+and its future-only validation evidence meets the configured decisive-attempt
+threshold with unanimous outcomes. Exactly one applicable validated refinement
+may override the broader structural assessment. If multiple refinements apply,
+the policy abstains from applying any of them and preserves the base assessment.
+
+The assessment exposes the applied refinement alongside the resulting
+prediction for audit. Both single-action relational execution and the
+goal-directed relational loop use this policy assessment before executing an
+action. The refinement remains advisory prediction evidence: it does not
+authorize an action, bypass execution verification, or claim causal discovery.

@@ -139,7 +139,7 @@ pub struct EffectPredictionResult {
 }
 
 /// Evaluation of a frozen prediction against a later direct snapshot.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PredictionEvaluation {
     pub action_name: String,
     pub context: Vec<String>,

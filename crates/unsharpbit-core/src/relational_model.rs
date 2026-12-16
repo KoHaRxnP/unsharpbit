@@ -52,12 +52,12 @@ pub struct RelationalFact {
 }
 
 impl RelationalFact {
-    pub fn new(
-        subject: EntityId,
-        relation: RelationType,
-        object: EntityId,
-    ) -> Self {
-        Self { subject, relation, object }
+    pub fn new(subject: EntityId, relation: RelationType, object: EntityId) -> Self {
+        Self {
+            subject,
+            relation,
+            object,
+        }
     }
 }
 
@@ -98,7 +98,8 @@ impl RelationalState {
             }
             return Ok(());
         }
-        self.observations.insert(observation.fact, observation.truth);
+        self.observations
+            .insert(observation.fact, observation.truth);
         Ok(())
     }
 
@@ -158,7 +159,11 @@ impl RelationalDelta {
             }
         }
 
-        Self { changes, newly_observed, no_longer_observed }
+        Self {
+            changes,
+            newly_observed,
+            no_longer_observed,
+        }
     }
 }
 
@@ -225,7 +230,10 @@ impl RelationalTransitionModel {
     }
 
     pub fn attempts_for(&self, action_name: &str) -> &[RelationalAttempt] {
-        self.attempts.get(action_name).map(Vec::as_slice).unwrap_or(&[])
+        self.attempts
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     pub fn action_names(&self) -> BTreeSet<&str> {
@@ -257,7 +265,12 @@ mod tests {
                 "A-owns-C" => ("A", "owns", "C"),
                 _ => panic!("unknown fixture relation"),
             };
-            state.observe(RelationObservation { fact: fact(subject, relation, object), truth }).unwrap();
+            state
+                .observe(RelationObservation {
+                    fact: fact(subject, relation, object),
+                    truth,
+                })
+                .unwrap();
         }
         state
     }
@@ -267,7 +280,12 @@ mod tests {
         let known = fact("service", "depends_on", "database");
         let unknown = fact("service", "routes_to", "gateway");
         let mut state = RelationalState::new();
-        state.observe(RelationObservation { fact: known.clone(), truth: RelationTruth::Holds }).unwrap();
+        state
+            .observe(RelationObservation {
+                fact: known.clone(),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
 
         assert_eq!(state.truth_of(&known), Some(RelationTruth::Holds));
         assert_eq!(state.truth_of(&unknown), None);
@@ -277,10 +295,18 @@ mod tests {
     fn conflicting_observation_is_rejected_without_mutation() {
         let relation = fact("A", "owns", "B");
         let mut state = RelationalState::new();
-        state.observe(RelationObservation { fact: relation.clone(), truth: RelationTruth::Holds }).unwrap();
+        state
+            .observe(RelationObservation {
+                fact: relation.clone(),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
         let before = state.clone();
 
-        let result = state.observe(RelationObservation { fact: relation, truth: RelationTruth::DoesNotHold });
+        let result = state.observe(RelationObservation {
+            fact: relation,
+            truth: RelationTruth::DoesNotHold,
+        });
 
         assert_eq!(result, Err(RelationalModelError::ConflictingObservation));
         assert_eq!(state, before);
@@ -290,9 +316,19 @@ mod tests {
     fn delta_requires_explicit_opposite_observations() {
         let relation = fact("A", "owns", "B");
         let mut before = RelationalState::new();
-        before.observe(RelationObservation { fact: relation.clone(), truth: RelationTruth::DoesNotHold }).unwrap();
+        before
+            .observe(RelationObservation {
+                fact: relation.clone(),
+                truth: RelationTruth::DoesNotHold,
+            })
+            .unwrap();
         let mut after = RelationalState::new();
-        after.observe(RelationObservation { fact: relation.clone(), truth: RelationTruth::Holds }).unwrap();
+        after
+            .observe(RelationObservation {
+                fact: relation.clone(),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
 
         let delta = RelationalDelta::between(&before, &after);
 
@@ -305,7 +341,12 @@ mod tests {
     fn missing_after_observation_is_not_a_deletion() {
         let relation = fact("A", "owns", "B");
         let mut before = RelationalState::new();
-        before.observe(RelationObservation { fact: relation.clone(), truth: RelationTruth::Holds }).unwrap();
+        before
+            .observe(RelationObservation {
+                fact: relation.clone(),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
         let after = RelationalState::new();
 
         let delta = RelationalDelta::between(&before, &after);
@@ -319,7 +360,12 @@ mod tests {
         let relation = fact("A", "owns", "B");
         let before = RelationalState::new();
         let mut after = RelationalState::new();
-        after.observe(RelationObservation { fact: relation.clone(), truth: RelationTruth::Holds }).unwrap();
+        after
+            .observe(RelationObservation {
+                fact: relation.clone(),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
 
         let delta = RelationalDelta::between(&before, &after);
 
@@ -330,9 +376,19 @@ mod tests {
     #[test]
     fn transition_model_retains_exact_before_after_evidence() {
         let before = state(vec![("A-owns-B", RelationTruth::DoesNotHold)]);
-        let after = state(vec![("A-owns-B", RelationTruth::Holds), ("A-owns-C", RelationTruth::Holds)]);
+        let after = state(vec![
+            ("A-owns-B", RelationTruth::Holds),
+            ("A-owns-C", RelationTruth::Holds),
+        ]);
         let mut model = RelationalTransitionModel::new();
-        model.record_attempt("acquire", before.clone(), after.clone(), RelationalAttemptOutcome::Succeeded).unwrap();
+        model
+            .record_attempt(
+                "acquire",
+                before.clone(),
+                after.clone(),
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
 
         let attempts = model.attempts_for("acquire");
         assert_eq!(attempts.len(), 1);

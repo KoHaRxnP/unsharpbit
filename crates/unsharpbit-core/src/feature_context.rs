@@ -300,6 +300,7 @@ mod tests {
                 ContextAbstractionQuery {
                     max_additional_features: 1,
                     minimum_decisive_per_context: 4,
+                    minimum_contexts: 2,
                 },
             )
             .unwrap()
@@ -318,6 +319,7 @@ mod tests {
                 ContextAbstractionQuery {
                     max_additional_features: 0,
                     minimum_decisive_per_context: 4,
+                    minimum_contexts: 2,
                 },
             )
             .unwrap();
@@ -350,6 +352,7 @@ mod tests {
                 ContextAbstractionQuery {
                     max_additional_features: 1,
                     minimum_decisive_per_context: 10,
+                    minimum_contexts: 2,
                 },
             )
             .unwrap()
@@ -371,6 +374,7 @@ mod tests {
                 ContextAbstractionQuery {
                     max_additional_features: 1,
                     minimum_decisive_per_context: 1
+                    minimum_contexts: 2,
                 },
             ),
             Err(ContextAbstractionError::DuplicateFeatureName(

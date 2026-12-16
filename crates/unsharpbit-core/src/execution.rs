@@ -1399,6 +1399,64 @@ mod tests {
     }
 
     #[test]
+    fn information_gathering_loop_uses_and_updates_persistent_experience() {
+        let mut world = InformationWorld {
+            facts: BTreeSet::new(),
+        };
+        let mut gatherer = StaticInformationGatherer {
+            observed: vec!["permission granted".to_owned()],
+            requests: Vec::new(),
+        };
+        let actions = [Action::new(
+            "complete",
+            ["permission granted"],
+            [crate::Fact::inferred("goal")],
+        )];
+        let mut knowledge = KnowledgeBase::new();
+        let mut experience = crate::information_learning::InformationGatheringExperience::new();
+        let seed_request = |fact: &str| InformationRequest {
+            fact: fact.to_owned(),
+            requesting_actions: Vec::new(),
+            goal_distance: 0,
+            supporting_action_count: 0,
+            estimated_cost: 1,
+        };
+        experience
+            .record_round(&[seed_request("permission granted")], &[ExecutionObservation {
+                statement: "permission granted".to_owned(),
+            }])
+            .unwrap();
+        experience
+            .record_round(&[seed_request("goal")], &[])
+            .unwrap();
+
+        let outcome = run_goal_with_information_gathering_experience(
+            &mut world,
+            &mut gatherer,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            InformationGatheringOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 2,
+                max_information_rounds: 1,
+                max_information_cost_per_round: 1,
+                max_information_requests_per_round: 1,
+            },
+            &mut knowledge,
+            Some(&mut experience),
+        )
+        .unwrap();
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 1, .. }));
+        assert_eq!(gatherer.requests.len(), 1);
+        assert_eq!(gatherer.requests[0].fact, "permission granted");
+        assert_eq!(
+            experience.experience_for("permission granted").unwrap().establishment_rate(),
+            Some((2, 2))
+        );
+    }
+
+    #[test]
     fn active_information_gathering_resolves_a_missing_precondition_then_replans() {
         let mut world = InformationWorld {
             facts: BTreeSet::from(["source exists".to_owned()]),

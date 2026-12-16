@@ -686,3 +686,22 @@ to bypass existing execution guards or verification.
 The matching API still accepts caller-defined patterns; automatic semantic concept induction,
 pattern scoring, confidence estimation, and planner integration remain future
 work.
+
+
+### Relational prediction in the controlled execution boundary
+
+`execute_with_relational_learning` connects the relational transition model
+to one real executor call. It obtains a typed pre-action snapshot, freezes an
+advisory outcome assessment, invokes the existing `Executor`, obtains a fresh
+post-action relational snapshot, evaluates the frozen prediction against the
+executor's reported status, and only then records the new transition attempt.
+Timeouts and partial completion remain inconclusive. If the post-action
+snapshot fails, the error retains the execution report and does not fabricate
+a transition record.
+
+This is an explicit one-action integration, not yet a replacement for the
+goal-directed planner loop. The snapshot adapter must provide trustworthy
+typed relational observations. Predictions do not authorize execution, change
+the planner, or substitute for postcondition verification. The current
+assessment remains a bounded structural majority heuristic; prospective
+performance is retained for inspection but is not yet used to adapt policy.

@@ -790,12 +790,13 @@ impl RelationalTransitionModel {
         let mut evidence = BTreeMap::new();
         for attempt in &attempts {
             for change in &attempt.delta.changes {
-                let entry = evidence.entry(change.clone()).or_insert_with(|| {
-                    RelationalChangeEvidence {
-                        attempts: attempts.len() as u64,
-                        ..RelationalChangeEvidence::default()
-                    }
-                });
+                let entry =
+                    evidence
+                        .entry(change.clone())
+                        .or_insert_with(|| RelationalChangeEvidence {
+                            attempts: attempts.len() as u64,
+                            ..RelationalChangeEvidence::default()
+                        });
                 entry.observed = entry.observed.saturating_add(1);
                 match attempt.outcome {
                     RelationalAttemptOutcome::Succeeded => {
@@ -2043,27 +2044,69 @@ mod tests {
     fn relational_change_evidence_can_be_scoped_to_matching_contexts() {
         let mut model = RelationalTransitionModel::new();
         for (subject, object, outcome, changed) in [
-            ("service-a", "db-a", RelationalAttemptOutcome::Succeeded, true),
+            (
+                "service-a",
+                "db-a",
+                RelationalAttemptOutcome::Succeeded,
+                true,
+            ),
             ("service-b", "db-b", RelationalAttemptOutcome::Failed, false),
-            ("worker-c", "cache-c", RelationalAttemptOutcome::Succeeded, true),
+            (
+                "worker-c",
+                "cache-c",
+                RelationalAttemptOutcome::Succeeded,
+                true,
+            ),
         ] {
             let mut before = RelationalState::new();
-            let context_relation = if subject == "worker-c" { "contains" } else { "uses" };
-            before.observe(observation(subject, context_relation, object, RelationTruth::Holds)).unwrap();
-            before.observe(observation(subject, "ready", object, RelationTruth::Holds)).unwrap();
+            let context_relation = if subject == "worker-c" {
+                "contains"
+            } else {
+                "uses"
+            };
+            before
+                .observe(observation(
+                    subject,
+                    context_relation,
+                    object,
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
+            before
+                .observe(observation(subject, "ready", object, RelationTruth::Holds))
+                .unwrap();
             let mut after = before.clone();
             if changed {
-                after.observe(observation(subject, "ready", object, RelationTruth::DoesNotHold)).unwrap();
+                after
+                    .observe(observation(
+                        subject,
+                        "ready",
+                        object,
+                        RelationTruth::DoesNotHold,
+                    ))
+                    .unwrap();
             }
-            model.record_attempt("deploy", before, after, outcome).unwrap();
+            model
+                .record_attempt("deploy", before, after, outcome)
+                .unwrap();
         }
 
         let mut context = RelationalState::new();
-        context.observe(observation("new-service", "uses", "new-db", RelationTruth::Holds)).unwrap();
+        context
+            .observe(observation(
+                "new-service",
+                "uses",
+                "new-db",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
         let evidence = model.change_evidence_in_matching_contexts("deploy", &context, 7, 8);
         let change = RelationalChange::CeasedToHold(fact("service-a", "ready", "db-a"));
         assert_eq!(evidence[&change].observed_rate(), Some((1, 2)));
-        assert_eq!((evidence[&change].succeeded, evidence[&change].failed), (1, 0));
+        assert_eq!(
+            (evidence[&change].succeeded, evidence[&change].failed),
+            (1, 0)
+        );
     }
 
     #[test]

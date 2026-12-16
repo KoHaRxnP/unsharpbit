@@ -870,13 +870,7 @@ where
     G: InformationGatherer,
 {
     run_goal_with_information_gathering_experience(
-        executor,
-        gatherer,
-        goal,
-        actions,
-        options,
-        knowledge,
-        None,
+        executor, gatherer, goal, actions, options, knowledge, None,
     )
 }
 
@@ -1422,9 +1416,12 @@ mod tests {
             estimated_cost: 1,
         };
         experience
-            .record_round(&[seed_request("permission granted")], &[ExecutionObservation {
-                statement: "permission granted".to_owned(),
-            }])
+            .record_round(
+                &[seed_request("permission granted")],
+                &[ExecutionObservation {
+                    statement: "permission granted".to_owned(),
+                }],
+            )
             .unwrap();
         experience
             .record_round(&[seed_request("goal")], &[])
@@ -1451,7 +1448,10 @@ mod tests {
         assert_eq!(gatherer.requests.len(), 1);
         assert_eq!(gatherer.requests[0].fact, "permission granted");
         assert_eq!(
-            experience.experience_for("permission granted").unwrap().establishment_rate(),
+            experience
+                .experience_for("permission granted")
+                .unwrap()
+                .establishment_rate(),
             Some((2, 2))
         );
     }

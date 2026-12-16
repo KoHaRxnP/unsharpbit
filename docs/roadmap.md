@@ -813,3 +813,24 @@ it does not provide the same consistency guarantee.
 This removes one source of time-of-check/time-of-use inconsistency. It does
 not prove that an adapter's observations are complete, truthful, or
 transactionally synchronized with an external system's action execution.
+
+
+#### Replanning after completed action failures
+
+The coherent relational goal loop now treats a definitive `Failed` result as
+an opportunity to replan rather than immediately ending the run. The failed
+action is excluded only for the exact canonical set of directly observed
+facts in which it failed. The loop then obtains a fresh atomic world snapshot
+and searches again. If the environment changed, that action is eligible in
+the new state; alternative actions remain available throughout.
+
+This is deliberately narrower than treating every non-success as retryable.
+`TimedOut` and `PartiallyCompleted` remain terminal for the current run,
+because the action's completion and side effects may be uncertain. A failed
+action is not automatically retried in an unchanged state, preventing a
+deterministic failure loop. If no alternative plan exists, the run reports
+that no plan is available and preserves the execution receipts.
+
+This is bounded recovery, not a general solution to uncertain external side
+effects, concurrent actors, or action idempotency. Those require explicit
+adapter capabilities and richer execution-state evidence.

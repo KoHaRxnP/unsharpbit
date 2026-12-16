@@ -52,6 +52,27 @@ pub trait SnapshotProvider {
     fn snapshot(&self) -> Result<Vec<ExecutionObservation>, Self::Error>;
 }
 
+/// A missing action precondition that may be worth actively observing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InformationRequest {
+    pub fact: String,
+    /// Actions that require this fact as a precondition.
+    pub requesting_actions: Vec<String>,
+}
+
+/// Adapter for actively gathering direct evidence about requested facts.
+///
+/// Returning no observation for a request means only that the adapter did not
+/// establish it. It does not establish the fact's negation.
+pub trait InformationGatherer {
+    type Error: std::fmt::Display;
+
+    fn gather(
+        &mut self,
+        requests: &[InformationRequest],
+    ) -> Result<Vec<ExecutionObservation>, Self::Error>;
+}
+
 /// Evidence that an action was attempted and what the adapter reported.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExecutionReceipt {
@@ -356,6 +377,7 @@ pub enum RunError<E, S> {
     Knowledge(KnowledgeError),
     Experience(crate::experience::ExperienceError),
     ActionLearning(crate::action_learning::ActionLearningError),
+    InformationGatherer(String),
 }
 
 /// Execute a bounded goal-directed loop against any executor with snapshots.
@@ -635,6 +657,182 @@ where
     }
 
     unreachable!("the bounded loop returns at the step limit")
+}
+
+
+/// Goal-directed execution with bounded active information gathering.
+///
+/// When ordinary search finds no plan, missing action preconditions become
+/// information requests. Only exact requested statements returned by the
+/// gatherer are accepted as observations. A missing response is never treated
+/// as a negative fact. Gathered observations are used for the immediate
+/// re-planning cycle; the next cycle starts with a fresh environment snapshot.
+///
+/// This API does not invent probes or execute arbitrary actions to obtain
+/// information: the environment adapter must implement the actual observation
+/// mechanism and decide which requests it can safely answer.
+pub fn run_goal_with_information_gathering<E, G>(
+    executor: &mut E,
+    gatherer: &mut G,
+    goal: &crate::Goal,
+    actions: &[Action],
+    limits: crate::SearchLimits,
+    max_steps: usize,
+    max_information_rounds: usize,
+    knowledge: &mut KnowledgeBase,
+) -> Result<RunOutcome, RunError<<E as Executor>::Error, <E as SnapshotProvider>::Error>>
+where
+    E: Executor + SnapshotProvider,
+    G: InformationGatherer,
+{
+    let mut receipts = Vec::new();
+    let mut queried = BTreeSet::new();
+    let mut pending_observations = Vec::new();
+    let mut information_rounds = 0usize;
+    let mut cycles = 0usize;
+    let cycle_limit = max_steps.saturating_add(max_information_rounds).saturating_add(1);
+
+    while cycles < cycle_limit {
+        cycles += 1;
+        let snapshot = executor.snapshot().map_err(RunError::Snapshot)?;
+        let mut state = crate::State::new();
+        let mut next_knowledge = knowledge.clone();
+        let mut observed = BTreeMap::new();
+        for observation in snapshot.into_iter().chain(pending_observations.drain(..)) {
+            observed.insert(observation.statement.clone(), observation);
+        }
+        for observation in observed.into_values() {
+            state.record(crate::Fact::observed(observation.statement.clone()));
+            if !next_knowledge.is_observed(&observation.statement) {
+                next_knowledge
+                    .observe(observation.statement, "environment:information-gathering")
+                    .map_err(RunError::Knowledge)?;
+            }
+        }
+        *knowledge = next_knowledge;
+
+        if goal.is_satisfied_by(&state) {
+            return Ok(RunOutcome::GoalReached {
+                steps: receipts.len(),
+                receipts,
+            });
+        }
+
+        let search = crate::breadth_first_search(&state, goal, actions, limits)
+            .map_err(RunError::Search)?;
+        match search {
+            crate::SearchOutcome::Found(found) => {
+                if receipts.len() >= max_steps {
+                    return Ok(RunOutcome::StepLimitReached {
+                        steps: receipts.len(),
+                        receipts,
+                    });
+                }
+                let Some(action) = found.plan.actions.first() else {
+                    return Ok(RunOutcome::NoPlan {
+                        steps: receipts.len(),
+                        expanded_states: found.expanded_states,
+                        receipts,
+                    });
+                };
+                let receipt = execute_and_record(executor, action, knowledge)
+                    .map_err(RunError::Execution)?;
+                let succeeded = receipt.status == ExecutionStatus::Succeeded;
+                receipts.push(receipt.clone());
+                if !succeeded {
+                    return Ok(RunOutcome::ExecutionStopped {
+                        steps: receipts.len(),
+                        receipt,
+                        receipts,
+                    });
+                }
+            }
+            crate::SearchOutcome::LimitReached {
+                reason,
+                expanded_states,
+                ..
+            } => {
+                return Ok(RunOutcome::SearchLimitReached {
+                    steps: receipts.len(),
+                    reason,
+                    expanded_states,
+                    receipts,
+                });
+            }
+            crate::SearchOutcome::NoPlan { .. } => {
+                if information_rounds >= max_information_rounds {
+                    return Ok(RunOutcome::NoPlan {
+                        steps: receipts.len(),
+                        expanded_states: 0,
+                        receipts,
+                    });
+                }
+                let mut requests = BTreeMap::<String, BTreeSet<String>>::new();
+                for action in actions {
+                    for precondition in &action.preconditions {
+                        if !state.has_observed(precondition) && !queried.contains(precondition) {
+                            requests
+                                .entry(precondition.clone())
+                                .or_default()
+                                .insert(action.name.clone());
+                        }
+                    }
+                }
+                if requests.is_empty() {
+                    return Ok(RunOutcome::NoPlan {
+                        steps: receipts.len(),
+                        expanded_states: 0,
+                        receipts,
+                    });
+                }
+                let batch = requests
+                    .into_iter()
+                    .map(|(fact, names)| InformationRequest {
+                        fact,
+                        requesting_actions: names.into_iter().collect(),
+                    })
+                    .collect::<Vec<_>>();
+                queried.extend(batch.iter().map(|request| request.fact.clone()));
+                information_rounds += 1;
+                let requested = batch
+                    .iter()
+                    .map(|request| request.fact.as_str())
+                    .collect::<BTreeSet<_>>();
+                let observations = gatherer
+                    .gather(&batch)
+                    .map_err(|error| RunError::InformationGatherer(error.to_string()))?;
+                let accepted = observations
+                    .into_iter()
+                    .filter(|observation| requested.contains(observation.statement.as_str()))
+                    .collect::<Vec<_>>();
+                if accepted.is_empty() {
+                    return Ok(RunOutcome::NoPlan {
+                        steps: receipts.len(),
+                        expanded_states: 0,
+                        receipts,
+                    });
+                }
+                let mut updated = knowledge.clone();
+                for observation in &accepted {
+                    if !updated.is_observed(&observation.statement) {
+                        updated
+                            .observe(
+                                observation.statement.clone(),
+                                "information-gatherer:direct-observation",
+                            )
+                            .map_err(RunError::Knowledge)?;
+                    }
+                }
+                *knowledge = updated;
+                pending_observations = accepted;
+            }
+        }
+    }
+
+    Ok(RunOutcome::StepLimitReached {
+        steps: receipts.len(),
+        receipts,
+    })
 }
 
 /// Ledger-backed variant of the goal loop.

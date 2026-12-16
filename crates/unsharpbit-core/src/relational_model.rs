@@ -559,6 +559,51 @@ pub struct RelationalPredictionEvaluation {
     pub verdict: Option<RelationalPredictionVerdict>,
 }
 
+/// A candidate context feature found beyond a matched structural pattern.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalRefinementCandidate {
+    pub relation_type: String,
+    pub additional_count: usize,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub inconclusive: u64,
+    pub discriminates_observed_outcome: bool,
+}
+
+/// Diagnostic produced after a prospective relational prediction was wrong.
+///
+/// Candidates are descriptive context refinements, not causal explanations.
+/// They are not installed into the model automatically.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalPredictionErrorAnalysis {
+    pub action_name: String,
+    pub predicted: RelationalPredictedOutcome,
+    pub observed: RelationalAttemptOutcome,
+    pub base_pattern: RelationalPattern,
+    pub candidates: Vec<RelationalRefinementCandidate>,
+}
+
+fn additional_relation_counts(
+    state: &RelationalState,
+    base: &RelationalPattern,
+) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::<String, usize>::new();
+    for relation in &base.relations {
+        *counts.entry(relation.relation.as_str().to_owned()).or_default() += 1;
+    }
+    let mut observed = BTreeMap::<String, usize>::new();
+    for fact in state.holding_relations() {
+        *observed.entry(fact.relation.as_str().to_owned()).or_default() += 1;
+    }
+    observed
+        .into_iter()
+        .filter_map(|(name, count)| {
+            let extra = count.saturating_sub(counts.get(&name).copied().unwrap_or_default());
+            (extra > 0).then_some((name, extra))
+        })
+        .collect()
+}
+
 /// Errors from constructing or updating the relational model.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RelationalModelError {
@@ -610,6 +655,86 @@ impl RelationalTransitionModel {
             .get(action_name)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Compare a mispredicted context with historical structural supersets to
+    /// identify additional relation-count features worth validating.
+    ///
+    /// Only exact relation-type multiplicities are considered. The analysis
+    /// requires an incorrect decisive prediction and never mutates the model.
+    pub fn analyze_prediction_error(
+        &self,
+        action_name: &str,
+        current: &RelationalState,
+        assessment: &RelationalOutcomeAssessment,
+        observed: RelationalAttemptOutcome,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Option<RelationalPredictionErrorAnalysis> {
+        let predicted = assessment.prediction?;
+        let wrong = matches!(
+            (predicted, observed),
+            (RelationalPredictedOutcome::Succeeded, RelationalAttemptOutcome::Failed)
+                | (RelationalPredictedOutcome::Failed, RelationalAttemptOutcome::Succeeded)
+        );
+        if !wrong {
+            return None;
+        }
+        let base_pattern = assessment.matching_patterns.first()?.pattern.clone();
+        let current_features = additional_relation_counts(current, &base_pattern);
+        let mut evidence = BTreeMap::<(String, usize), (u64, u64, u64)>::new();
+
+        for attempt in self.attempts_for(action_name) {
+            let Some(pattern) = canonical_pattern(&attempt.before, max_entities, max_relations) else {
+                continue;
+            };
+            if !match_pattern(&attempt.before, &base_pattern, 1).is_empty()
+                && pattern.relations.len() >= base_pattern.relations.len()
+            {
+                let features = additional_relation_counts(&attempt.before, &base_pattern);
+                for (relation, count) in features {
+                    let entry = evidence.entry((relation, count)).or_default();
+                    match attempt.outcome {
+                        RelationalAttemptOutcome::Succeeded => entry.0 = entry.0.saturating_add(1),
+                        RelationalAttemptOutcome::Failed => entry.1 = entry.1.saturating_add(1),
+                        RelationalAttemptOutcome::Inconclusive => entry.2 = entry.2.saturating_add(1),
+                    }
+                }
+            }
+        }
+
+        let mut candidates = Vec::new();
+        for (relation_type, additional_count) in current_features {
+            let (succeeded, failed, inconclusive) = evidence
+                .get(&(relation_type.clone(), additional_count))
+                .copied()
+                .unwrap_or_default();
+            let discriminates_observed_outcome = match observed {
+                RelationalAttemptOutcome::Succeeded => succeeded > 0 && failed == 0,
+                RelationalAttemptOutcome::Failed => failed > 0 && succeeded == 0,
+                RelationalAttemptOutcome::Inconclusive => false,
+            };
+            candidates.push(RelationalRefinementCandidate {
+                relation_type,
+                additional_count,
+                succeeded,
+                failed,
+                inconclusive,
+                discriminates_observed_outcome,
+            });
+        }
+        candidates.sort_by(|left, right| {
+            right.discriminates_observed_outcome.cmp(&left.discriminates_observed_outcome)
+                .then_with(|| left.relation_type.cmp(&right.relation_type))
+                .then_with(|| left.additional_count.cmp(&right.additional_count))
+        });
+        Some(RelationalPredictionErrorAnalysis {
+            action_name: action_name.to_owned(),
+            predicted,
+            observed,
+            base_pattern,
+            candidates,
+        })
     }
 
     pub fn action_names(&self) -> BTreeSet<&str> {

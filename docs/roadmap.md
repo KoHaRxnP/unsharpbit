@@ -532,3 +532,11 @@ This is still an exact-context diagnostic, not a causal transition model.
 The planner does not consume these estimates yet. The next step is to validate
 predictions on subsequent held-out executions, track model revisions and
 drift, and only then allow supported predictions to participate in search.
+
+### M5 — Active information gathering (first execution-loop integration)
+
+`run_goal_with_information_gathering` now derives bounded information requests from action preconditions that are not directly observed when ordinary search finds no plan. Requests identify the missing fact and the actions that require it. An environment-specific `InformationGatherer` decides how to obtain evidence; the core does not invent probes or execute arbitrary commands.
+
+Only exact requested statements returned by the adapter are accepted as direct observations. Empty responses remain unknown and are never interpreted as negative facts. Accepted observations are ingested with explicit gatherer provenance and used for a fresh planning cycle; execution still requires a normal plan and the usual executor boundary.
+
+This is an initial information-gathering loop, not yet an autonomous experiment designer. It does not estimate information gain, compare query costs, derive negation, or guarantee that a requested fact is observable. The adapter owns the real observation mechanism and must enforce its own access and safety boundaries. Requests are currently derived from missing preconditions across the supplied action set, so prioritization and relevance ranking remain future work.

@@ -251,14 +251,22 @@ fn collect_feature_subsets(
     let last_start = features.len().saturating_sub(remaining);
     for index in start..=last_start {
         indexes.push(index);
-        collect_feature_subsets(features, index + 1, remaining - 1, indexes, output, limit);
+        collect_feature_subsets(
+            features,
+            index + 1,
+            remaining - 1,
+            indexes,
+            output,
+            remaining_budget,
+        );
         indexes.pop();
-        if output.len() >= limit {
+        if *remaining_budget == 0 {
             return;
         }
     }
 }
 
+impl FeatureContextExperienceModel {
     /// Match a less-specific feature pattern against bounded stored contexts.
     /// Omitted dimensions are marginalized explicitly and checked for
     /// heterogeneity rather than assumed irrelevant.

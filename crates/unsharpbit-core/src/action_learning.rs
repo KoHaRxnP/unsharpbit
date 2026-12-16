@@ -210,7 +210,7 @@ pub enum ActionLearningError {
 /// No generalization is performed between different contexts. The learner
 /// does not infer negative effects from absence, and it does not establish
 /// that an action caused a newly observed fact.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActionModelLearner {
     contexts: BTreeMap<(String, Vec<String>), ActionContextModel>,
     prediction_evaluations: Vec<PredictionEvaluation>,

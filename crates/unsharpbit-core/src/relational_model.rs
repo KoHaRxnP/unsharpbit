@@ -2048,7 +2048,9 @@ mod tests {
             ("worker-c", "cache-c", RelationalAttemptOutcome::Succeeded, true),
         ] {
             let mut before = RelationalState::new();
-            before.observe(observation(subject, "uses", object, RelationTruth::Holds)).unwrap();
+            let context_relation = if subject == "worker-c" { "contains" } else { "uses" };
+            before.observe(observation(subject, context_relation, object, RelationTruth::Holds)).unwrap();
+            before.observe(observation(subject, "ready", object, RelationTruth::Holds)).unwrap();
             let mut after = before.clone();
             if changed {
                 after.observe(observation(subject, "ready", object, RelationTruth::DoesNotHold)).unwrap();

@@ -1322,7 +1322,10 @@ mod tests {
         assert_eq!(selected[0].fact, "cheap-near");
         assert_eq!(selected[1].fact, "cheap-far");
         assert_eq!(
-            selected.iter().map(|request| request.estimated_cost).sum::<u64>(),
+            selected
+                .iter()
+                .map(|request| request.estimated_cost)
+                .sum::<u64>(),
             3
         );
     }

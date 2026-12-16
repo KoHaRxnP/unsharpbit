@@ -52,6 +52,86 @@ pub trait SnapshotProvider {
     fn snapshot(&self) -> Result<Vec<ExecutionObservation>, Self::Error>;
 }
 
+
+/// Adapter that supplies typed relational snapshots for prospective structural learning.
+pub trait RelationalSnapshotProvider {
+    type Error;
+    fn relational_snapshot(&self) -> Result<crate::relational_model::RelationalState, Self::Error>;
+}
+
+#[derive(Debug)]
+pub enum RelationalExecutionError<ExecutionError, SnapshotError> {
+    BeforeSnapshot(SnapshotError),
+    Execution(ExecutionError),
+    AfterSnapshot {
+        report: ExecutionReport,
+        source: SnapshotError,
+    },
+    Learning(crate::relational_model::RelationalModelError),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalExecutionResult {
+    pub report: ExecutionReport,
+    pub assessment: crate::relational_model::RelationalOutcomeAssessment,
+    pub verdict: Option<crate::relational_model::RelationalPredictionVerdict>,
+}
+
+/// Execute one action with a frozen relational prediction, then evaluate it
+/// against a fresh typed snapshot before adding the attempt to the model.
+/// This is advisory learning only: it never bypasses the executor or verifier.
+pub fn execute_with_relational_learning<E, S>(
+    executor: &mut E,
+    snapshots: &S,
+    action: &Action,
+    model: &mut crate::relational_model::RelationalTransitionModel,
+    minimum_decisive_attempts: u64,
+    max_entities: usize,
+    max_relations: usize,
+) -> Result<RelationalExecutionResult, RelationalExecutionError<E::Error, S::Error>>
+where
+    E: Executor,
+    S: RelationalSnapshotProvider,
+{
+    use crate::relational_model::RelationalAttemptOutcome;
+
+    let before = snapshots
+        .relational_snapshot()
+        .map_err(RelationalExecutionError::BeforeSnapshot)?;
+    let assessment = model.assess_outcome(
+        &action.name,
+        &before,
+        minimum_decisive_attempts,
+        max_entities,
+        max_relations,
+    );
+    let report = executor
+        .execute(action)
+        .map_err(RelationalExecutionError::Execution)?;
+    let after = snapshots
+        .relational_snapshot()
+        .map_err(|source| RelationalExecutionError::AfterSnapshot {
+            report: report.clone(),
+            source,
+        })?;
+    let observed = match report.status {
+        ExecutionStatus::Succeeded => RelationalAttemptOutcome::Succeeded,
+        ExecutionStatus::Failed => RelationalAttemptOutcome::Failed,
+        ExecutionStatus::TimedOut | ExecutionStatus::PartiallyCompleted => {
+            RelationalAttemptOutcome::Inconclusive
+        }
+    };
+    let verdict = model.evaluate_prediction(&action.name, &assessment, observed);
+    model
+        .record_attempt(&action.name, before, after, observed)
+        .map_err(RelationalExecutionError::Learning)?;
+    Ok(RelationalExecutionResult {
+        report,
+        assessment,
+        verdict,
+    })
+}
+
 /// A missing action precondition that may be worth actively observing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InformationRequest {

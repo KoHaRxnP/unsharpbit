@@ -661,7 +661,7 @@ mod tests {
     #[test]
     fn prediction_drift_does_not_pool_different_contexts() {
         let mut learner = ActionModelLearner::new();
-        for _ in 0..3 {
+        for _ in 0..8 {
             learner.record_prediction_evaluation(PredictionEvaluation {
                 action_name: "compile".to_owned(),
                 context: vec!["other".to_owned()],

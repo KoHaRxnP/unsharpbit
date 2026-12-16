@@ -651,6 +651,25 @@ Matching is deterministic and caller-budgeted. Negative and unknown relations
 do not satisfy positive pattern constraints. Variables are not implicitly
 distinct, and the current matcher is a positive conjunctive graph-pattern
 matcher rather than a full graph-isomorphism, ontology, or semantic inference
-engine. Patterns are currently caller-defined; automatic concept induction,
+engine. The model now also provides bounded automatic context-pattern induction.
+`canonical_pattern` computes a deterministic canonical labeling for the
+positive relational graph in a pre-action snapshot, allowing isomorphic
+structures with different concrete entity IDs to share one pattern.
+`RelationalTransitionModel::discover_context_patterns` groups attempts by
+that induced structure while retaining succeeded, failed, and inconclusive
+counts separately. It requires caller-specified support and entity/relation
+budgets; canonicalization has a hard seven-entity ceiling to bound factorial
+search.
+
+This is exact graph-structure reuse, not semantic concept learning or common
+subgraph discovery. It uses only explicitly holding relations; negative and
+unknown relations are not part of the induced pattern. A shared pattern is
+evidence that the same observed structure recurred, not proof that structure
+caused the action outcome. It is not yet used to predict outcomes, order
+actions, or alter planning. Those integrations require prospective validation
+on later attempts and explicit abstention when structure or evidence is
+insufficient.
+
+Patterns are currently caller-defined; automatic concept induction,
 pattern scoring, confidence estimation, and planner integration remain future
 work.

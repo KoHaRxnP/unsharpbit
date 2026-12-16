@@ -636,3 +636,21 @@ relations, generalize across entities or contexts, or influence planning.
 This is a concrete relational representation foundation; the next step is to
 connect it to task-relevant state projections and repository entities without
 collapsing unknown information into falsehood.
+
+
+### Relational structural pattern matching
+
+The relational model now supports bounded structural matching across entity
+populations. A caller can define a conjunction of directed relation constraints
+using named variables and fixed entity constants, then match it against the
+explicitly holding relations in a partial snapshot. Repeated variables enforce
+identity across constraints, so a multi-edge structure can be matched even
+when the concrete entity IDs differ from the example used to define it.
+
+Matching is deterministic and caller-budgeted. Negative and unknown relations
+do not satisfy positive pattern constraints. Variables are not implicitly
+distinct, and the current matcher is a positive conjunctive graph-pattern
+matcher rather than a full graph-isomorphism, ontology, or semantic inference
+engine. Patterns are currently caller-defined; automatic concept induction,
+pattern scoring, confidence estimation, and planner integration remain future
+work.

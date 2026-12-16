@@ -132,6 +132,9 @@ pub enum PredictionOutcome {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EffectPredictionResult {
     pub fact: String,
+    pub predicted_rate: f64,
+    pub lower_95: f64,
+    pub upper_95: f64,
     pub outcome: PredictionOutcome,
 }
 
@@ -158,6 +161,9 @@ impl ActionPrediction {
             .iter()
             .map(|estimate| EffectPredictionResult {
                 fact: estimate.fact.clone(),
+                predicted_rate: estimate.rate,
+                lower_95: estimate.lower_95,
+                upper_95: estimate.upper_95,
                 outcome: if !estimate.supported {
                     PredictionOutcome::Abstained
                 } else if after.contains(&estimate.fact) {
@@ -172,6 +178,21 @@ impl ActionPrediction {
             context: self.context.clone(),
             results,
         }
+    }
+}
+
+/// Prospective performance counts for one action/fact/exact-context key.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PredictionPerformance {
+    pub observed: u64,
+    pub not_observed: u64,
+    pub abstained: u64,
+}
+
+impl PredictionPerformance {
+    pub fn decisive(&self) -> u64 { self.observed + self.not_observed }
+    pub fn observed_rate(&self) -> Option<(u64, u64)> {
+        (self.decisive() > 0).then_some((self.observed, self.decisive()))
     }
 }
 
@@ -191,6 +212,7 @@ pub enum ActionLearningError {
 pub struct ActionModelLearner {
     contexts: BTreeMap<(String, Vec<String>), ActionContextModel>,
     prediction_evaluations: Vec<PredictionEvaluation>,
+    prediction_performance: BTreeMap<(String, Vec<String>, String), PredictionPerformance>,
 }
 
 impl ActionModelLearner {
@@ -310,12 +332,28 @@ impl ActionModelLearner {
 
     /// Retain the result of a prediction made before an execution attempt.
     pub fn record_prediction_evaluation(&mut self, evaluation: PredictionEvaluation) {
+        for result in &evaluation.results {
+            let key = (evaluation.action_name.clone(), evaluation.context.clone(), result.fact.clone());
+            let counts = self.prediction_performance.entry(key).or_default();
+            let counter = match result.outcome {
+                PredictionOutcome::Observed => &mut counts.observed,
+                PredictionOutcome::NotObserved => &mut counts.not_observed,
+                PredictionOutcome::Abstained => &mut counts.abstained,
+            };
+            *counter = counter.saturating_add(1);
+        }
         self.prediction_evaluations.push(evaluation);
     }
 
     /// Read prediction evaluations in the order they were recorded.
     pub fn prediction_evaluations(&self) -> &[PredictionEvaluation] {
         &self.prediction_evaluations
+    }
+
+    /// Return prospective performance for an exact action/context/fact key.
+    pub fn prediction_performance(&self, action_name: &str, context: impl IntoIterator<Item = String>, fact: &str) -> Option<&PredictionPerformance> {
+        let context: Vec<String> = context.into_iter().filter(|value| !value.trim().is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
+        self.prediction_performance.get(&(action_name.to_owned(), context, fact.to_owned()))
     }
 
     /// Return all learned contexts for an action in deterministic order.

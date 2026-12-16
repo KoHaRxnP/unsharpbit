@@ -213,7 +213,20 @@ pub fn select_information_requests(
         request.estimated_cost = request.estimated_cost.max(1);
     }
     candidates.sort_by(compare_information_request_value);
+    select_information_requests_in_order(candidates, max_cost, max_requests)
+}
 
+/// Apply the cost and count budgets without changing the caller's ranking.
+/// This is used when a learning model has already supplied an evidence-based
+/// order that must not be overwritten by the structural utility heuristic.
+pub fn select_information_requests_in_order(
+    mut candidates: Vec<InformationRequest>,
+    max_cost: u64,
+    max_requests: usize,
+) -> Vec<InformationRequest> {
+    for request in &mut candidates {
+        request.estimated_cost = request.estimated_cost.max(1);
+    }
     let mut selected = Vec::new();
     let mut spent = 0u64;
     for request in candidates {
@@ -1034,7 +1047,7 @@ where
                 if let Some(model) = experience.as_deref() {
                     model.order_requests(&mut ranked);
                 }
-                let selected = select_information_requests(
+                let selected = select_information_requests_in_order(
                     ranked,
                     options.max_information_cost_per_round,
                     options.max_information_requests_per_round,

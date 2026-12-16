@@ -531,6 +531,29 @@ pub fn assess_relational_outcome(
     }
 }
 
+/// Result of checking a frozen, pre-execution prediction against an observed outcome.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RelationalPredictionVerdict { Correct, Incorrect }
+
+/// Aggregate prospective prediction results. Abstentions are tracked separately.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RelationalPredictionPerformance {
+    pub correct: u64,
+    pub incorrect: u64,
+    pub abstained: u64,
+}
+impl RelationalPredictionPerformance {
+    pub fn decisive(&self) -> u64 { self.correct.saturating_add(self.incorrect) }
+}
+
+/// Immutable evaluation tied to a prediction made before execution.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalPredictionEvaluation {
+    pub predicted: Option<RelationalPredictedOutcome>,
+    pub observed: RelationalAttemptOutcome,
+    pub verdict: Option<RelationalPredictionVerdict>,
+}
+
 /// Errors from constructing or updating the relational model.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RelationalModelError {
@@ -545,6 +568,8 @@ pub enum RelationalModelError {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelationalTransitionModel {
     attempts: BTreeMap<String, Vec<RelationalAttempt>>,
+    prediction_evaluations: BTreeMap<String, Vec<RelationalPredictionEvaluation>>,
+    prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
 }
 
 impl RelationalTransitionModel {
@@ -647,6 +672,42 @@ impl RelationalTransitionModel {
             max_entities,
             max_relations,
         )
+    }
+
+    /// Score a prediction captured before execution, after the observed outcome is known.
+    /// Record the new attempt separately and only after this evaluation.
+    pub fn evaluate_prediction(
+        &mut self,
+        action_name: &str,
+        assessment: &RelationalOutcomeAssessment,
+        observed: RelationalAttemptOutcome,
+    ) -> Option<RelationalPredictionVerdict> {
+        let predicted = assessment.prediction;
+        let verdict = match (predicted, observed) {
+            (Some(RelationalPredictedOutcome::Succeeded), RelationalAttemptOutcome::Succeeded)
+            | (Some(RelationalPredictedOutcome::Failed), RelationalAttemptOutcome::Failed) => Some(RelationalPredictionVerdict::Correct),
+            (Some(_), RelationalAttemptOutcome::Succeeded)
+            | (Some(_), RelationalAttemptOutcome::Failed) => Some(RelationalPredictionVerdict::Incorrect),
+            (_, RelationalAttemptOutcome::Inconclusive) | (None, _) => None,
+        };
+        self.prediction_evaluations.entry(action_name.to_owned()).or_default().push(
+            RelationalPredictionEvaluation { predicted, observed, verdict }
+        );
+        let performance = self.prediction_performance.entry(action_name.to_owned()).or_default();
+        match verdict {
+            Some(RelationalPredictionVerdict::Correct) => performance.correct = performance.correct.saturating_add(1),
+            Some(RelationalPredictionVerdict::Incorrect) => performance.incorrect = performance.incorrect.saturating_add(1),
+            None => performance.abstained = performance.abstained.saturating_add(1),
+        }
+        verdict
+    }
+
+    pub fn prediction_evaluations_for(&self, action_name: &str) -> &[RelationalPredictionEvaluation] {
+        self.prediction_evaluations.get(action_name).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn prediction_performance_for(&self, action_name: &str) -> RelationalPredictionPerformance {
+        self.prediction_performance.get(action_name).copied().unwrap_or_default()
     }
 
     pub fn attempt_count(&self) -> usize {
@@ -1082,6 +1143,37 @@ mod tests {
             RelationalPredictionStatus::NoMatchingPattern
         );
         assert_eq!(assessment.prediction, None);
+    }
+
+    #[test]
+    fn prospective_relational_prediction_is_evaluated_before_new_attempt_learning() {
+        let mut model = RelationalTransitionModel::new();
+        for (service, db) in [("api-a", "db-a"), ("api-b", "db-b")] {
+            let mut before = RelationalState::new();
+            before.observe(observation(service, "uses", db, RelationTruth::Holds)).unwrap();
+            model.record_attempt("deploy", before, RelationalState::new(), RelationalAttemptOutcome::Succeeded).unwrap();
+        }
+        let mut current = RelationalState::new();
+        current.observe(observation("api-new", "uses", "db-new", RelationTruth::Holds)).unwrap();
+        let frozen = model.assess_outcome("deploy", &current, 2, 7, 8);
+        assert_eq!(frozen.prediction, Some(RelationalPredictedOutcome::Succeeded));
+        assert_eq!(model.evaluate_prediction("deploy", &frozen, RelationalAttemptOutcome::Failed), Some(RelationalPredictionVerdict::Incorrect));
+        let performance = model.prediction_performance_for("deploy");
+        assert_eq!((performance.correct, performance.incorrect, performance.abstained), (0, 1, 0));
+        assert_eq!(model.prediction_evaluations_for("deploy").len(), 1);
+        model.record_attempt("deploy", current, RelationalState::new(), RelationalAttemptOutcome::Failed).unwrap();
+        assert_eq!(model.attempt_count(), 3);
+    }
+
+    #[test]
+    fn abstentions_and_inconclusive_outcomes_are_not_counted_as_prediction_errors() {
+        let mut model = RelationalTransitionModel::new();
+        let abstained = RelationalOutcomeAssessment { status: RelationalPredictionStatus::NoMatchingPattern, prediction: None, matching_patterns: Vec::new(), decisive_attempts: 0 };
+        model.evaluate_prediction("act", &abstained, RelationalAttemptOutcome::Succeeded);
+        let predicted = RelationalOutcomeAssessment { status: RelationalPredictionStatus::Predicted, prediction: Some(RelationalPredictedOutcome::Succeeded), matching_patterns: Vec::new(), decisive_attempts: 3 };
+        model.evaluate_prediction("act", &predicted, RelationalAttemptOutcome::Inconclusive);
+        let performance = model.prediction_performance_for("act");
+        assert_eq!((performance.correct, performance.incorrect, performance.abstained), (0, 0, 2));
     }
 
     #[test]

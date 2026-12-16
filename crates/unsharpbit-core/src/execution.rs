@@ -659,7 +659,6 @@ where
     unreachable!("the bounded loop returns at the step limit")
 }
 
-
 /// Goal-directed execution with bounded active information gathering.
 ///
 /// When ordinary search finds no plan, missing action preconditions become
@@ -690,7 +689,9 @@ where
     let mut pending_observations = Vec::new();
     let mut information_rounds = 0usize;
     let mut cycles = 0usize;
-    let cycle_limit = max_steps.saturating_add(max_information_rounds).saturating_add(1);
+    let cycle_limit = max_steps
+        .saturating_add(max_information_rounds)
+        .saturating_add(1);
 
     while cycles < cycle_limit {
         cycles += 1;
@@ -718,8 +719,8 @@ where
             });
         }
 
-        let search = crate::breadth_first_search(&state, goal, actions, limits)
-            .map_err(RunError::Search)?;
+        let search =
+            crate::breadth_first_search(&state, goal, actions, limits).map_err(RunError::Search)?;
         match search {
             crate::SearchOutcome::Found(found) => {
                 if receipts.len() >= max_steps {
@@ -735,8 +736,8 @@ where
                         receipts,
                     });
                 };
-                let receipt = execute_and_record(executor, action, knowledge)
-                    .map_err(RunError::Execution)?;
+                let receipt =
+                    execute_and_record(executor, action, knowledge).map_err(RunError::Execution)?;
                 let succeeded = receipt.status == ExecutionStatus::Succeeded;
                 receipts.push(receipt.clone());
                 if !succeeded {

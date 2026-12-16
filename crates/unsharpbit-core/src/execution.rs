@@ -162,7 +162,7 @@ pub fn run_goal_with_relational_learning<E, R>(
     minimum_decisive_attempts: u64,
     max_entities: usize,
     max_relations: usize,
-) -> Result<RunOutcome, RelationalGoalRunError<E::Error, <E as SnapshotProvider>::Error, R::Error>>
+) -> Result<RunOutcome, RelationalGoalRunError<<E as Executor>::Error, <E as SnapshotProvider>::Error, R::Error>>
 where
     E: Executor + SnapshotProvider,
     R: RelationalSnapshotProvider,

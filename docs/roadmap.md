@@ -923,4 +923,6 @@ an entity omitted from a later partial snapshot remains in history; omission is
 not negative evidence. Entities are discoverable here only when they occur as
 an endpoint of a known relation, so isolated entities and intrinsic attributes
 still require a richer observation schema. This is historical evidence, not
-yet a learned causal or predictive world model.
+yet a learned causal or predictive world model. The next layer must introduce
+explicit typed attributes and source-scoped identity guarantees before it can
+reason about entity properties that are not represented by relations.

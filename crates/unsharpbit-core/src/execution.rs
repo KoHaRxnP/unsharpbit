@@ -1515,6 +1515,13 @@ mod tests {
                 .establishment_rate(),
             Some((2, 2))
         );
+        assert_eq!(
+            experience
+                .experience_for("permission granted")
+                .unwrap()
+                .planning_enablement_rate(),
+            Some((1, 1))
+        );
     }
 
     #[test]

@@ -502,13 +502,26 @@ mod tests {
     #[test]
     fn prospective_performance_interval_excludes_abstentions_and_exposes_uncertainty() {
         let mut learner = ActionModelLearner::new();
-        for outcome in [PredictionOutcome::Observed, PredictionOutcome::Abstained, PredictionOutcome::Observed] {
+        for outcome in [
+            PredictionOutcome::Observed,
+            PredictionOutcome::Abstained,
+            PredictionOutcome::Observed,
+        ] {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.7, lower_95: 0.2, upper_95: 0.9, outcome }],
+                action_name: "compile".to_owned(),
+                context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.7,
+                    lower_95: 0.2,
+                    upper_95: 0.9,
+                    outcome,
+                }],
             });
         }
-        let performance = learner.prediction_performance("compile", vec!["source".to_owned()], "artifact").unwrap();
+        let performance = learner
+            .prediction_performance("compile", vec!["source".to_owned()], "artifact")
+            .unwrap();
         let (lower, upper) = performance.observed_rate_interval_95().unwrap();
         assert_eq!(performance.observed_rate(), Some((2, 2)));
         assert!(lower < 1.0);
@@ -517,7 +530,11 @@ mod tests {
 
     #[test]
     fn prospective_performance_interval_is_unavailable_without_decisive_predictions() {
-        let performance = PredictionPerformance { observed: 0, not_observed: 0, abstained: 3 };
+        let performance = PredictionPerformance {
+            observed: 0,
+            not_observed: 0,
+            abstained: 3,
+        };
         assert_eq!(performance.observed_rate_interval_95(), None);
     }
 

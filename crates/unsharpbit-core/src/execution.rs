@@ -149,6 +149,19 @@ pub enum RelationalGoalRunError<ExecutionError, SnapshotError, RelationalError> 
     Learning(crate::relational_model::RelationalModelError),
 }
 
+/// Configuration for goal-directed relational learning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RelationalGoalRunOptions {
+    pub limits: crate::SearchLimits,
+    pub max_steps: usize,
+    pub minimum_decisive_attempts: u64,
+    pub max_entities: usize,
+    pub max_relations: usize,
+}
+
+pub type RelationalGoalRunResult<ExecutionError, SnapshotError, RelationalError> =
+    Result<RunOutcome, RelationalGoalRunError<ExecutionError, SnapshotError, RelationalError>>;
+
 /// Goal-directed execution loop with prospective relational learning.
 ///
 /// Each iteration plans from a fresh environment snapshot. The relational
@@ -160,16 +173,13 @@ pub fn run_goal_with_relational_learning<E, R>(
     relational_snapshots: &R,
     goal: &crate::Goal,
     actions: &[Action],
-    limits: crate::SearchLimits,
-    max_steps: usize,
     knowledge: &mut KnowledgeBase,
     model: &mut crate::relational_model::RelationalTransitionModel,
-    minimum_decisive_attempts: u64,
-    max_entities: usize,
-    max_relations: usize,
-) -> Result<
-    RunOutcome,
-    RelationalGoalRunError<<E as Executor>::Error, <E as SnapshotProvider>::Error, R::Error>,
+    options: RelationalGoalRunOptions,
+) -> RelationalGoalRunResult<
+    <E as Executor>::Error,
+    <E as SnapshotProvider>::Error,
+    R::Error,
 >
 where
     E: Executor + SnapshotProvider,
@@ -178,7 +188,7 @@ where
     use crate::relational_model::RelationalAttemptOutcome;
     let mut receipts = Vec::new();
 
-    for step in 0..=max_steps {
+    for step in 0..=options.max_steps {
         let before = executor
             .snapshot()
             .map_err(RelationalGoalRunError::EnvironmentSnapshot)?;
@@ -206,7 +216,7 @@ where
                 receipts,
             });
         }
-        let search = crate::breadth_first_search(&state, goal, actions, limits)
+        let search = crate::breadth_first_search(&state, goal, actions, options.limits)
             .map_err(RelationalGoalRunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
@@ -244,9 +254,9 @@ where
         let assessment = model.assess_outcome(
             &action.name,
             &relational_before,
-            minimum_decisive_attempts,
-            max_entities,
-            max_relations,
+            options.minimum_decisive_attempts,
+            options.max_entities,
+            options.max_relations,
         );
         let report = executor
             .execute(action)

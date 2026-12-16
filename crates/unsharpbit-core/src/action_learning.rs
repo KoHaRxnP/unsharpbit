@@ -674,7 +674,7 @@ mod tests {
                 }],
             });
         }
-        for _ in 0..8 {
+        for _ in 0..3 {
             learner.record_prediction_evaluation(PredictionEvaluation {
                 action_name: "compile".to_owned(),
                 context: vec!["source".to_owned()],

@@ -1153,6 +1153,45 @@ mod tests {
     }
 
     #[test]
+    fn information_requests_prioritize_goal_proximity_then_action_support() {
+        let state = crate::State::new();
+        let actions = [
+            Action::new(
+                "prepare",
+                ["source exists"],
+                [crate::Fact::inferred("ready")],
+            ),
+            Action::new(
+                "finish",
+                ["ready", "permission"],
+                [crate::Fact::inferred("goal")],
+            ),
+            Action::new(
+                "alternate finish",
+                ["ready", "alternate permission"],
+                [crate::Fact::inferred("goal")],
+            ),
+        ];
+
+        let requests = derive_information_requests(
+            &state,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            &BTreeSet::new(),
+        );
+
+        assert_eq!(requests[0].fact, "goal");
+        assert_eq!(requests[0].goal_distance, 0);
+        assert_eq!(requests[1].fact, "ready");
+        assert_eq!(requests[1].goal_distance, 1);
+        assert_eq!(requests[1].supporting_action_count, 2);
+        assert_eq!(requests[2].goal_distance, 1);
+        assert_eq!(requests[3].goal_distance, 1);
+        assert_eq!(requests[4].fact, "source exists");
+        assert_eq!(requests[4].goal_distance, 2);
+    }
+
+    #[test]
     fn information_requests_skip_facts_already_queried() {
         let state = crate::State::new();
         let actions = [Action::new(

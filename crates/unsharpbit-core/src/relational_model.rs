@@ -867,7 +867,7 @@ impl RelationalTransitionModel {
             .iter()
             .filter_map(|attempt| {
                 let matches = match_pattern(&attempt.before, &pattern, 2);
-                (matches.len() == 1).then(|| (attempt, &matches[0].bindings))
+                (matches.len() == 1).then(|| (attempt, matches[0].bindings.clone()))
             })
             .collect();
         let mut evidence = BTreeMap::new();
@@ -2161,7 +2161,7 @@ mod tests {
             before
                 .observe(observation(subject, "ready", object, RelationTruth::Holds))
                 .unwrap();
-            let mut after = if changed {
+            let after = if changed {
                 let mut after = RelationalState::new();
                 after
                     .observe(observation(

@@ -665,10 +665,19 @@ This is exact graph-structure reuse, not semantic concept learning or common
 subgraph discovery. It uses only explicitly holding relations; negative and
 unknown relations are not part of the induced pattern. A shared pattern is
 evidence that the same observed structure recurred, not proof that structure
-caused the action outcome. It is not yet used to predict outcomes, order
-actions, or alter planning. Those integrations require prospective validation
-on later attempts and explicit abstention when structure or evidence is
-insufficient.
+caused the action outcome. A read-only prospective assessment API now compares a new pre-action state
+against induced patterns and reports prior outcome evidence. It prefers the
+most specific matching pattern, requires a caller-selected minimum number of
+decisive attempts, and abstains for no match, insufficient support, tied
+success/failure counts, or equally specific competing patterns. Success and
+failure counts remain visible; inconclusive attempts do not enter the decisive
+majority. The caller must obtain this assessment before executing the action
+and record the new attempt only after observing its outcome.
+
+This is a simple empirical majority heuristic, not a calibrated probability,
+causal explanation, or guarantee of transfer. It does not yet change action
+ordering or planning. Prospective evaluation and drift-aware validation are
+still required before using these assessments to control execution.
 
 The matching API still accepts caller-defined patterns; automatic semantic concept induction,
 pattern scoring, confidence estimation, and planner integration remain future

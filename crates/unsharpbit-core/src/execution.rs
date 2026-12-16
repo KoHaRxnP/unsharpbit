@@ -1850,7 +1850,6 @@ mod tests {
         assert_eq!(snapshots.calls.get(), 3);
     }
 
-
     struct InformationWorld {
         facts: BTreeSet<String>,
     }

@@ -190,6 +190,7 @@ pub enum ActionLearningError {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ActionModelLearner {
     contexts: BTreeMap<(String, Vec<String>), ActionContextModel>,
+    prediction_evaluations: Vec<PredictionEvaluation>,
 }
 
 impl ActionModelLearner {
@@ -305,6 +306,16 @@ impl ActionModelLearner {
             minimum_attempts,
             effects: model.effect_estimates(minimum_attempts),
         })
+    }
+
+    /// Retain the result of a prediction made before an execution attempt.
+    pub fn record_prediction_evaluation(&mut self, evaluation: PredictionEvaluation) {
+        self.prediction_evaluations.push(evaluation);
+    }
+
+    /// Read prediction evaluations in the order they were recorded.
+    pub fn prediction_evaluations(&self) -> &[PredictionEvaluation] {
+        &self.prediction_evaluations
     }
 
     /// Return all learned contexts for an action in deterministic order.

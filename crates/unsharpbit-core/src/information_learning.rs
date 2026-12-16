@@ -166,11 +166,27 @@ impl InformationGatheringExperience {
                 (None, Some(_)) => std::cmp::Ordering::Less,
                 (Some(_), None) => std::cmp::Ordering::Greater,
                 (Some(left_history), Some(right_history)) => {
-                    (u128::from(right_history.established) * u128::from(left_history.attempts))
-                        .cmp(
-                            &(u128::from(left_history.established)
-                                * u128::from(right_history.attempts)),
-                        )
+                    let planning_order = match (
+                        left_history.planning_enablement_rate(),
+                        right_history.planning_enablement_rate(),
+                    ) {
+                        (None, Some(_)) => std::cmp::Ordering::Less,
+                        (Some(_), None) => std::cmp::Ordering::Greater,
+                        (Some((left_successes, left_total)), Some((right_successes, right_total))) => {
+                            (u128::from(right_successes) * u128::from(left_total))
+                                .cmp(&(u128::from(left_successes) * u128::from(right_total)))
+                        }
+                        (None, None) => std::cmp::Ordering::Equal,
+                    };
+                    planning_order
+                        .then_with(|| {
+                            (u128::from(right_history.established)
+                                * u128::from(left_history.attempts))
+                                .cmp(
+                                    &(u128::from(left_history.established)
+                                        * u128::from(right_history.attempts)),
+                                )
+                        })
                         .then_with(|| left.goal_distance.cmp(&right.goal_distance))
                         .then_with(|| {
                             right
@@ -281,6 +297,30 @@ mod tests {
         let mut requests = [request("rare"), request("often")];
         experience.order_requests(&mut requests);
         assert_eq!(requests[0].fact, "often");
+    }
+
+    #[test]
+    fn planner_impact_is_recorded_separately_from_observability() {
+        let mut experience = InformationGatheringExperience::new();
+        let requests = [request("permission"), request("noise")];
+        let observations = [ExecutionObservation {
+            statement: "permission".into(),
+        }];
+        experience
+            .record_round_with_planning_impact(
+                &requests,
+                &observations,
+                &BTreeSet::from(["permission".to_owned()]),
+            )
+            .unwrap();
+
+        let permission = experience.experience_for("permission").unwrap();
+        assert_eq!(permission.establishment_rate(), Some((1, 1)));
+        assert_eq!(permission.planning_enablement_rate(), Some((1, 1)));
+
+        let noise = experience.experience_for("noise").unwrap();
+        assert_eq!(noise.establishment_rate(), Some((0, 1)));
+        assert_eq!(noise.planning_enablement_rate(), Some((0, 1)));
     }
 
     #[test]

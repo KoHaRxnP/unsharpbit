@@ -148,10 +148,7 @@ impl ActionPrediction {
     ///
     /// The prediction is immutable and contains no information from the
     /// post-action snapshot. Unsupported effects are reported as abstentions.
-    pub fn evaluate(
-        &self,
-        after: impl IntoIterator<Item = String>,
-    ) -> PredictionEvaluation {
+    pub fn evaluate(&self, after: impl IntoIterator<Item = String>) -> PredictionEvaluation {
         let after: BTreeSet<String> = after
             .into_iter()
             .filter(|fact| !fact.trim().is_empty())
@@ -299,7 +296,9 @@ impl ActionModelLearner {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let model = self.contexts.get(&(action_name.to_owned(), context.clone()))?;
+        let model = self
+            .contexts
+            .get(&(action_name.to_owned(), context.clone()))?;
         Some(ActionPrediction {
             action_name: action_name.to_owned(),
             context,
@@ -426,7 +425,6 @@ mod tests {
         assert_eq!(estimate.upper_95, 1.0);
     }
 
-
     #[test]
     fn prediction_is_frozen_before_execution_and_evaluated_against_later_snapshot() {
         let mut learner = ActionModelLearner::new();
@@ -441,9 +439,7 @@ mod tests {
                 .unwrap();
         }
 
-        let prediction = learner
-            .predict("compile", facts(&["source"]), 4)
-            .unwrap();
+        let prediction = learner.predict("compile", facts(&["source"]), 4).unwrap();
         assert_eq!(prediction.effects.len(), 1);
         assert!(prediction.effects[0].supported);
 
@@ -473,9 +469,7 @@ mod tests {
                 ExecutionStatus::Succeeded,
             )
             .unwrap();
-        let prediction = learner
-            .predict("compile", facts(&["source"]), 3)
-            .unwrap();
+        let prediction = learner.predict("compile", facts(&["source"]), 3).unwrap();
         let evaluation = prediction.evaluate(facts(&["source"]));
         assert_eq!(evaluation.results[0].outcome, PredictionOutcome::Abstained);
     }
@@ -483,9 +477,7 @@ mod tests {
     #[test]
     fn prediction_for_unknown_exact_context_is_unavailable() {
         let learner = ActionModelLearner::new();
-        assert!(learner
-            .predict("compile", facts(&["unseen"]), 1)
-            .is_none());
+        assert!(learner.predict("compile", facts(&["unseen"]), 1).is_none());
     }
 
     #[test]

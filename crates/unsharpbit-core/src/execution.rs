@@ -139,6 +139,7 @@ pub enum RelationalGoalRunError<ExecutionError, SnapshotError, RelationalError> 
     RelationalSnapshot(RelationalError),
     Execution(ExecutionError),
     PostExecutionSnapshot { source: SnapshotError },
+    PostRelationalSnapshot { report: ExecutionReport, source: RelationalError },
     Knowledge(KnowledgeError),
     Learning(crate::relational_model::RelationalModelError),
 }
@@ -161,7 +162,7 @@ pub fn run_goal_with_relational_learning<E, R>(
     minimum_decisive_attempts: u64,
     max_entities: usize,
     max_relations: usize,
-) -> Result<RunOutcome, RelationalGoalRunError<E::Error, E::Error, R::Error>>
+) -> Result<RunOutcome, RelationalGoalRunError<E::Error, <E as SnapshotProvider>::Error, R::Error>>
 where
     E: Executor + SnapshotProvider,
     R: RelationalSnapshotProvider,
@@ -217,12 +218,10 @@ where
             execution_id: None,
             ledger_revision: None,
         };
-        let after = executor.snapshot().map_err(|source| {
-            let _ = &report;
-            RelationalGoalRunError::PostExecutionSnapshot { source }
+        let after = executor.snapshot().map_err(RelationalGoalRunError::PostExecutionSnapshot)?;
+        let relational_after = relational_snapshots.relational_snapshot().map_err(|source| {
+            RelationalGoalRunError::PostRelationalSnapshot { report: report.clone(), source }
         })?;
-        let relational_after = relational_snapshots.relational_snapshot()
-            .map_err(RelationalGoalRunError::RelationalSnapshot)?;
         let (revision, _) = ingest_observations(
             &report.observations,
             &format!("execution:{}", action.name),

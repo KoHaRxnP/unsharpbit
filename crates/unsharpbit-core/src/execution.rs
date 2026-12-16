@@ -206,7 +206,7 @@ where
                 receipts,
             });
         }
-        if step == max_steps {
+        if step == options.max_steps {
             return Ok(RunOutcome::StepLimitReached {
                 steps: receipts.len(),
                 receipts,

@@ -662,21 +662,37 @@ mod tests {
     fn prediction_drift_reports_no_clear_change_when_windows_overlap() {
         let mut learner = ActionModelLearner::new();
         for outcome in [
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::NotObserved,
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::Observed, PredictionOutcome::Observed,
-            PredictionOutcome::NotObserved, PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::Observed,
+            PredictionOutcome::NotObserved,
+            PredictionOutcome::Observed,
         ] {
             learner.record_prediction_evaluation(PredictionEvaluation {
-                action_name: "compile".to_owned(), context: vec!["source".to_owned()],
-                results: vec![EffectPredictionResult { fact: "artifact".to_owned(), predicted_rate: 0.9, lower_95: 0.5, upper_95: 1.0, outcome }],
+                action_name: "compile".to_owned(),
+                context: vec!["source".to_owned()],
+                results: vec![EffectPredictionResult {
+                    fact: "artifact".to_owned(),
+                    predicted_rate: 0.9,
+                    lower_95: 0.5,
+                    upper_95: 1.0,
+                    outcome,
+                }],
             });
         }
-        let assessment = learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 8);
+        let assessment =
+            learner.assess_prediction_drift("compile", facts(&["source"]), "artifact", 8);
         assert_eq!(assessment.status, PredictionDriftStatus::NoClearChange);
     }
 

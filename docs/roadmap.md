@@ -679,6 +679,10 @@ causal explanation, or guarantee of transfer. It does not yet change action
 ordering or planning. Prospective evaluation and drift-aware validation are
 still required before using these assessments to control execution.
 
+Until that validation exists, callers should treat the assessment as advisory
+information only and must not interpret a predicted success as authorization
+to bypass existing execution guards or verification.
+
 The matching API still accepts caller-defined patterns; automatic semantic concept induction,
 pattern scoring, confidence estimation, and planner integration remain future
 work.

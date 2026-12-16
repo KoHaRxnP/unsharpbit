@@ -461,6 +461,15 @@ pub struct RelationalOutcomeAssessment {
     pub decisive_attempts: u64,
 }
 
+/// A prospective outcome assessment together with the validated refinement,
+/// if one uniquely and sufficiently supports a more specific prediction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalPolicyAssessment {
+    pub outcome: RelationalOutcomeAssessment,
+    pub applied_refinement: Option<RelationalRefinementValidation>,
+}
+
+
 /// Assess a prospective action outcome from previously recorded, structurally
 /// matching contexts. Call before executing the action; record the new attempt
 /// only after observing its result to avoid training on the outcome being assessed.
@@ -988,6 +997,51 @@ impl RelationalTransitionModel {
         )
     }
 
+    /// Assess the base structural model, then consult only prospectively
+    /// validated refinements. Ambiguous or conflicting refinements abstain
+    /// from overriding the base assessment.
+    pub fn assess_outcome_with_refinements(
+        &self,
+        action_name: &str,
+        current: &RelationalState,
+        minimum_decisive_attempts: u64,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> RelationalPolicyAssessment {
+        let mut outcome = self.assess_outcome(
+            action_name, current, minimum_decisive_attempts, max_entities, max_relations,
+        );
+        let mut applicable: Vec<_> = self.refinement_validations_for(action_name)
+            .iter()
+            .filter(|validation| {
+                !match_pattern(current, &validation.base_pattern, 1).is_empty()
+                    && additional_relation_counts(current, &validation.base_pattern)
+                        .get(&validation.candidate.relation_type)
+                        .copied() == Some(validation.candidate.additional_count)
+            })
+            .filter_map(|validation| {
+                validation.supported_outcome(minimum_decisive_attempts)
+                    .map(|prediction| (validation, prediction))
+            })
+            .collect();
+
+        if applicable.len() == 1 {
+            let (validation, prediction) = applicable.pop().expect("one applicable refinement");
+            outcome.status = RelationalPredictionStatus::Predicted;
+            outcome.prediction = Some(prediction);
+            outcome.decisive_attempts = validation.decisive_attempts();
+            return RelationalPolicyAssessment {
+                outcome,
+                applied_refinement: Some(validation.clone()),
+            };
+        }
+
+        RelationalPolicyAssessment {
+            outcome,
+            applied_refinement: None,
+        }
+    }
+
     /// Score a prediction captured before execution, after the observed outcome is known.
     /// Record the new attempt separately and only after this evaluation.
     pub fn evaluate_prediction(
@@ -1072,6 +1126,83 @@ mod tests {
             fact: fact(s, r, o),
             truth,
         }
+    }
+
+
+    #[test]
+    fn validated_refinement_changes_prospective_action_assessment() {
+        let mut model = RelationalTransitionModel::new();
+        let mut base = RelationalState::new();
+        base.observe(observation("api", "uses", "database", RelationTruth::Holds)).unwrap();
+        let mut enriched = base.clone();
+        enriched.observe(observation("api", "blocked_by", "policy", RelationTruth::Holds)).unwrap();
+        let analysis = RelationalPredictionErrorAnalysis {
+            action_name: "deploy".to_owned(),
+            predicted: RelationalPredictedOutcome::Succeeded,
+            observed: RelationalAttemptOutcome::Failed,
+            base_pattern: canonical_pattern(&base, 7, 8).unwrap(),
+            candidates: vec![RelationalRefinementCandidate {
+                relation_type: "blocked_by".to_owned(),
+                additional_count: 1,
+                succeeded: 0,
+                failed: 1,
+                inconclusive: 0,
+                discriminates_observed_outcome: true,
+            }],
+        };
+        model.retain_prediction_error_analysis(analysis);
+        for _ in 0..3 {
+            model.record_attempt(
+                "deploy", enriched.clone(), RelationalState::new(),
+                RelationalAttemptOutcome::Failed,
+            ).unwrap();
+        }
+
+        let policy = model.assess_outcome_with_refinements("deploy", &enriched, 3, 7, 8);
+        assert_eq!(policy.outcome.prediction, Some(RelationalPredictedOutcome::Failed));
+        assert_eq!(policy.outcome.status, RelationalPredictionStatus::Predicted);
+        assert!(policy.applied_refinement.is_some());
+    }
+
+    #[test]
+    fn conflicting_validated_refinements_do_not_override_base_assessment() {
+        let mut model = RelationalTransitionModel::new();
+        let mut base = RelationalState::new();
+        base.observe(observation("api", "uses", "database", RelationTruth::Holds)).unwrap();
+        let mut enriched = base.clone();
+        enriched.observe(observation("api", "blocked_by", "policy", RelationTruth::Holds)).unwrap();
+        let base_pattern = canonical_pattern(&base, 7, 8).unwrap();
+        for (relation_type, outcome) in [
+            ("blocked_by", RelationalAttemptOutcome::Failed),
+            ("requires", RelationalAttemptOutcome::Succeeded),
+        ] {
+            let mut candidate_state = enriched.clone();
+            candidate_state.observe(observation("api", relation_type, "extra", RelationTruth::Holds)).unwrap();
+            let analysis = RelationalPredictionErrorAnalysis {
+                action_name: "deploy".to_owned(),
+                predicted: RelationalPredictedOutcome::Succeeded,
+                observed: RelationalAttemptOutcome::Failed,
+                base_pattern: base_pattern.clone(),
+                candidates: vec![RelationalRefinementCandidate {
+                    relation_type: relation_type.to_owned(),
+                    additional_count: 1,
+                    succeeded: 0,
+                    failed: 1,
+                    inconclusive: 0,
+                    discriminates_observed_outcome: true,
+                }],
+            };
+            model.retain_prediction_error_analysis(analysis);
+            for _ in 0..3 {
+                model.record_attempt(
+                    "deploy", candidate_state.clone(), RelationalState::new(), outcome,
+                ).unwrap();
+            }
+        }
+        let mut both = enriched.clone();
+        both.observe(observation("api", "requires", "extra", RelationTruth::Holds)).unwrap();
+        let policy = model.assess_outcome_with_refinements("deploy", &both, 3, 7, 8);
+        assert!(policy.applied_refinement.is_none());
     }
 
     #[test]

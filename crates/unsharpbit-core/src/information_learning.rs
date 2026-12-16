@@ -172,20 +172,21 @@ impl InformationGatheringExperience {
                     ) {
                         (None, Some(_)) => std::cmp::Ordering::Less,
                         (Some(_), None) => std::cmp::Ordering::Greater,
-                        (Some((left_successes, left_total)), Some((right_successes, right_total))) => {
-                            (u128::from(right_successes) * u128::from(left_total))
-                                .cmp(&(u128::from(left_successes) * u128::from(right_total)))
-                        }
+                        (
+                            Some((left_successes, left_total)),
+                            Some((right_successes, right_total)),
+                        ) => (u128::from(right_successes) * u128::from(left_total))
+                            .cmp(&(u128::from(left_successes) * u128::from(right_total))),
                         (None, None) => std::cmp::Ordering::Equal,
                     };
                     planning_order
                         .then_with(|| {
                             (u128::from(right_history.established)
                                 * u128::from(left_history.attempts))
-                                .cmp(
-                                    &(u128::from(left_history.established)
-                                        * u128::from(right_history.attempts)),
-                                )
+                            .cmp(
+                                &(u128::from(left_history.established)
+                                    * u128::from(right_history.attempts)),
+                            )
                         })
                         .then_with(|| left.goal_distance.cmp(&right.goal_distance))
                         .then_with(|| {

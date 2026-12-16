@@ -28,6 +28,17 @@ pub enum InformationExperienceError {
     CounterOverflow,
 }
 
+impl std::fmt::Display for InformationExperienceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyFact => formatter.write_str("information request contains an empty fact"),
+            Self::CounterOverflow => formatter.write_str("information experience counter overflow"),
+        }
+    }
+}
+
+impl std::error::Error for InformationExperienceError {}
+
 /// Reusable, exact-fact experience about an information adapter's observations.
 ///
 /// The key is the requested fact string. Adapters with materially different

@@ -319,7 +319,6 @@ fn abstract_change(
     })
 }
 
- 
 fn abstract_newly_observed(
     fact: &RelationalFact,
     bindings: &BTreeMap<String, EntityId>,
@@ -332,17 +331,14 @@ fn abstract_newly_observed(
                 (bound == entity).then(|| PatternTerm::Variable(name.clone()))
             })
             .or_else(|| {
-                (entity == unbound_entity)
-                    .then(|| PatternTerm::Variable("$unbound0".to_owned()))
+                (entity == unbound_entity).then(|| PatternTerm::Variable("$unbound0".to_owned()))
             })
     };
     let subject = term_for(&fact.subject)?;
     let object = term_for(&fact.object)?;
-    Some(RelationalChangePattern::NewlyObserved(PatternRelation::new(
-        subject,
-        fact.relation.clone(),
-        object,
-    )))
+    Some(RelationalChangePattern::NewlyObserved(
+        PatternRelation::new(subject, fact.relation.clone(), object),
+    ))
 }
 
 /// Delta between two partial snapshots. Unknown-to-known transitions are
@@ -928,9 +924,7 @@ impl RelationalTransitionModel {
             if unbound_entities.len() == 1 {
                 let unbound = unbound_entities.iter().next().expect("one entity");
                 for fact in &attempt.delta.newly_observed {
-                    if let Some(pattern_change) =
-                        abstract_newly_observed(fact, bindings, unbound)
-                    {
+                    if let Some(pattern_change) = abstract_newly_observed(fact, bindings, unbound) {
                         patterns.push(pattern_change);
                     }
                 }
@@ -2334,21 +2328,37 @@ mod tests {
         ] {
             let mut before = RelationalState::new();
             before
-                .observe(observation(service, "uses", "database", RelationTruth::Holds))
+                .observe(observation(
+                    service,
+                    "uses",
+                    "database",
+                    RelationTruth::Holds,
+                ))
                 .unwrap();
             let mut after = before.clone();
             after
-                .observe(observation(service, "produces", generated, RelationTruth::Holds))
+                .observe(observation(
+                    service,
+                    "produces",
+                    generated,
+                    RelationTruth::Holds,
+                ))
                 .unwrap();
-            model.record_attempt("launch", before, after, outcome).unwrap();
+            model
+                .record_attempt("launch", before, after, outcome)
+                .unwrap();
         }
 
         let mut query = RelationalState::new();
         query
-            .observe(observation("api-new", "uses", "db-new", RelationTruth::Holds))
+            .observe(observation(
+                "api-new",
+                "uses",
+                "db-new",
+                RelationTruth::Holds,
+            ))
             .unwrap();
-        let evidence =
-            model.change_pattern_evidence_in_matching_contexts("launch", &query, 7, 8);
+        let evidence = model.change_pattern_evidence_in_matching_contexts("launch", &query, 7, 8);
         let pattern = RelationalChangePattern::NewlyObserved(PatternRelation::new(
             PatternTerm::Variable("v0".to_owned()),
             RelationType::new("produces").unwrap(),
@@ -2370,7 +2380,12 @@ mod tests {
             .observe(observation("api", "produces", "job", RelationTruth::Holds))
             .unwrap();
         after
-            .observe(observation("worker", "handles", "job", RelationTruth::Holds))
+            .observe(observation(
+                "worker",
+                "handles",
+                "job",
+                RelationTruth::Holds,
+            ))
             .unwrap();
 
         let mut model = RelationalTransitionModel::new();
@@ -2382,8 +2397,7 @@ mod tests {
                 RelationalAttemptOutcome::Succeeded,
             )
             .unwrap();
-        let evidence =
-            model.change_pattern_evidence_in_matching_contexts("launch", &before, 7, 8);
+        let evidence = model.change_pattern_evidence_in_matching_contexts("launch", &before, 7, 8);
         assert!(evidence.is_empty());
     }
 

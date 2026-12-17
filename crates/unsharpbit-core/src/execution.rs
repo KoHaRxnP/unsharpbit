@@ -299,7 +299,7 @@ where
             (model.prediction_trust_for(
                 &candidate.name,
                 trust_window,
-                options.minimum_decisive_attempts as u64,
+                options.minimum_decisive_attempts,
             ) == crate::relational_model::RelationalPredictionTrust::Reliable)
                 .then_some(prediction)
                 .flatten()
@@ -516,7 +516,7 @@ where
             (model.prediction_trust_for(
                 &candidate.name,
                 trust_window,
-                options.minimum_decisive_attempts as u64,
+                options.minimum_decisive_attempts,
             ) == crate::relational_model::RelationalPredictionTrust::Reliable)
                 .then_some(prediction)
                 .flatten()

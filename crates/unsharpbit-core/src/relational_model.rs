@@ -1011,9 +1011,7 @@ impl RelationalPredictionPerformanceWindows {
         if self.lifetime.total() == 0 {
             return RelationalPredictionTrust::NoEvaluations;
         }
-        if self.recent.decisive() == 0
-            || self.recent.decisive() < minimum_recent_decisive
-        {
+        if self.recent.decisive() == 0 || self.recent.decisive() < minimum_recent_decisive {
             return RelationalPredictionTrust::InsufficientRecentEvidence;
         }
         if self.recent.correct <= self.recent.incorrect {

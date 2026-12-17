@@ -1075,6 +1075,7 @@ pub enum RelationalModelError {
     EmptyIdentifier,
     EmptyActionName,
     InvalidAttributePatternBinding,
+    InvalidAttributeRefinementMapping,
     EmptyPatternVariable,
     EmptyPattern,
     ConflictingObservation,
@@ -2333,6 +2334,32 @@ impl RelationalTransitionModel {
             unknown: 0,
         });
         Ok(true)
+    }
+
+    /// Explicitly accept a candidate translated into a structurally equivalent
+    /// current context. The mapping is recomputed and compared before any
+    /// validation record is created, so caller-edited correspondence data is
+    /// not trusted. Validation starts at zero and remains exact-context scoped.
+    pub fn accept_mapped_attribute_refinement_candidate(
+        &mut self,
+        mapped: MappedEntityAttributeRefinementCandidate,
+        max_entities: usize,
+    ) -> Result<bool, RelationalModelError> {
+        let verified = map_attribute_refinement_candidate(
+            &mapped.source_candidate,
+            &mapped.current_context,
+            max_entities,
+        );
+        if verified != AttributeRefinementCandidateMapping::Applicable(mapped.clone()) {
+            return Err(RelationalModelError::InvalidAttributeRefinementMapping);
+        }
+        let candidate = EntityAttributeRefinementCandidate {
+            action_name: mapped.source_candidate.action_name,
+            source_prediction: mapped.source_prediction,
+            observed_alternative: mapped.observed_alternative,
+            exact_context: mapped.current_context,
+        };
+        self.accept_attribute_refinement_candidate(candidate)
     }
 
     /// Record one later attempt against accepted candidates. Only an exact
@@ -6275,4 +6302,129 @@ mod tests {
             AttributeRefinementCandidateMapping::Unknown
         );
     }
+
+    #[test]
+    fn accepting_mapped_refinement_starts_fresh_exact_context_validation() {
+        let service = EntityId::new("service").unwrap();
+        let api = EntityId::new("api").unwrap();
+        let status = AttributeType::new("status").unwrap();
+        let idle = AttributeValue::text("idle");
+        let mut source_relations = RelationalState::new();
+        source_relations
+            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .unwrap();
+        let mut source_attributes = EntityAttributeState::new();
+        source_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: status.clone(),
+                value: idle.clone(),
+            })
+            .unwrap();
+        let source_context =
+            EntityAttributePredictionContext::new(source_relations, source_attributes);
+        let mut current_relations = RelationalState::new();
+        current_relations
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let mut current_attributes = EntityAttributeState::new();
+        current_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: api.clone(),
+                attribute: status.clone(),
+                value: idle.clone(),
+            })
+            .unwrap();
+        let current_context =
+            EntityAttributePredictionContext::new(current_relations, current_attributes);
+        let candidate = EntityAttributeRefinementCandidate {
+            action_name: "start".to_owned(),
+            source_prediction: EntityAttributeChange::ValueChanged {
+                entity: service.clone(),
+                attribute: status.clone(),
+                before: idle.clone(),
+                after: AttributeValue::text("ready"),
+            },
+            observed_alternative: EntityAttributeChange::ValueChanged {
+                entity: service,
+                attribute: status,
+                before: idle,
+                after: AttributeValue::text("busy"),
+            },
+            exact_context: source_context,
+        };
+        let AttributeRefinementCandidateMapping::Applicable(mapped) =
+            map_attribute_refinement_candidate(&candidate, &current_context, 7)
+        else {
+            panic!("expected candidate to map");
+        };
+        let mut model = RelationalTransitionModel::new();
+        assert!(model
+            .accept_mapped_attribute_refinement_candidate(mapped, 7)
+            .unwrap());
+        let validations = model.attribute_refinement_validations_for("start");
+        assert_eq!(validations.len(), 1);
+        assert_eq!(validations[0].attempts, 0);
+        assert_eq!(validations[0].confirmed, 0);
+        assert_eq!(validations[0].candidate.exact_context, current_context);
+        assert_eq!(
+            validations[0].candidate.observed_alternative,
+            EntityAttributeChange::ValueChanged {
+                entity: api,
+                attribute: AttributeType::new("status").unwrap(),
+                before: AttributeValue::text("idle"),
+                after: AttributeValue::text("busy"),
+            }
+        );
+    }
+
+    #[test]
+    fn accepting_mapped_refinement_rejects_tampered_mapping() {
+        let source = EntityId::new("service").unwrap();
+        let target = EntityId::new("api").unwrap();
+        let mut source_relations = RelationalState::new();
+        source_relations
+            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .unwrap();
+        let mut target_relations = RelationalState::new();
+        target_relations
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let source_context = EntityAttributePredictionContext::new(
+            source_relations,
+            EntityAttributeState::new(),
+        );
+        let target_context = EntityAttributePredictionContext::new(
+            target_relations,
+            EntityAttributeState::new(),
+        );
+        let candidate = EntityAttributeRefinementCandidate {
+            action_name: "start".to_owned(),
+            source_prediction: EntityAttributeChange::BecameObserved {
+                entity: source.clone(),
+                attribute: AttributeType::new("status").unwrap(),
+                value: AttributeValue::text("ready"),
+            },
+            observed_alternative: EntityAttributeChange::BecameObserved {
+                entity: source,
+                attribute: AttributeType::new("status").unwrap(),
+                value: AttributeValue::text("busy"),
+            },
+            exact_context: source_context,
+        };
+        let AttributeRefinementCandidateMapping::Applicable(mut mapped) =
+            map_attribute_refinement_candidate(&candidate, &target_context, 7)
+        else {
+            panic!("expected candidate to map");
+        };
+        mapped.entity_mapping.insert(EntityId::new("service").unwrap(), EntityId::new("forged").unwrap());
+        let mut model = RelationalTransitionModel::new();
+        assert_eq!(
+            model.accept_mapped_attribute_refinement_candidate(mapped, 7),
+            Err(RelationalModelError::InvalidAttributeRefinementMapping)
+        );
+        assert!(model.attribute_refinement_validations_for("start").is_empty());
+        let _ = target;
+    }
+
 }

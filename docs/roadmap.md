@@ -1192,3 +1192,20 @@ that the assessment is `Applicable`; ambiguity and budget exhaustion
 continue to abstain.
 
 The mapping API is intentionally advisory: it supplies a checked correspondence but leaves any state mutation or prediction-model update to a separate, explicitly reviewed operation.
+
+### Mapping accepted attribute-refinement candidates
+
+A frozen attribute-refinement candidate can now be translated into a current
+context with `map_attribute_refinement_candidate`. The operation first
+requires the full known context to be exactly equal or uniquely isomorphic
+under the bounded entity-renaming matcher. It then translates both the source
+prediction and the explicitly observed alternative using the same
+candidate-to-current entity mapping.
+
+Ambiguous or insufficient context returns `Unknown`; explicit overlapping
+conflicts return `NotApplicable`. A candidate whose referenced entity is not
+present in its frozen context returns `InvalidCandidateEntity`. The result is
+a separate review artifact containing the original candidate, translated
+changes, current context, and correspondence. It does not accept the
+candidate, mutate validation counters, update observations, modify prediction
+rules, or affect planning and execution.

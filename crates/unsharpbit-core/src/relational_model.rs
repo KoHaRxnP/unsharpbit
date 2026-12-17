@@ -6434,9 +6434,7 @@ mod tests {
             model.accept_mapped_attribute_refinement_candidate(*mapped, 7),
             Err(RelationalModelError::InvalidAttributeRefinementMapping)
         );
-        assert!(model
-            .attribute_refinement_validations("start")
-            .is_empty());
+        assert!(model.attribute_refinement_validations("start").is_empty());
         let _ = target;
     }
 }

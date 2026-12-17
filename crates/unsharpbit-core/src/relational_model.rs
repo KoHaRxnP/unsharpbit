@@ -6913,11 +6913,17 @@ mod tests {
     fn relational_context_comparison_reports_ambiguous_and_budget_limited_matches() {
         let mut symmetric = RelationalState::new();
         symmetric
-            .observe(observation("a", "connected", "b", RelationTruth::Holds))
+            .observe(observation("root", "connected", "left", RelationTruth::Holds))
+            .unwrap();
+        symmetric
+            .observe(observation("root", "connected", "right", RelationTruth::Holds))
             .unwrap();
         let mut renamed_symmetric = RelationalState::new();
         renamed_symmetric
-            .observe(observation("x", "connected", "y", RelationTruth::Holds))
+            .observe(observation("origin", "connected", "first", RelationTruth::Holds))
+            .unwrap();
+        renamed_symmetric
+            .observe(observation("origin", "connected", "second", RelationTruth::Holds))
             .unwrap();
         assert_eq!(
             compare_relational_contexts(&symmetric, &renamed_symmetric, 7),

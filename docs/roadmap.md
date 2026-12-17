@@ -1065,3 +1065,11 @@ observed environment state.
 Repetition across attempts is evidence of prospective reproducibility, not
 proof of causation or a guarantee under distribution shift. Evaluation history
 is inspectable but is not automatically fed back into hypothesis validation.
+
+The model also exposes lifetime and adjacent rolling-window outcome counts for
+each action. The recent window can be compared with the immediately preceding
+window to inspect changes in observed prediction behavior. Counts preserve
+unknown outcomes separately; they are not calibrated confidence scores, and
+the windows are measured in evaluation order rather than wall-clock time.
+Context-specific performance and automatic prediction gating from these
+statistics are not yet implemented.

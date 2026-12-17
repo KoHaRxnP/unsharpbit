@@ -5942,4 +5942,75 @@ mod tests {
         assert_eq!(attempts[0].delta.newly_observed.len(), 1);
         assert_eq!(model.attempt_count(), 1);
     }
+
+
+    #[test]
+    fn refinement_applicability_returns_entity_correspondence() {
+        let mut source_relations = RelationalState::new();
+        source_relations
+            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .unwrap();
+        let mut source_attributes = EntityAttributeState::new();
+        source_attributes.observe_entity(EntityId::new("isolated").unwrap());
+        source_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: EntityId::new("service").unwrap(),
+                attribute: AttributeType::new("status").unwrap(),
+                value: AttributeValue::text("idle"),
+            })
+            .unwrap();
+        let source =
+            EntityAttributePredictionContext::new(source_relations, source_attributes);
+
+        let mut target_relations = RelationalState::new();
+        target_relations
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let mut target_attributes = EntityAttributeState::new();
+        target_attributes.observe_entity(EntityId::new("orphan").unwrap());
+        target_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: EntityId::new("api").unwrap(),
+                attribute: AttributeType::new("status").unwrap(),
+                value: AttributeValue::text("idle"),
+            })
+            .unwrap();
+        let target = EntityAttributePredictionContext::new(target_relations, target_attributes);
+
+        let assessment =
+            assess_attribute_refinement_applicability_with_mapping(&source, &target, 7);
+        assert_eq!(
+            assessment.applicability,
+            AttributeRefinementApplicability::Applicable
+        );
+        let mapping = assessment.entity_mapping.unwrap();
+        assert_eq!(mapping[&EntityId::new("service").unwrap()], EntityId::new("api").unwrap());
+        assert_eq!(mapping[&EntityId::new("database").unwrap()], EntityId::new("db").unwrap());
+        assert_eq!(mapping[&EntityId::new("isolated").unwrap()], EntityId::new("orphan").unwrap());
+    }
+
+    #[test]
+    fn exact_refinement_context_returns_identity_mapping() {
+        let mut relations = RelationalState::new();
+        relations
+            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .unwrap();
+        let context =
+            EntityAttributePredictionContext::new(relations, EntityAttributeState::new());
+
+        let assessment =
+            assess_attribute_refinement_applicability_with_mapping(&context, &context, 0);
+        assert_eq!(
+            assessment.applicability,
+            AttributeRefinementApplicability::Applicable
+        );
+        let mapping = assessment.entity_mapping.unwrap();
+        assert_eq!(
+            mapping,
+            BTreeMap::from([
+                (EntityId::new("database").unwrap(), EntityId::new("database").unwrap()),
+                (EntityId::new("service").unwrap(), EntityId::new("service").unwrap()),
+            ])
+        );
+    }
 }

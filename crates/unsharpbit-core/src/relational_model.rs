@@ -2554,7 +2554,7 @@ mod tests {
         let evidence =
             model.attribute_change_pattern_evidence_in_matching_contexts("deploy", &context, 4, 4);
         let key = EntityAttributeChangePattern::ValueChanged {
-            entity: PatternTerm::Variable("v0".to_owned()),
+            entity: PatternTerm::Variable("service".to_owned()),
             attribute: enabled,
             before: AttributeValue::Boolean(true),
             after: AttributeValue::Boolean(false),
@@ -2669,7 +2669,12 @@ mod tests {
         context
             .observe(observation("svc", "uses", "db", RelationTruth::Holds))
             .unwrap();
-        let context_pattern = canonical_pattern(&context, 4, 4).unwrap();
+        let context_pattern = RelationalPattern::new(vec![PatternRelation::new(
+                PatternTerm::Variable("service".to_owned()),
+                RelationType::new("uses").unwrap(),
+                PatternTerm::Variable("database".to_owned()),
+            )])
+            .unwrap();
         let attribute = AttributeType::new("enabled").unwrap();
         model
             .retain_attribute_change_pattern_hypothesis(
@@ -2783,7 +2788,12 @@ mod tests {
         context
             .observe(observation("svc", "uses", "db", RelationTruth::Holds))
             .unwrap();
-        let pattern = canonical_pattern(&context, 4, 4).unwrap();
+        let pattern = RelationalPattern::new(vec![PatternRelation::new(
+                PatternTerm::Variable("service".to_owned()),
+                RelationType::new("uses").unwrap(),
+                PatternTerm::Variable("database".to_owned()),
+            )])
+            .unwrap();
         let attribute = AttributeType::new("enabled").unwrap();
         model
             .retain_attribute_change_pattern_hypothesis(

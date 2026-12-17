@@ -440,10 +440,11 @@ where
             .world_snapshot()
             .map_err(RelationalGoalRunError::EnvironmentSnapshot)?;
         let before = world_before.observations;
-        let mut state = crate::State::new();
+        let observed_state = crate::ObservedState::from_statements(
+            before.iter().map(|observation| observation.statement.clone()),
+        );
         let mut updated_knowledge = knowledge.clone();
         for observation in &before {
-            state.record(crate::Fact::observed(observation.statement.clone()));
             if !updated_knowledge.is_observed(&observation.statement) {
                 updated_knowledge
                     .observe(observation.statement.clone(), "environment:snapshot")
@@ -452,7 +453,7 @@ where
         }
         *knowledge = updated_knowledge;
 
-        if goal.is_satisfied_by(&state) {
+        if observed_state.satisfies(goal) {
             return Ok(RunOutcome::GoalReached {
                 steps: receipts.len(),
                 receipts,
@@ -493,7 +494,7 @@ where
                 !failed_actions_by_state.contains(&(state_identity.clone(), candidate.name.clone()))
             })
             .collect();
-        let search = crate::breadth_first_search(&state, goal, &eligible_actions, options.limits)
+        let search = crate::breadth_first_search_from_observed(&observed_state, goal, &eligible_actions, options.limits)
             .map_err(RelationalGoalRunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,

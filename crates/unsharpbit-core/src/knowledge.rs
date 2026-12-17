@@ -197,7 +197,6 @@ impl KnowledgeBase {
     pub fn is_unknown(&self, s: &str) -> bool {
         self.get(s).is_some_and(|r| r.kind == EvidenceKind::Unknown)
     }
-}
 
     /// Return a read-only projection containing only directly observed facts.
     pub fn planning_view(&self) -> PlanningKnowledgeView<'_> {

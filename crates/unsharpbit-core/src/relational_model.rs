@@ -1901,13 +1901,15 @@ pub fn map_attribute_refinement_candidate(
     ) else {
         return AttributeRefinementCandidateMapping::InvalidCandidateEntity;
     };
-    AttributeRefinementCandidateMapping::Applicable(Box::new(MappedEntityAttributeRefinementCandidate {
-        source_candidate: candidate.clone(),
-        source_prediction,
-        observed_alternative,
-        current_context: current_context.clone(),
-        entity_mapping,
-    }))
+    AttributeRefinementCandidateMapping::Applicable(Box::new(
+        MappedEntityAttributeRefinementCandidate {
+            source_candidate: candidate.clone(),
+            source_prediction,
+            observed_alternative,
+            current_context: current_context.clone(),
+            entity_mapping,
+        },
+    ))
 }
 
 /// A conservative alternative transition suggested by an explicit prediction

@@ -1344,7 +1344,11 @@ impl RelationalTransitionModel {
         let relational_count = self.attempts_for(&action_name).len();
         let attribute_count = self.attribute_attempts_for(&action_name).len();
         let relational_before = (relational_count == attribute_count + 1)
-            .then(|| self.attempts_for(&action_name).last().map(|attempt| attempt.before.clone()))
+            .then(|| {
+                self.attempts_for(&action_name)
+                    .last()
+                    .map(|attempt| attempt.before.clone())
+            })
             .flatten();
         if let Some(relational_before) = relational_before {
             let delta = EntityAttributeDelta::between(&before, &after);

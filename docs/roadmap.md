@@ -1147,6 +1147,22 @@ descriptive predictive-support signal and requires no contradictions; it does
 not establish causation and does not modify prediction or planning behavior.
 
 
+### Attribute refinement applicability
+
+A frozen refinement context can now be assessed against a current context with
+three outcomes: `Applicable`, `NotApplicable`, and `Unknown`. Exact context
+identity and a unique complete structural match under entity-ID renaming are
+applicable. An explicit disagreement on a shared relation fact or typed
+attribute is not applicable. Missing observations, changed identity sets,
+ambiguous mappings, and exhausted entity budgets remain unknown.
+
+This check deliberately does not treat a partial snapshot as a complete
+description of the world. In particular, omitted facts do not establish a
+mismatch, and an ambiguous entity mapping cannot safely identify which
+entity-specific refinement should be applied. The result is review metadata
+only; it does not activate the candidate, alter predictions, or affect the
+planner. Prospective evidence and any future promotion policy remain separate.
+
 ### Attribute refinement conflict review
 
 Accepted attribute-refinement candidates now receive a review status:

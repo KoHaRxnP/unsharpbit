@@ -1036,3 +1036,26 @@ negative evidence. Contradictions are not yet used to train an alternative
 transition or alter planning; they are retained as inspectable evidence.
 Validation outcomes remain descriptive temporal associations, not causal
 claims.
+
+## Prospective typed-attribute prediction
+
+The relational transition model can now emit a separate
+`EntityAttributePrediction` from a frozen attribute-change hypothesis when
+the pattern has repeated in the configured minimum number of future attempts
+and has no explicit prospective contradictions. The current pre-action
+relational context must have exactly one structural embedding, its variable
+binding must be injective, and the typed precondition must be explicitly
+observed. Ambiguous contexts, missing preconditions, and zero support abstain.
+
+A prediction retains the expected typed change and its supporting observation
+count. Evaluating it against a fresh post-action attribute snapshot yields
+`Confirmed`, `Contradicted`, or `Unknown`. Missing post-action attributes
+remain unknown; explicit incompatible values are contradictions. The
+prediction object is separate from `EntityAttributeState` and never writes
+predicted values into observations.
+
+This is a first prediction/evaluation API, not yet wired into the goal runner
+or planner. Repetition across attempts is evidence of prospective
+reproducibility, not proof of causation or a guarantee under distribution
+shift. No prediction can bypass action execution or goal verification.
+

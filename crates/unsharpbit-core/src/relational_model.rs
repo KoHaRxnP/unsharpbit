@@ -1335,6 +1335,14 @@ impl EntityAttributePrediction {
     }
 }
 
+/// One prospective typed-attribute prediction evaluated against a fresh snapshot.
+/// Kept separate from observations and from the hypothesis-training history.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityAttributePredictionEvaluation {
+    pub prediction: EntityAttributePrediction,
+    pub result: EntityAttributePredictionResult,
+}
+
 /// Exact action-history model. It does not claim temporal succession proves causation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelationalTransitionModel {
@@ -1345,6 +1353,7 @@ pub struct RelationalTransitionModel {
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
     attribute_transitions: EntityAttributeTransitionModel,
     attribute_pattern_validations: BTreeMap<String, Vec<EntityAttributePatternValidation>>,
+    attribute_prediction_evaluations: BTreeMap<String, Vec<EntityAttributePredictionEvaluation>>,
 }
 
 impl RelationalTransitionModel {
@@ -1537,6 +1546,34 @@ impl RelationalTransitionModel {
     /// repeated in future attempts and have no explicit prospective contradiction.
     /// Matching must be unique in the current pre-action relational snapshot.
     /// Predictions are returned separately and never applied to observed state.
+    /// Record the result of evaluating a frozen prediction against a fresh
+    /// post-action snapshot. This history is not fed back into observations or
+    /// hypothesis validation automatically.
+    pub fn record_attribute_prediction_evaluation(
+        &mut self,
+        prediction: EntityAttributePrediction,
+        result: EntityAttributePredictionResult,
+    ) -> Result<(), RelationalModelError> {
+        if prediction.action_name.trim().is_empty() {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        self.attribute_prediction_evaluations
+            .entry(prediction.action_name.clone())
+            .or_default()
+            .push(EntityAttributePredictionEvaluation { prediction, result });
+        Ok(())
+    }
+
+    pub fn attribute_prediction_evaluations_for(
+        &self,
+        action_name: &str,
+    ) -> &[EntityAttributePredictionEvaluation] {
+        self.attribute_prediction_evaluations
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
     pub fn predict_attribute_changes(
         &self,
         action_name: &str,

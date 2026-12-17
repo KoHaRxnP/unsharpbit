@@ -2924,20 +2924,26 @@ mod tests {
         let mut model = RelationalTransitionModel::new();
         let mut first_relations = RelationalState::new();
         first_relations
-            .observe(observation("service-a", "uses", "db-a", RelationTruth::Holds))
+            .observe(observation(
+                "service-a",
+                "uses",
+                "db-a",
+                RelationTruth::Holds,
+            ))
             .unwrap();
-        let first_context = EntityAttributePredictionContext::new(
-            first_relations,
-            EntityAttributeState::new(),
-        );
+        let first_context =
+            EntityAttributePredictionContext::new(first_relations, EntityAttributeState::new());
         let mut second_relations = RelationalState::new();
         second_relations
-            .observe(observation("service-b", "uses", "db-b", RelationTruth::Holds))
+            .observe(observation(
+                "service-b",
+                "uses",
+                "db-b",
+                RelationTruth::Holds,
+            ))
             .unwrap();
-        let second_context = EntityAttributePredictionContext::new(
-            second_relations,
-            EntityAttributeState::new(),
-        );
+        let second_context =
+            EntityAttributePredictionContext::new(second_relations, EntityAttributeState::new());
         let prediction_for = |service: &str| EntityAttributePrediction {
             action_name: "deploy".to_owned(),
             expected_change: EntityAttributeChange::BecameObserved {

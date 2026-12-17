@@ -541,6 +541,7 @@ mod tests {
         assert!(!result.final_state.has_observed("destination exists"));
     }
 
+    #[test]
     fn empty_goal_is_satisfied() {
         assert!(Goal::default().is_satisfied_by(&State::new()));
     }

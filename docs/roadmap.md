@@ -1071,5 +1071,11 @@ each action. The recent window can be compared with the immediately preceding
 window to inspect changes in observed prediction behavior. Counts preserve
 unknown outcomes separately; they are not calibrated confidence scores, and
 the windows are measured in evaluation order rather than wall-clock time.
-Context-specific performance and automatic prediction gating from these
-statistics are not yet implemented.
+The atomic runner now records the exact pre-action relational and typed
+attribute snapshots alongside each evaluation. The model exposes
+`attribute_prediction_performance_in_context` to compute lifetime and
+rolling-window counts for one exact context, without entity-ID
+canonicalization or transfer to structurally similar snapshots. This is
+deliberately conservative: context equivalence and abstraction remain separate
+future capabilities. Automatic prediction gating from these statistics is
+not implemented.

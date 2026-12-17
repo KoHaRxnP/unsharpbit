@@ -3582,10 +3582,8 @@ impl RelationalTransitionModel {
             }
         }
 
-        let target = EntityAttributePredictionContext::new(
-            context.clone(),
-            EntityAttributeState::new(),
-        );
+        let target =
+            EntityAttributePredictionContext::new(context.clone(), EntityAttributeState::new());
         let mut report = RelationalContextReferenceReport::default();
         for source_context in historical_contexts {
             let source = EntityAttributePredictionContext::new(
@@ -3595,9 +3593,11 @@ impl RelationalTransitionModel {
             match match_prediction_contexts_by_entity_renaming(&source, &target, max_entities) {
                 PredictionContextMatch::Unique(entity_mapping) => {
                     let mut performance = RelationalPredictionPerformance::default();
-                    for evaluation in self.prediction_evaluations_for(action_name).iter().filter(
-                        |evaluation| evaluation.context.as_ref() == Some(&source_context),
-                    ) {
+                    for evaluation in self
+                        .prediction_evaluations_for(action_name)
+                        .iter()
+                        .filter(|evaluation| evaluation.context.as_ref() == Some(&source_context))
+                    {
                         match evaluation.verdict {
                             Some(RelationalPredictionVerdict::Correct) => {
                                 performance.correct = performance.correct.saturating_add(1);
@@ -3610,11 +3610,13 @@ impl RelationalTransitionModel {
                             }
                         }
                     }
-                    report.structurally_equivalent.push(RelationalContextReference {
-                        source_context,
-                        entity_mapping,
-                        performance,
-                    });
+                    report
+                        .structurally_equivalent
+                        .push(RelationalContextReference {
+                            source_context,
+                            entity_mapping,
+                            performance,
+                        });
                 }
                 PredictionContextMatch::Ambiguous => {
                     report.ambiguous_contexts = report.ambiguous_contexts.saturating_add(1);
@@ -6809,11 +6811,21 @@ mod tests {
         };
         let mut historical = RelationalState::new();
         historical
-            .observe(observation("service-a", "uses", "database-a", RelationTruth::Holds))
+            .observe(observation(
+                "service-a",
+                "uses",
+                "database-a",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         let mut current = RelationalState::new();
         current
-            .observe(observation("service-b", "uses", "database-b", RelationTruth::Holds))
+            .observe(observation(
+                "service-b",
+                "uses",
+                "database-b",
+                RelationTruth::Holds,
+            ))
             .unwrap();
 
         for _ in 0..3 {
@@ -6825,14 +6837,14 @@ mod tests {
             );
         }
 
-        let references = model.structurally_equivalent_prediction_references_for(
-            "deploy",
-            &current,
-            7,
-        );
+        let references =
+            model.structurally_equivalent_prediction_references_for("deploy", &current, 7);
         assert_eq!(references.structurally_equivalent.len(), 1);
         assert_eq!(references.structurally_equivalent[0].performance.correct, 3);
-        assert_eq!(references.structurally_equivalent[0].performance.incorrect, 0);
+        assert_eq!(
+            references.structurally_equivalent[0].performance.incorrect,
+            0
+        );
         assert_eq!(
             model.prediction_trust_in_context_for("deploy", &current, 4, 2),
             RelationalPredictionTrust::NoEvaluations

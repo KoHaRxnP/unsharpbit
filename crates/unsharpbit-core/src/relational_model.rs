@@ -1266,6 +1266,10 @@ pub struct EntityAttributePatternValidation {
     pub change_pattern: EntityAttributeChangePattern,
     pub validation_attempts: u64,
     pub validation_observed: u64,
+    /// Explicitly incompatible post-action values; omissions are never counted here.
+    pub validation_contradicted: u64,
+    /// Attempts where the partial attribute snapshots cannot decide the hypothesis.
+    pub validation_unknown: u64,
     pub validation_succeeded: u64,
     pub validation_failed: u64,
     pub validation_inconclusive: u64,
@@ -1387,6 +1391,47 @@ impl RelationalTransitionModel {
                                     validation.validation_inconclusive.saturating_add(1)
                             }
                         }
+                    } else {
+                        let explicitly_contradicted = match &validation.change_pattern {
+                            EntityAttributeChangePattern::ValueChanged {
+                                entity: term,
+                                attribute,
+                                before: expected_before,
+                                after: expected_after,
+                            } => {
+                                let entity = match term {
+                                    PatternTerm::Variable(name) => matches[0].bindings.get(name),
+                                    PatternTerm::Constant(id) => Some(id),
+                                };
+                                entity.is_some_and(|id| {
+                                    before.value_of(id, attribute) == Some(expected_before)
+                                        && after.value_of(id, attribute)
+                                            .is_some_and(|value| value != expected_after)
+                                })
+                            }
+                            EntityAttributeChangePattern::BecameObserved {
+                                entity: term,
+                                attribute,
+                                value: expected_value,
+                            } => {
+                                let entity = match term {
+                                    PatternTerm::Variable(name) => matches[0].bindings.get(name),
+                                    PatternTerm::Constant(id) => Some(id),
+                                };
+                                entity.is_some_and(|id| {
+                                    before.value_of(id, attribute).is_none()
+                                        && after.value_of(id, attribute)
+                                            .is_some_and(|value| value != expected_value)
+                                })
+                            }
+                        };
+                        if explicitly_contradicted {
+                            validation.validation_contradicted =
+                                validation.validation_contradicted.saturating_add(1);
+                        } else {
+                            validation.validation_unknown =
+                                validation.validation_unknown.saturating_add(1);
+                        }
                     }
                 }
             }
@@ -1435,6 +1480,8 @@ impl RelationalTransitionModel {
             change_pattern,
             validation_attempts: 0,
             validation_observed: 0,
+            validation_contradicted: 0,
+            validation_unknown: 0,
             validation_succeeded: 0,
             validation_failed: 0,
             validation_inconclusive: 0,

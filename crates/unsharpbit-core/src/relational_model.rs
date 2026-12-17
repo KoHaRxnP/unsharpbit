@@ -1007,10 +1007,7 @@ impl RelationalPredictionPerformanceWindows {
     /// Require a minimum number of decisive recent outcomes. A recent majority
     /// of incorrect predictions is unreliable; a decline from a sufficiently
     /// sampled previous window is surfaced separately.
-    pub fn assess_trust(
-        self,
-        minimum_recent_decisive: u64,
-    ) -> RelationalPredictionTrust {
+    pub fn assess_trust(self, minimum_recent_decisive: u64) -> RelationalPredictionTrust {
         if self.lifetime.total() == 0 {
             return RelationalPredictionTrust::NoEvaluations;
         }

@@ -1828,7 +1828,7 @@ impl RelationalTransitionModel {
             let delta = EntityAttributeDelta::between(&before, &after);
             if let Some(validations) = self.attribute_pattern_validations.get_mut(&action_name) {
                 for validation in validations {
-                    let matches = match_pattern(&relational_before, &validation.context_pattern, 2);
+                    let matches = match_pattern(relational_before, &validation.context_pattern, 2);
                     if matches.len() != 1 {
                         continue;
                     }

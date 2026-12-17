@@ -1978,17 +1978,21 @@ mod tests {
             .unwrap();
 
         let delta = EntityAttributeDelta::between(&before, &after);
-        assert!(delta.changes.contains(&EntityAttributeChange::ValueChanged {
-            entity: service.clone(),
-            attribute: enabled,
-            before: AttributeValue::Boolean(true),
-            after: AttributeValue::Boolean(false),
-        }));
-        assert!(delta.changes.contains(&EntityAttributeChange::BecameObserved {
-            entity: service,
-            attribute: version,
-            value: AttributeValue::text("v2"),
-        }));
+        assert!(delta
+            .changes
+            .contains(&EntityAttributeChange::ValueChanged {
+                entity: service.clone(),
+                attribute: enabled,
+                before: AttributeValue::Boolean(true),
+                after: AttributeValue::Boolean(false),
+            }));
+        assert!(delta
+            .changes
+            .contains(&EntityAttributeChange::BecameObserved {
+                entity: service,
+                attribute: version,
+                value: AttributeValue::text("v2"),
+            }));
         assert_eq!(delta.changes.len(), 2);
         // The omitted replicas attribute is unknown after the snapshot, not
         // evidence that the attribute was deleted.

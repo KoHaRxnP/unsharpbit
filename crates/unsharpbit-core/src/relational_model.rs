@@ -3439,6 +3439,146 @@ mod tests {
     }
 
     #[test]
+    fn prediction_context_match_reports_unique_and_ambiguous_mappings() {
+        let mut source_relations = RelationalState::new();
+        source_relations
+            .observe(observation("svc-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        let mut target_relations = RelationalState::new();
+        target_relations
+            .observe(observation("svc-b", "uses", "db-b", RelationTruth::Holds))
+            .unwrap();
+        let source = EntityAttributePredictionContext::new(
+            source_relations,
+            EntityAttributeState::new(),
+        );
+        let target = EntityAttributePredictionContext::new(
+            target_relations,
+            EntityAttributeState::new(),
+        );
+        assert_eq!(
+            match_prediction_contexts_by_entity_renaming(&source, &target, 4),
+            PredictionContextMatch::Unique(BTreeMap::from([
+                (entity("db-a"), entity("db-b")),
+                (entity("svc-a"), entity("svc-b")),
+            ]))
+        );
+
+        let mut symmetric_source = EntityAttributeState::new();
+        symmetric_source.observe_entity(entity("left-a"));
+        symmetric_source.observe_entity(entity("right-a"));
+        let mut symmetric_target = EntityAttributeState::new();
+        symmetric_target.observe_entity(entity("left-b"));
+        symmetric_target.observe_entity(entity("right-b"));
+        let symmetric_source = EntityAttributePredictionContext::new(
+            RelationalState::new(),
+            symmetric_source,
+        );
+        let symmetric_target = EntityAttributePredictionContext::new(
+            RelationalState::new(),
+            symmetric_target,
+        );
+        assert_eq!(
+            match_prediction_contexts_by_entity_renaming(
+                &symmetric_source,
+                &symmetric_target,
+                4,
+            ),
+            PredictionContextMatch::Ambiguous
+        );
+    }
+
+    #[test]
+    fn predictions_transfer_only_through_unique_context_mapping_and_clean_evidence() {
+        let mut source_relations = RelationalState::new();
+        source_relations
+            .observe(observation("svc-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        let mut source_attributes = EntityAttributeState::new();
+        source_attributes.observe_entity(entity("svc-a"));
+        source_attributes.observe_entity(entity("db-a"));
+        source_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-a"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+        let source = EntityAttributePredictionContext::new(
+            source_relations,
+            source_attributes,
+        );
+
+        let mut target_relations = RelationalState::new();
+        target_relations
+            .observe(observation("svc-b", "uses", "db-b", RelationTruth::Holds))
+            .unwrap();
+        let mut target_attributes = EntityAttributeState::new();
+        target_attributes.observe_entity(entity("svc-b"));
+        target_attributes.observe_entity(entity("db-b"));
+        target_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-b"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+        let target = EntityAttributePredictionContext::new(
+            target_relations,
+            target_attributes,
+        );
+
+        let prediction = EntityAttributePrediction {
+            action_name: "enable".to_owned(),
+            expected_change: EntityAttributeChange::ValueChanged {
+                entity: entity("svc-a"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                before: AttributeValue::Boolean(false),
+                after: AttributeValue::Boolean(true),
+            },
+            supporting_observations: 1,
+            explicit_contradictions: 0,
+        };
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_attribute_prediction_evaluation_in_context(
+                prediction.clone(),
+                EntityAttributePredictionResult::Confirmed,
+                source.clone(),
+            )
+            .unwrap();
+
+        let transferred = model.predict_attribute_changes_from_equivalent_contexts(
+            "enable",
+            &target,
+            4,
+            1,
+        );
+        assert_eq!(transferred.len(), 1);
+        assert_eq!(
+            transferred[0].expected_change,
+            EntityAttributeChange::ValueChanged {
+                entity: entity("svc-b"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                before: AttributeValue::Boolean(false),
+                after: AttributeValue::Boolean(true),
+            }
+        );
+        assert_eq!(transferred[0].supporting_observations, 1);
+
+        model
+            .record_attribute_prediction_evaluation_in_context(
+                prediction,
+                EntityAttributePredictionResult::Contradicted,
+                source,
+            )
+            .unwrap();
+        assert!(model
+            .predict_attribute_changes_from_equivalent_contexts("enable", &target, 4, 1)
+            .is_empty());
+    }
+
+    #[test]
     fn structural_context_equivalence_rejects_non_isomorphic_relation_graphs() {
         let mut left = RelationalState::new();
         left.observe(observation("a", "links", "b", RelationTruth::Holds))

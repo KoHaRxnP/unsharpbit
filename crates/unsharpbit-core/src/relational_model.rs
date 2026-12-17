@@ -6604,11 +6604,7 @@ mod tests {
             model.prediction_trust_for("deploy", 4, 2),
             RelationalPredictionTrust::NoEvaluations
         );
-        model.evaluate_prediction(
-            "deploy",
-            &assessment,
-            RelationalAttemptOutcome::Succeeded,
-        );
+        model.evaluate_prediction("deploy", &assessment, RelationalAttemptOutcome::Succeeded);
         assert_eq!(
             model.prediction_trust_for("deploy", 4, 2),
             RelationalPredictionTrust::InsufficientRecentEvidence

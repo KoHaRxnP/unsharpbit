@@ -2023,9 +2023,11 @@ impl RelationalTransitionModel {
     ) -> Vec<EntityAttributeRefinementCandidate> {
         let mut candidates = Vec::new();
         for evaluation in self.attribute_prediction_evaluations_for(action_name) {
-            let (Some(context), Some(EntityAttributePredictionDiagnostic::ExplicitDifferentValue {
-                observed,
-            })) = (evaluation.context.as_ref(), evaluation.diagnostic.as_ref()) else {
+            let (
+                Some(context),
+                Some(EntityAttributePredictionDiagnostic::ExplicitDifferentValue { observed }),
+            ) = (evaluation.context.as_ref(), evaluation.diagnostic.as_ref())
+            else {
                 continue;
             };
             let alternative = match &evaluation.prediction.expected_change {
@@ -2034,12 +2036,14 @@ impl RelationalTransitionModel {
                     attribute,
                     before,
                     after,
-                } if observed != after && observed != before => EntityAttributeChange::ValueChanged {
-                    entity: entity.clone(),
-                    attribute: attribute.clone(),
-                    before: before.clone(),
-                    after: observed.clone(),
-                },
+                } if observed != after && observed != before => {
+                    EntityAttributeChange::ValueChanged {
+                        entity: entity.clone(),
+                        attribute: attribute.clone(),
+                        before: before.clone(),
+                        after: observed.clone(),
+                    }
+                }
                 EntityAttributeChange::BecameObserved {
                     entity,
                     attribute,

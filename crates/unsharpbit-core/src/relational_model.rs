@@ -3448,14 +3448,10 @@ mod tests {
         target_relations
             .observe(observation("svc-b", "uses", "db-b", RelationTruth::Holds))
             .unwrap();
-        let source = EntityAttributePredictionContext::new(
-            source_relations,
-            EntityAttributeState::new(),
-        );
-        let target = EntityAttributePredictionContext::new(
-            target_relations,
-            EntityAttributeState::new(),
-        );
+        let source =
+            EntityAttributePredictionContext::new(source_relations, EntityAttributeState::new());
+        let target =
+            EntityAttributePredictionContext::new(target_relations, EntityAttributeState::new());
         assert_eq!(
             match_prediction_contexts_by_entity_renaming(&source, &target, 4),
             PredictionContextMatch::Unique(BTreeMap::from([
@@ -3470,20 +3466,12 @@ mod tests {
         let mut symmetric_target = EntityAttributeState::new();
         symmetric_target.observe_entity(entity("left-b"));
         symmetric_target.observe_entity(entity("right-b"));
-        let symmetric_source = EntityAttributePredictionContext::new(
-            RelationalState::new(),
-            symmetric_source,
-        );
-        let symmetric_target = EntityAttributePredictionContext::new(
-            RelationalState::new(),
-            symmetric_target,
-        );
+        let symmetric_source =
+            EntityAttributePredictionContext::new(RelationalState::new(), symmetric_source);
+        let symmetric_target =
+            EntityAttributePredictionContext::new(RelationalState::new(), symmetric_target);
         assert_eq!(
-            match_prediction_contexts_by_entity_renaming(
-                &symmetric_source,
-                &symmetric_target,
-                4,
-            ),
+            match_prediction_contexts_by_entity_renaming(&symmetric_source, &symmetric_target, 4,),
             PredictionContextMatch::Ambiguous
         );
     }
@@ -3504,10 +3492,7 @@ mod tests {
                 value: AttributeValue::Boolean(false),
             })
             .unwrap();
-        let source = EntityAttributePredictionContext::new(
-            source_relations,
-            source_attributes,
-        );
+        let source = EntityAttributePredictionContext::new(source_relations, source_attributes);
 
         let mut target_relations = RelationalState::new();
         target_relations
@@ -3523,10 +3508,7 @@ mod tests {
                 value: AttributeValue::Boolean(false),
             })
             .unwrap();
-        let target = EntityAttributePredictionContext::new(
-            target_relations,
-            target_attributes,
-        );
+        let target = EntityAttributePredictionContext::new(target_relations, target_attributes);
 
         let prediction = EntityAttributePrediction {
             action_name: "enable".to_owned(),
@@ -3548,12 +3530,8 @@ mod tests {
             )
             .unwrap();
 
-        let transferred = model.predict_attribute_changes_from_equivalent_contexts(
-            "enable",
-            &target,
-            4,
-            1,
-        );
+        let transferred =
+            model.predict_attribute_changes_from_equivalent_contexts("enable", &target, 4, 1);
         assert_eq!(transferred.len(), 1);
         assert_eq!(
             transferred[0].expected_change,

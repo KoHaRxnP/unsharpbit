@@ -282,7 +282,7 @@ where
             .relational_snapshot()
             .map_err(RelationalGoalRunError::RelationalSnapshot)?;
         let ordered_actions = order_actions_by_prediction(actions, |candidate| {
-            model
+            let prediction = model
                 .assess_outcome_with_refinements(
                     &candidate.name,
                     &relational_before,
@@ -291,7 +291,15 @@ where
                     options.max_relations,
                 )
                 .outcome
-                .prediction
+                .prediction;
+            let trust_window = options.minimum_decisive_attempts.saturating_mul(2).max(4);
+            (model.prediction_trust_for(
+                &candidate.name,
+                trust_window,
+                options.minimum_decisive_attempts as u64,
+            ) == crate::relational_model::RelationalPredictionTrust::Reliable)
+                .then_some(prediction)
+                .flatten()
         });
         let search = crate::breadth_first_search_from_observed(
             &observed_state,
@@ -488,7 +496,7 @@ where
         let attributes_before = world_before.attributes;
         let relational_before = world_before.relations;
         let ordered_actions = order_actions_by_prediction(actions, |candidate| {
-            model
+            let prediction = model
                 .assess_outcome_with_refinements(
                     &candidate.name,
                     &relational_before,
@@ -497,7 +505,15 @@ where
                     options.max_relations,
                 )
                 .outcome
-                .prediction
+                .prediction;
+            let trust_window = options.minimum_decisive_attempts.saturating_mul(2).max(4);
+            (model.prediction_trust_for(
+                &candidate.name,
+                trust_window,
+                options.minimum_decisive_attempts as u64,
+            ) == crate::relational_model::RelationalPredictionTrust::Reliable)
+                .then_some(prediction)
+                .flatten()
         });
         let eligible_actions: Vec<_> = ordered_actions
             .into_iter()

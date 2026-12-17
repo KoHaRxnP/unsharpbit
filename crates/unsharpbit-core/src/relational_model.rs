@@ -1940,6 +1940,120 @@ mod tests {
     }
 
     #[test]
+    fn attribute_delta_tracks_value_changes_and_new_observations_only() {
+        let service = entity("service-a");
+        let enabled = AttributeType::new("enabled").unwrap();
+        let replicas = AttributeType::new("replicas").unwrap();
+        let version = AttributeType::new("version").unwrap();
+        let mut before = EntityAttributeState::new();
+        before
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: enabled.clone(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
+        before
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: replicas.clone(),
+                value: AttributeValue::Integer(2),
+            })
+            .unwrap();
+
+        let mut after = EntityAttributeState::new();
+        after
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: enabled.clone(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+        after
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: version.clone(),
+                value: AttributeValue::text("v2"),
+            })
+            .unwrap();
+
+        let delta = EntityAttributeDelta::between(&before, &after);
+        assert!(delta.changes.contains(&EntityAttributeChange::ValueChanged {
+            entity: service.clone(),
+            attribute: enabled,
+            before: AttributeValue::Boolean(true),
+            after: AttributeValue::Boolean(false),
+        }));
+        assert!(delta.changes.contains(&EntityAttributeChange::BecameObserved {
+            entity: service,
+            attribute: version,
+            value: AttributeValue::text("v2"),
+        }));
+        assert_eq!(delta.changes.len(), 2);
+        // The omitted replicas attribute is unknown after the snapshot, not
+        // evidence that the attribute was deleted.
+        assert!(!delta.changes.iter().any(|change| matches!(
+            change,
+            EntityAttributeChange::ValueChanged { attribute, .. }
+                | EntityAttributeChange::BecameObserved { attribute, .. }
+                if attribute == &replicas
+        )));
+    }
+
+    #[test]
+    fn attribute_change_evidence_uses_all_attempts_as_denominator() {
+        let service = entity("service-a");
+        let enabled = AttributeType::new("enabled").unwrap();
+        let mut before = EntityAttributeState::new();
+        before
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: enabled.clone(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
+        let mut changed = EntityAttributeState::new();
+        changed
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: enabled.clone(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+
+        let mut model = EntityAttributeTransitionModel::new();
+        model
+            .record_attempt(
+                "deploy",
+                before.clone(),
+                changed,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                before.clone(),
+                before.clone(),
+                RelationalAttemptOutcome::Failed,
+            )
+            .unwrap();
+        let key = EntityAttributeChange::ValueChanged {
+            entity: service,
+            attribute: enabled,
+            before: AttributeValue::Boolean(true),
+            after: AttributeValue::Boolean(false),
+        };
+        let evidence = model.change_evidence_for("deploy");
+        let summary = evidence.get(&key).unwrap();
+        assert_eq!(summary.attempts, 2);
+        assert_eq!(summary.observed, 1);
+        assert_eq!(summary.succeeded, 1);
+        assert_eq!(summary.failed, 0);
+        assert_eq!(summary.inconclusive, 0);
+    }
+
+    #[test]
     fn entity_history_tracks_exact_identity_and_relation_changes_over_time() {
         let mut history = EntityHistoryModel::new();
         let mut first = RelationalState::new();

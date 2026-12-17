@@ -3136,7 +3136,7 @@ mod tests {
         let mut model = RelationalTransitionModel::new();
         let mut context = RelationalState::new();
         context
-            .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+            .observe(observation("svc-new", "uses", "db-new", RelationTruth::Holds))
             .unwrap();
         let pattern = RelationalPattern::new(vec![PatternRelation::new(
             PatternTerm::Variable("service".to_owned()),

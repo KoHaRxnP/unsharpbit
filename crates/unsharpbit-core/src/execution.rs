@@ -248,6 +248,7 @@ where
         let before = executor
             .snapshot()
             .map_err(RelationalGoalRunError::EnvironmentSnapshot)?;
+        // Only the snapshot-derived wrapper may seed this execution planner.
         let observed_state = crate::ObservedState::from_statements(
             before
                 .iter()

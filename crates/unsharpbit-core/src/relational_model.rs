@@ -1070,8 +1070,17 @@ pub enum EntityAttributeChange {
 /// pre-action relational context.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum EntityAttributeChangePattern {
-    ValueChanged { entity: PatternTerm, attribute: AttributeType, before: AttributeValue, after: AttributeValue },
-    BecameObserved { entity: PatternTerm, attribute: AttributeType, value: AttributeValue },
+    ValueChanged {
+        entity: PatternTerm,
+        attribute: AttributeType,
+        before: AttributeValue,
+        after: AttributeValue,
+    },
+    BecameObserved {
+        entity: PatternTerm,
+        attribute: AttributeType,
+        value: AttributeValue,
+    },
 }
 
 /// Descriptive evidence across uniquely mapped attempts.
@@ -1299,30 +1308,46 @@ impl RelationalTransitionModel {
         let mut mapped = Vec::new();
         for (rel_attempt, attr_attempt) in relational.iter().zip(attributes) {
             let matches = match_pattern(&rel_attempt.before, &pattern, 2);
-            if matches.len() != 1 { continue; }
+            if matches.len() != 1 {
+                continue;
+            }
             let bindings = &matches[0].bindings;
             let distinct: BTreeSet<_> = bindings.values().cloned().collect();
-            if distinct.len() != bindings.len() { continue; }
-            let entity_variables: BTreeMap<_, _> = bindings.iter()
-                .map(|(variable, entity)| (entity.clone(), variable.clone())).collect();
+            if distinct.len() != bindings.len() {
+                continue;
+            }
+            let entity_variables: BTreeMap<_, _> = bindings
+                .iter()
+                .map(|(variable, entity)| (entity.clone(), variable.clone()))
+                .collect();
             let mut changes = BTreeSet::new();
             for change in &attr_attempt.delta.changes {
                 let entity = match change {
                     EntityAttributeChange::ValueChanged { entity, .. }
                     | EntityAttributeChange::BecameObserved { entity, .. } => entity,
                 };
-                let Some(variable) = entity_variables.get(entity) else { continue; };
+                let Some(variable) = entity_variables.get(entity) else {
+                    continue;
+                };
                 changes.insert(match change {
-                    EntityAttributeChange::ValueChanged { attribute, before, after, .. } =>
-                        EntityAttributeChangePattern::ValueChanged {
-                            entity: PatternTerm::Variable(variable.clone()),
-                            attribute: attribute.clone(), before: before.clone(), after: after.clone(),
-                        },
-                    EntityAttributeChange::BecameObserved { attribute, value, .. } =>
-                        EntityAttributeChangePattern::BecameObserved {
-                            entity: PatternTerm::Variable(variable.clone()),
-                            attribute: attribute.clone(), value: value.clone(),
-                        },
+                    EntityAttributeChange::ValueChanged {
+                        attribute,
+                        before,
+                        after,
+                        ..
+                    } => EntityAttributeChangePattern::ValueChanged {
+                        entity: PatternTerm::Variable(variable.clone()),
+                        attribute: attribute.clone(),
+                        before: before.clone(),
+                        after: after.clone(),
+                    },
+                    EntityAttributeChange::BecameObserved {
+                        attribute, value, ..
+                    } => EntityAttributeChangePattern::BecameObserved {
+                        entity: PatternTerm::Variable(variable.clone()),
+                        attribute: attribute.clone(),
+                        value: value.clone(),
+                    },
                 });
             }
             mapped.push((attr_attempt.outcome, changes));
@@ -1330,14 +1355,23 @@ impl RelationalTransitionModel {
         let mut evidence = BTreeMap::new();
         for (outcome, changes) in &mapped {
             for change in changes {
-                let entry = evidence.entry(change.clone()).or_insert_with(|| EntityAttributeChangePatternEvidence {
-                    attempts: mapped.len() as u64, ..EntityAttributeChangePatternEvidence::default()
+                let entry = evidence.entry(change.clone()).or_insert_with(|| {
+                    EntityAttributeChangePatternEvidence {
+                        attempts: mapped.len() as u64,
+                        ..EntityAttributeChangePatternEvidence::default()
+                    }
                 });
                 entry.observed = entry.observed.saturating_add(1);
                 match outcome {
-                    RelationalAttemptOutcome::Succeeded => entry.succeeded = entry.succeeded.saturating_add(1),
-                    RelationalAttemptOutcome::Failed => entry.failed = entry.failed.saturating_add(1),
-                    RelationalAttemptOutcome::Inconclusive => entry.inconclusive = entry.inconclusive.saturating_add(1),
+                    RelationalAttemptOutcome::Succeeded => {
+                        entry.succeeded = entry.succeeded.saturating_add(1)
+                    }
+                    RelationalAttemptOutcome::Failed => {
+                        entry.failed = entry.failed.saturating_add(1)
+                    }
+                    RelationalAttemptOutcome::Inconclusive => {
+                        entry.inconclusive = entry.inconclusive.saturating_add(1)
+                    }
                 }
             }
         }
@@ -2147,21 +2181,52 @@ mod tests {
         let enabled = AttributeType::new("enabled").unwrap();
         for (service, database) in [("service-a", "db-a"), ("service-b", "db-b")] {
             let mut rel = RelationalState::new();
-            rel.observe(observation(service, "uses", database, RelationTruth::Holds)).unwrap();
+            rel.observe(observation(service, "uses", database, RelationTruth::Holds))
+                .unwrap();
             let mut before = EntityAttributeState::new();
-            before.observe_attribute(EntityAttributeObservation {
-                entity: entity(service), attribute: enabled.clone(), value: AttributeValue::Boolean(true),
-            }).unwrap();
+            before
+                .observe_attribute(EntityAttributeObservation {
+                    entity: entity(service),
+                    attribute: enabled.clone(),
+                    value: AttributeValue::Boolean(true),
+                })
+                .unwrap();
             let mut after = EntityAttributeState::new();
-            after.observe_attribute(EntityAttributeObservation {
-                entity: entity(service), attribute: enabled.clone(), value: AttributeValue::Boolean(false),
-            }).unwrap();
-            model.record_attempt("deploy", rel.clone(), rel, RelationalAttemptOutcome::Succeeded).unwrap();
-            model.record_attribute_attempt("deploy", before, after, RelationalAttemptOutcome::Succeeded).unwrap();
+            after
+                .observe_attribute(EntityAttributeObservation {
+                    entity: entity(service),
+                    attribute: enabled.clone(),
+                    value: AttributeValue::Boolean(false),
+                })
+                .unwrap();
+            model
+                .record_attempt(
+                    "deploy",
+                    rel.clone(),
+                    rel,
+                    RelationalAttemptOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record_attribute_attempt(
+                    "deploy",
+                    before,
+                    after,
+                    RelationalAttemptOutcome::Succeeded,
+                )
+                .unwrap();
         }
         let mut context = RelationalState::new();
-        context.observe(observation("service-q", "uses", "db-q", RelationTruth::Holds)).unwrap();
-        let evidence = model.attribute_change_pattern_evidence_in_matching_contexts("deploy", &context, 4, 4);
+        context
+            .observe(observation(
+                "service-q",
+                "uses",
+                "db-q",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
+        let evidence =
+            model.attribute_change_pattern_evidence_in_matching_contexts("deploy", &context, 4, 4);
         let key = EntityAttributeChangePattern::ValueChanged {
             entity: PatternTerm::Variable("v0".to_owned()),
             attribute: enabled,
@@ -2169,30 +2234,61 @@ mod tests {
             after: AttributeValue::Boolean(false),
         };
         let summary = evidence.get(&key).expect("generalized pattern");
-        assert_eq!((summary.attempts, summary.observed, summary.succeeded), (2, 2, 2));
+        assert_eq!(
+            (summary.attempts, summary.observed, summary.succeeded),
+            (2, 2, 2)
+        );
     }
 
     #[test]
     fn attribute_change_patterns_abstain_on_ambiguous_contexts() {
         let mut model = RelationalTransitionModel::new();
         let mut before_rel = RelationalState::new();
-        before_rel.observe(observation("svc-a", "uses", "db-a", RelationTruth::Holds)).unwrap();
-        before_rel.observe(observation("svc-b", "uses", "db-b", RelationTruth::Holds)).unwrap();
+        before_rel
+            .observe(observation("svc-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        before_rel
+            .observe(observation("svc-b", "uses", "db-b", RelationTruth::Holds))
+            .unwrap();
         let mut before_attr = EntityAttributeState::new();
-        before_attr.observe_attribute(EntityAttributeObservation {
-            entity: entity("svc-a"), attribute: AttributeType::new("enabled").unwrap(),
-            value: AttributeValue::Boolean(true),
-        }).unwrap();
+        before_attr
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-a"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
         let mut after_attr = EntityAttributeState::new();
-        after_attr.observe_attribute(EntityAttributeObservation {
-            entity: entity("svc-a"), attribute: AttributeType::new("enabled").unwrap(),
-            value: AttributeValue::Boolean(false),
-        }).unwrap();
-        model.record_attempt("deploy", before_rel.clone(), before_rel, RelationalAttemptOutcome::Succeeded).unwrap();
-        model.record_attribute_attempt("deploy", before_attr, after_attr, RelationalAttemptOutcome::Succeeded).unwrap();
+        after_attr
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-a"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                before_rel.clone(),
+                before_rel,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record_attribute_attempt(
+                "deploy",
+                before_attr,
+                after_attr,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
         let mut context = RelationalState::new();
-        context.observe(observation("svc-q", "uses", "db-q", RelationTruth::Holds)).unwrap();
-        assert!(model.attribute_change_pattern_evidence_in_matching_contexts("deploy", &context, 4, 4).is_empty());
+        context
+            .observe(observation("svc-q", "uses", "db-q", RelationTruth::Holds))
+            .unwrap();
+        assert!(model
+            .attribute_change_pattern_evidence_in_matching_contexts("deploy", &context, 4, 4)
+            .is_empty());
     }
 
     #[test]

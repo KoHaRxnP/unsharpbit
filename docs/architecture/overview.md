@@ -99,3 +99,25 @@ which candidate is explored first without becoming facts about the world.
 
 A regression test verifies that all candidates remain present and that
 unknown candidates retain their relative order around the prioritized ones.
+
+## Adaptive trust in relational predictions
+
+The relational transition model retains lifetime prediction verdict counts and
+can derive adjacent rolling windows from the ordered evaluation history. The
+window API reports correct, incorrect, and abstained evaluations separately;
+window boundaries count evaluations rather than elapsed time. Abstentions
+remain visible in the totals but are excluded from decisive accuracy.
+
+RelationalPredictionTrust provides a conservative descriptive assessment:
+no evaluations, insufficient recent decisive evidence, reliable, recent
+decline, or unreliable. A recent decline is reported only when both adjacent
+windows meet the caller's minimum decisive sample size and the recent
+correctness ratio is lower than the preceding window. A recent window without
+a strict majority of correct predictions is unreliable.
+
+This assessment is diagnostic only in the current increment. It does not
+rewrite learned transitions, erase historical evidence, or automatically
+disable actions. In particular, these counts are not calibrated probabilities
+and a decline is not proof of a causal environmental change. A later planner
+policy may use the typed assessment to reduce model influence while preserving
+candidate eligibility and execution-time verification.

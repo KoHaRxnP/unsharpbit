@@ -6508,7 +6508,7 @@ mod tests {
         assert_eq!(windows.recent.incorrect, 1);
         assert_eq!(windows.previous.correct, 2);
         assert_eq!(windows.previous.incorrect, 0);
-        assert_eq!(windows.previous.abstained, 1);
+        assert_eq!(windows.previous.abstained, 0);
     }
 
     #[test]

@@ -1027,6 +1027,24 @@ impl RelationalPredictionPerformanceWindows {
     }
 }
 
+/// Historical performance from a uniquely entity-renamed relational context.
+/// This is reference-only evidence and is never included in exact-context trust.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalContextReference {
+    pub source_context: RelationalState,
+    /// Maps source entity IDs to IDs in the queried context.
+    pub entity_mapping: BTreeMap<EntityId, EntityId>,
+    pub performance: RelationalPredictionPerformance,
+}
+
+/// Structurally equivalent historical contexts, kept separate from local trust.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RelationalContextReferenceReport {
+    pub structurally_equivalent: Vec<RelationalContextReference>,
+    pub ambiguous_contexts: u64,
+    pub budget_exceeded_contexts: u64,
+}
+
 /// Immutable evaluation tied to a prediction made before execution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelationalPredictionEvaluation {
@@ -3543,6 +3561,72 @@ impl RelationalTransitionModel {
     ) -> RelationalPredictionTrust {
         self.prediction_performance_windows_in_context_for(action_name, context, window_size)
             .assess_trust(minimum_recent_decisive)
+    }
+
+    /// Find historical evaluations from complete relational graphs that are
+    /// isomorphic to the supplied context under a unique entity-ID bijection.
+    /// Results are reference information only: this method does not affect
+    /// exact-context performance, trust, action ordering, or prediction.
+    pub fn structurally_equivalent_prediction_references_for(
+        &self,
+        action_name: &str,
+        context: &RelationalState,
+        max_entities: usize,
+    ) -> RelationalContextReferenceReport {
+        let mut historical_contexts = Vec::<RelationalState>::new();
+        for evaluation in self.prediction_evaluations_for(action_name) {
+            if let Some(source) = &evaluation.context {
+                if source != context && !historical_contexts.contains(source) {
+                    historical_contexts.push(source.clone());
+                }
+            }
+        }
+
+        let target = EntityAttributePredictionContext::new(
+            context.clone(),
+            EntityAttributeState::new(),
+        );
+        let mut report = RelationalContextReferenceReport::default();
+        for source_context in historical_contexts {
+            let source = EntityAttributePredictionContext::new(
+                source_context.clone(),
+                EntityAttributeState::new(),
+            );
+            match match_prediction_contexts_by_entity_renaming(&source, &target, max_entities) {
+                PredictionContextMatch::Unique(entity_mapping) => {
+                    let mut performance = RelationalPredictionPerformance::default();
+                    for evaluation in self.prediction_evaluations_for(action_name).iter().filter(
+                        |evaluation| evaluation.context.as_ref() == Some(&source_context),
+                    ) {
+                        match evaluation.verdict {
+                            Some(RelationalPredictionVerdict::Correct) => {
+                                performance.correct = performance.correct.saturating_add(1);
+                            }
+                            Some(RelationalPredictionVerdict::Incorrect) => {
+                                performance.incorrect = performance.incorrect.saturating_add(1);
+                            }
+                            None => {
+                                performance.abstained = performance.abstained.saturating_add(1);
+                            }
+                        }
+                    }
+                    report.structurally_equivalent.push(RelationalContextReference {
+                        source_context,
+                        entity_mapping,
+                        performance,
+                    });
+                }
+                PredictionContextMatch::Ambiguous => {
+                    report.ambiguous_contexts = report.ambiguous_contexts.saturating_add(1);
+                }
+                PredictionContextMatch::BudgetExceeded => {
+                    report.budget_exceeded_contexts =
+                        report.budget_exceeded_contexts.saturating_add(1);
+                }
+                PredictionContextMatch::NoMatch => {}
+            }
+        }
+        report
     }
 
     pub fn attempt_count(&self) -> usize {
@@ -6711,6 +6795,47 @@ mod tests {
         assert_eq!(
             model.prediction_trust_in_context_for("deploy", &context, 4, 1),
             RelationalPredictionTrust::Reliable
+        );
+    }
+
+    #[test]
+    fn structurally_equivalent_context_performance_is_reference_only() {
+        let mut model = RelationalTransitionModel::new();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: Vec::new(),
+            decisive_attempts: 3,
+        };
+        let mut historical = RelationalState::new();
+        historical
+            .observe(observation("service-a", "uses", "database-a", RelationTruth::Holds))
+            .unwrap();
+        let mut current = RelationalState::new();
+        current
+            .observe(observation("service-b", "uses", "database-b", RelationTruth::Holds))
+            .unwrap();
+
+        for _ in 0..3 {
+            model.evaluate_prediction_in_context(
+                "deploy",
+                &assessment,
+                RelationalAttemptOutcome::Succeeded,
+                &historical,
+            );
+        }
+
+        let references = model.structurally_equivalent_prediction_references_for(
+            "deploy",
+            &current,
+            7,
+        );
+        assert_eq!(references.structurally_equivalent.len(), 1);
+        assert_eq!(references.structurally_equivalent[0].performance.correct, 3);
+        assert_eq!(references.structurally_equivalent[0].performance.incorrect, 0);
+        assert_eq!(
+            model.prediction_trust_in_context_for("deploy", &current, 4, 2),
+            RelationalPredictionTrust::NoEvaluations
         );
     }
 

@@ -1054,11 +1054,14 @@ remain unknown; explicit incompatible values are contradictions. The
 prediction object is separate from `EntityAttributeState` and never writes
 predicted values into observations.
 
-This is a first prediction/evaluation API, not yet wired into the goal runner
-or planner. Repetition across attempts is evidence of prospective
-reproducibility, not proof of causation or a guarantee under distribution
-shift. No prediction can bypass action execution or goal verification.
+The atomic-snapshot goal runner now freezes these predictions before
+execution, evaluates them against the fresh post-action attribute snapshot,
+and appends the result to a separate per-action evaluation history before
+recording the new attempt. `Confirmed`, `Contradicted`, and `Unknown` remain prediction-evaluation results only:
+they do not alter `EntityAttributeState`, satisfy goals, or trigger replanning.
+The runner's goal verification and replanning continue to use directly
+observed environment state.
 
-Prediction evaluation is a pure comparison operation: callers must supply the
-fresh post-action attribute state, and the result is not recorded as an
-observation or fed back into the model automatically.
+Repetition across attempts is evidence of prospective reproducibility, not
+proof of causation or a guarantee under distribution shift. Evaluation history
+is inspectable but is not automatically fed back into hypothesis validation.

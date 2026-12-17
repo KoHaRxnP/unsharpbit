@@ -6524,13 +6524,18 @@ mod tests {
             model.prediction_trust_for("deploy", 4, 2),
             RelationalPredictionTrust::NoEvaluations
         );
-        model.evaluate_prediction("deploy", &assessment, RelationalAttemptOutcome::Succeeded);
+        for observed in [
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
+        ] {
+            model.evaluate_prediction("deploy", &assessment, observed);
+        }
         assert_eq!(
             model.prediction_trust_for("deploy", 4, 2),
             RelationalPredictionTrust::InsufficientRecentEvidence
         );
         for observed in [
-            RelationalAttemptOutcome::Succeeded,
             RelationalAttemptOutcome::Succeeded,
             RelationalAttemptOutcome::Failed,
             RelationalAttemptOutcome::Succeeded,
@@ -6538,7 +6543,7 @@ mod tests {
             model.evaluate_prediction("deploy", &assessment, observed);
         }
         assert_eq!(
-            model.prediction_trust_for("deploy", 2, 2),
+            model.prediction_trust_for("deploy", 3, 2),
             RelationalPredictionTrust::RecentDecline
         );
         let mut unreliable = RelationalTransitionModel::new();

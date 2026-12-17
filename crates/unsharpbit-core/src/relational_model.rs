@@ -3205,8 +3205,7 @@ mod tests {
             .observe(observation("z", "links", "y", RelationTruth::Holds))
             .unwrap();
 
-        let left_context =
-            EntityAttributePredictionContext::new(left, EntityAttributeState::new());
+        let left_context = EntityAttributePredictionContext::new(left, EntityAttributeState::new());
         let right_context =
             EntityAttributePredictionContext::new(right, EntityAttributeState::new());
         assert_eq!(

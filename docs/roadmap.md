@@ -1021,3 +1021,18 @@ still require a richer observation schema. This is historical evidence, not
 yet a learned causal or predictive world model. The next layer must introduce
 explicit typed attributes and source-scoped identity guarantees before it can
 reason about entity properties that are not represented by relations.
+
+#### Distinguishing contradicted and unknown attribute hypotheses
+
+Prospective attribute-pattern validation now distinguishes three observation states.
+An exact expected typed change is counted as observed. A different explicit
+post-action value is counted as contradicted only when the pre-action value
+establishes that the hypothesized transition was applicable. If the relevant
+attribute is omitted, or the required precondition value was not observed, the
+attempt is counted as unknown instead.
+
+This prevents partial snapshots from turning missing information into
+negative evidence. Contradictions are not yet used to train an alternative
+transition or alter planning; they are retained as inspectable evidence.
+Validation outcomes remain descriptive temporal associations, not causal
+claims.

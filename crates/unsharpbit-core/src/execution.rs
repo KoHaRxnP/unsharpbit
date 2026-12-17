@@ -329,12 +329,6 @@ where
             options.max_relations,
         );
         let assessment = policy_assessment.outcome;
-        let attribute_predictions = model.predict_attribute_changes(
-            &action.name,
-            &relational_before,
-            &attributes_before,
-            options.minimum_decisive_attempts,
-        );
         let report = executor
             .execute(action)
             .map_err(RelationalGoalRunError::Execution)?;
@@ -539,6 +533,12 @@ where
             options.max_relations,
         );
         let assessment = policy_assessment.outcome;
+        let attribute_predictions = model.predict_attribute_changes(
+            &action.name,
+            &relational_before,
+            &attributes_before,
+            options.minimum_decisive_attempts,
+        );
         let report = executor
             .execute(action)
             .map_err(RelationalGoalRunError::Execution)?;

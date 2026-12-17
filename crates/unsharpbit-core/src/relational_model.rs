@@ -6311,7 +6311,12 @@ mod tests {
         let idle = AttributeValue::text("idle");
         let mut source_relations = RelationalState::new();
         source_relations
-            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .observe(observation(
+                "service",
+                "uses",
+                "database",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         let mut source_attributes = EntityAttributeState::new();
         source_attributes
@@ -6384,20 +6389,21 @@ mod tests {
         let target = EntityId::new("api").unwrap();
         let mut source_relations = RelationalState::new();
         source_relations
-            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .observe(observation(
+                "service",
+                "uses",
+                "database",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         let mut target_relations = RelationalState::new();
         target_relations
             .observe(observation("api", "uses", "db", RelationTruth::Holds))
             .unwrap();
-        let source_context = EntityAttributePredictionContext::new(
-            source_relations,
-            EntityAttributeState::new(),
-        );
-        let target_context = EntityAttributePredictionContext::new(
-            target_relations,
-            EntityAttributeState::new(),
-        );
+        let source_context =
+            EntityAttributePredictionContext::new(source_relations, EntityAttributeState::new());
+        let target_context =
+            EntityAttributePredictionContext::new(target_relations, EntityAttributeState::new());
         let candidate = EntityAttributeRefinementCandidate {
             action_name: "start".to_owned(),
             source_prediction: EntityAttributeChange::BecameObserved {
@@ -6417,14 +6423,18 @@ mod tests {
         else {
             panic!("expected candidate to map");
         };
-        mapped.entity_mapping.insert(EntityId::new("service").unwrap(), EntityId::new("forged").unwrap());
+        mapped.entity_mapping.insert(
+            EntityId::new("service").unwrap(),
+            EntityId::new("forged").unwrap(),
+        );
         let mut model = RelationalTransitionModel::new();
         assert_eq!(
             model.accept_mapped_attribute_refinement_candidate(mapped, 7),
             Err(RelationalModelError::InvalidAttributeRefinementMapping)
         );
-        assert!(model.attribute_refinement_validations_for("start").is_empty());
+        assert!(model
+            .attribute_refinement_validations_for("start")
+            .is_empty());
         let _ = target;
     }
-
 }

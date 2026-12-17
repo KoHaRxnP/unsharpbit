@@ -2097,13 +2097,19 @@ impl RelationalTransitionModel {
         if candidate.action_name.trim().is_empty() {
             return Err(RelationalModelError::EmptyActionName);
         }
-        let validations = self.attribute_refinement_validations
-            .entry(candidate.action_name.clone()).or_default();
+        let validations = self
+            .attribute_refinement_validations
+            .entry(candidate.action_name.clone())
+            .or_default();
         if validations.iter().any(|v| v.candidate == candidate) {
             return Ok(false);
         }
         validations.push(EntityAttributeRefinementValidation {
-            candidate, attempts: 0, confirmed: 0, contradicted: 0, unknown: 0,
+            candidate,
+            attempts: 0,
+            confirmed: 0,
+            contradicted: 0,
+            unknown: 0,
         });
         Ok(true)
     }
@@ -2128,10 +2134,17 @@ impl RelationalTransitionModel {
             validation.attempts = validation.attempts.saturating_add(1);
             let (entity, attribute, expected, required_before) =
                 match &validation.candidate.observed_alternative {
-                    EntityAttributeChange::ValueChanged { entity, attribute, before, after } =>
-                        (entity, attribute, after, Some(before)),
-                    EntityAttributeChange::BecameObserved { entity, attribute, value } =>
-                        (entity, attribute, value, None),
+                    EntityAttributeChange::ValueChanged {
+                        entity,
+                        attribute,
+                        before,
+                        after,
+                    } => (entity, attribute, after, Some(before)),
+                    EntityAttributeChange::BecameObserved {
+                        entity,
+                        attribute,
+                        value,
+                    } => (entity, attribute, value, None),
                 };
             let precondition_holds = match required_before {
                 Some(value) => before.attribute_state.value_of(entity, attribute) == Some(value),
@@ -2157,8 +2170,10 @@ impl RelationalTransitionModel {
         &self,
         action_name: &str,
     ) -> &[EntityAttributeRefinementValidation] {
-        self.attribute_refinement_validations.get(action_name)
-            .map(Vec::as_slice).unwrap_or(&[])
+        self.attribute_refinement_validations
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     pub fn attribute_prediction_evaluations_for(

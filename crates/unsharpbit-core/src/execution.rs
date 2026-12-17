@@ -1891,9 +1891,9 @@ mod tests {
     #[test]
     fn atomic_world_snapshot_carries_attributes_and_relations_together() {
         use crate::relational_model::{
-            AttributeType, AttributeValue, EntityAttributeObservation, EntityId,
-            EntityAttributeState, RelationObservation, RelationTruth, RelationalFact,
-            RelationType, RelationalState,
+            AttributeType, AttributeValue, EntityAttributeObservation, EntityAttributeState,
+            EntityId, RelationObservation, RelationTruth, RelationType, RelationalFact,
+            RelationalState,
         };
 
         let service = EntityId::new("service-a").unwrap();
@@ -1927,10 +1927,9 @@ mod tests {
         };
 
         assert_eq!(
-            snapshot.attributes.value_of(
-                &service,
-                &AttributeType::new("enabled").unwrap()
-            ),
+            snapshot
+                .attributes
+                .value_of(&service, &AttributeType::new("enabled").unwrap()),
             Some(&AttributeValue::Boolean(true))
         );
         assert_eq!(snapshot.relations.known_relations().count(), 1);

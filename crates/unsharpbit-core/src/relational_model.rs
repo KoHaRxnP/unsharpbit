@@ -1345,10 +1345,7 @@ pub struct EntityAttributePredictionContext {
 }
 
 impl EntityAttributePredictionContext {
-    pub fn new(
-        relational_state: RelationalState,
-        attribute_state: EntityAttributeState,
-    ) -> Self {
+    pub fn new(relational_state: RelationalState, attribute_state: EntityAttributeState) -> Self {
         Self {
             relational_state,
             attribute_state,
@@ -1723,9 +1720,7 @@ impl RelationalTransitionModel {
         let previous_start = recent_start.saturating_sub(window_size);
         EntityAttributePredictionPerformance {
             lifetime,
-            recent: EntityAttributePredictionCounts::from_evaluations(
-                &evaluations[recent_start..],
-            ),
+            recent: EntityAttributePredictionCounts::from_evaluations(&evaluations[recent_start..]),
             previous: EntityAttributePredictionCounts::from_evaluations(
                 &evaluations[previous_start..recent_start],
             ),

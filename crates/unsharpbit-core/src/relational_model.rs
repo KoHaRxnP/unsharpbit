@@ -2554,7 +2554,7 @@ mod tests {
         let evidence =
             model.attribute_change_pattern_evidence_in_matching_contexts("deploy", &context, 4, 4);
         let key = EntityAttributeChangePattern::ValueChanged {
-            entity: PatternTerm::Variable("service".to_owned()),
+            entity: PatternTerm::Variable("v0".to_owned()),
             attribute: enabled,
             before: AttributeValue::Boolean(true),
             after: AttributeValue::Boolean(false),

@@ -1736,7 +1736,7 @@ pub fn assess_attribute_refinement_applicability(
     if current_context
         .relational_state
         .known_relations()
-        .any(|(fact, truth)| candidate_relations.get(&fact).is_some_and(|known| **known != truth))
+        .any(|(fact, truth)| candidate_relations.get(&fact).is_some_and(|known| *known != truth))
     {
         return AttributeRefinementApplicability::NotApplicable;
     }

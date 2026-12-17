@@ -154,3 +154,20 @@ conditions or action behavior. Exact-context trust remains NoEvaluations until
 that exact snapshot has its own prediction evaluations. This API currently
 compares complete known relation graphs only; it does not infer changes from
 omitted facts or attempt approximate/partial graph matching.
+
+## Relational context comparison
+
+`compare_relational_contexts` classifies two relational snapshots as exact,
+structurally equivalent under one unique entity-ID bijection, changed, ambiguous,
+or beyond the configured entity budget. Structural equivalence requires every
+known positive and negative relation to match under a complete bijection; it
+does not imply equivalence of hidden conditions or action behavior.
+
+When snapshots are changed, the returned `RelationalDelta` separates explicit
+known truth changes from coverage changes. `newly_observed` identifies facts
+that were unknown in the source and explicitly known in the target.
+`no_longer_observed` identifies facts that were known in the source but are
+unknown in the target. It does not mean those relations ceased to exist.
+Only an explicit Holds-to-DoesNotHold observation is a known negative truth
+change. The comparison is descriptive and does not alter prediction trust,
+reference evidence, planning, or execution.

@@ -907,6 +907,23 @@ as canonical graph patterns without claiming a unique identity correspondence.
 Unbound entities are not yet modeled as persistent objects with learned
 identity, attributes, or lifecycle.
 
+## Unified atomic entity world snapshots
+
+`RelationalWorldSnapshot` now carries three views from one provider revision:
+ordinary execution observations, typed relational observations, and
+`EntityAttributeState`. A provider must capture or derive all three from the
+same immutable revision; independently sampled views are not a coherent
+snapshot. This keeps attribute values and relations aligned when later
+learning compares pre-action and post-action world states.
+
+The goal-directed relational execution loop currently consumes ordinary
+observations for symbolic planning and relations for relational transition
+learning. The attribute state is now available in the same snapshot contract,
+but is not yet used to rank actions or update an attribute-transition model.
+That is intentional: attribute changes must first be compared as explicit
+before/after observations, with missing values treated as unknown and
+conflicting evidence preserved rather than silently overwritten.
+
 ## Typed entity attributes
 
 The entity model now has a separate `EntityAttributeState` for explicitly

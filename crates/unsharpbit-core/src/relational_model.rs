@@ -1688,6 +1688,77 @@ pub struct EntityAttributePredictionEvaluation {
     pub context: Option<EntityAttributePredictionContext>,
 }
 
+/// Whether a frozen attribute-refinement precondition applies to a current context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AttributeRefinementApplicability {
+    /// The complete known context matches, including a unique entity renaming.
+    Applicable,
+    /// An explicitly shared fact or attribute has a conflicting value.
+    NotApplicable,
+    /// The available observations cannot establish either match or mismatch.
+    Unknown,
+}
+
+/// Assess whether a candidate's frozen context applies to a current context.
+///
+/// Exact identity matches and unique complete structural isomorphisms are
+/// applicable. Explicit disagreements on shared entity identities are
+/// not-applicable. Missing facts, changed identity sets, ambiguous mappings,
+/// and budget exhaustion remain unknown rather than being treated as failure.
+pub fn assess_attribute_refinement_applicability(
+    candidate_context: &EntityAttributePredictionContext,
+    current_context: &EntityAttributePredictionContext,
+    max_entities: usize,
+) -> AttributeRefinementApplicability {
+    if candidate_context == current_context {
+        return AttributeRefinementApplicability::Applicable;
+    }
+
+    match match_prediction_contexts_by_entity_renaming(
+        candidate_context,
+        current_context,
+        max_entities,
+    ) {
+        PredictionContextMatch::Unique(_) => {
+            return AttributeRefinementApplicability::Applicable;
+        }
+        PredictionContextMatch::Ambiguous | PredictionContextMatch::BudgetExceeded => {
+            return AttributeRefinementApplicability::Unknown;
+        }
+        PredictionContextMatch::NoMatch => {}
+    }
+
+    let candidate_relations: BTreeMap<_, _> = candidate_context
+        .relational_state
+        .known_relations()
+        .map(|(fact, truth)| (fact, truth))
+        .collect();
+    if current_context
+        .relational_state
+        .known_relations()
+        .any(|(fact, truth)| candidate_relations.get(&fact).is_some_and(|known| **known != truth))
+    {
+        return AttributeRefinementApplicability::NotApplicable;
+    }
+
+    let candidate_attributes: BTreeMap<_, _> = candidate_context
+        .attribute_state
+        .known_attributes()
+        .map(|(entity, attribute, value)| ((entity, attribute), value))
+        .collect();
+    if current_context.attribute_state.known_attributes().any(
+        |(entity, attribute, value)| {
+            candidate_attributes
+                .get(&(entity, attribute))
+                .is_some_and(|known| *known != value)
+        },
+    ) {
+        return AttributeRefinementApplicability::NotApplicable;
+    }
+
+    AttributeRefinementApplicability::Unknown
+}
+
 /// A conservative alternative transition suggested by an explicit prediction
 /// mismatch. It is scoped to the exact pre-action context and is not a learned
 /// rule until independently validated on future attempts.
@@ -5666,6 +5737,107 @@ mod tests {
         assert_eq!(
             (observed.succeeded, observed.failed, observed.inconclusive),
             (1, 1, 0)
+        );
+    }
+
+    #[test]
+    fn refinement_applicability_distinguishes_match_conflict_and_unknown() {
+        let mut source_relations = RelationalState::new();
+        source_relations
+            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .unwrap();
+        let mut source_attributes = EntityAttributeState::new();
+        source_attributes.observe_entity(EntityId::new("service").unwrap());
+        source_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: EntityId::new("service").unwrap(),
+                attribute: AttributeType::new("status").unwrap(),
+                value: AttributeValue::text("idle"),
+            })
+            .unwrap();
+        let source = EntityAttributePredictionContext::new(
+            source_relations,
+            source_attributes,
+        );
+
+        let mut renamed_relations = RelationalState::new();
+        renamed_relations
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let mut renamed_attributes = EntityAttributeState::new();
+        renamed_attributes.observe_entity(EntityId::new("api").unwrap());
+        renamed_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: EntityId::new("api").unwrap(),
+                attribute: AttributeType::new("status").unwrap(),
+                value: AttributeValue::text("idle"),
+            })
+            .unwrap();
+        let renamed = EntityAttributePredictionContext::new(
+            renamed_relations,
+            renamed_attributes,
+        );
+        assert_eq!(
+            assess_attribute_refinement_applicability(&source, &renamed, 7),
+            AttributeRefinementApplicability::Applicable
+        );
+
+        let mut conflicting_relations = RelationalState::new();
+        conflicting_relations
+            .observe(observation(
+                "service",
+                "uses",
+                "database",
+                RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
+        let conflicting = EntityAttributePredictionContext::new(
+            conflicting_relations,
+            source.attribute_state.clone(),
+        );
+        assert_eq!(
+            assess_attribute_refinement_applicability(&source, &conflicting, 7),
+            AttributeRefinementApplicability::NotApplicable
+        );
+
+        let incomplete = EntityAttributePredictionContext::new(
+            RelationalState::new(),
+            EntityAttributeState::new(),
+        );
+        assert_eq!(
+            assess_attribute_refinement_applicability(&source, &incomplete, 7),
+            AttributeRefinementApplicability::Unknown
+        );
+    }
+
+    #[test]
+    fn refinement_applicability_abstains_on_ambiguous_entity_mapping() {
+        let mut source_relations = RelationalState::new();
+        source_relations
+            .observe(observation("hub-a", "connects", "leaf-a", RelationTruth::Holds))
+            .unwrap();
+        source_relations
+            .observe(observation("hub-a", "connects", "leaf-b", RelationTruth::Holds))
+            .unwrap();
+        let source = EntityAttributePredictionContext::new(
+            source_relations,
+            EntityAttributeState::new(),
+        );
+
+        let mut target_relations = RelationalState::new();
+        target_relations
+            .observe(observation("hub-x", "connects", "leaf-x", RelationTruth::Holds))
+            .unwrap();
+        target_relations
+            .observe(observation("hub-x", "connects", "leaf-y", RelationTruth::Holds))
+            .unwrap();
+        let target = EntityAttributePredictionContext::new(
+            target_relations,
+            EntityAttributeState::new(),
+        );
+        assert_eq!(
+            assess_attribute_refinement_applicability(&source, &target, 7),
+            AttributeRefinementApplicability::Unknown
         );
     }
 

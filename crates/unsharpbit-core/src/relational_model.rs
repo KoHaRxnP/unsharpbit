@@ -2666,57 +2666,114 @@ mod tests {
     fn validated_attribute_patterns_predict_without_mutating_observations() {
         let mut model = RelationalTransitionModel::new();
         let mut context = RelationalState::new();
-        context.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+        context
+            .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+            .unwrap();
         let context_pattern = canonical_pattern(&context, 4, 4).unwrap();
         let attribute = AttributeType::new("enabled").unwrap();
-        model.retain_attribute_change_pattern_hypothesis(
-            "deploy",
-            context_pattern,
-            EntityAttributeChangePattern::ValueChanged {
-                entity: PatternTerm::Variable("v0".to_owned()),
-                attribute: attribute.clone(),
-                before: AttributeValue::Boolean(true),
-                after: AttributeValue::Boolean(false),
-            },
-        ).unwrap();
+        model
+            .retain_attribute_change_pattern_hypothesis(
+                "deploy",
+                context_pattern,
+                EntityAttributeChangePattern::ValueChanged {
+                    entity: PatternTerm::Variable("v0".to_owned()),
+                    attribute: attribute.clone(),
+                    before: AttributeValue::Boolean(true),
+                    after: AttributeValue::Boolean(false),
+                },
+            )
+            .unwrap();
 
         let mut historical_before = EntityAttributeState::new();
-        historical_before.observe_attribute(EntityAttributeObservation {
-            entity: entity("svc-history"), attribute: attribute.clone(),
-            value: AttributeValue::Boolean(true),
-        }).unwrap();
+        historical_before
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-history"),
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
         let mut historical_after = EntityAttributeState::new();
-        historical_after.observe_attribute(EntityAttributeObservation {
-            entity: entity("svc-history"), attribute: attribute.clone(),
-            value: AttributeValue::Boolean(false),
-        }).unwrap();
+        historical_after
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-history"),
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
         let mut historical_context = RelationalState::new();
-        historical_context.observe(observation("svc-history", "uses", "db-history", RelationTruth::Holds)).unwrap();
-        model.record_attempt("deploy", historical_context.clone(), historical_context, RelationalAttemptOutcome::Succeeded).unwrap();
-        model.record_attribute_attempt("deploy", historical_before, historical_after, RelationalAttemptOutcome::Succeeded).unwrap();
+        historical_context
+            .observe(observation(
+                "svc-history",
+                "uses",
+                "db-history",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                historical_context.clone(),
+                historical_context,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record_attribute_attempt(
+                "deploy",
+                historical_before,
+                historical_after,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
 
         let mut current_relations = RelationalState::new();
-        current_relations.observe(observation("svc-current", "uses", "db-current", RelationTruth::Holds)).unwrap();
+        current_relations
+            .observe(observation(
+                "svc-current",
+                "uses",
+                "db-current",
+                RelationTruth::Holds,
+            ))
+            .unwrap();
         let mut current_attributes = EntityAttributeState::new();
-        current_attributes.observe_attribute(EntityAttributeObservation {
-            entity: entity("svc-current"), attribute: attribute.clone(),
-            value: AttributeValue::Boolean(true),
-        }).unwrap();
-        let predictions = model.predict_attribute_changes("deploy", &current_relations, &current_attributes, 1);
+        current_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-current"),
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
+        let predictions =
+            model.predict_attribute_changes("deploy", &current_relations, &current_attributes, 1);
         assert_eq!(predictions.len(), 1);
         assert_eq!(predictions[0].supporting_observations, 1);
-        assert_eq!(predictions[0].evaluate(&current_attributes), EntityAttributePredictionResult::Contradicted);
+        assert_eq!(
+            predictions[0].evaluate(&current_attributes),
+            EntityAttributePredictionResult::Contradicted
+        );
 
         let mut observed_after = EntityAttributeState::new();
-        observed_after.observe_attribute(EntityAttributeObservation {
-            entity: entity("svc-current"), attribute: attribute.clone(),
-            value: AttributeValue::Boolean(false),
-        }).unwrap();
-        assert_eq!(predictions[0].evaluate(&observed_after), EntityAttributePredictionResult::Confirmed);
+        observed_after
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-current"),
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+        assert_eq!(
+            predictions[0].evaluate(&observed_after),
+            EntityAttributePredictionResult::Confirmed
+        );
         let mut partial_after = EntityAttributeState::new();
         partial_after.observe_entity(entity("svc-current"));
-        assert_eq!(predictions[0].evaluate(&partial_after), EntityAttributePredictionResult::Unknown);
-        assert_eq!(current_attributes.value_of(&entity("svc-current"), &attribute), Some(&AttributeValue::Boolean(true)));
+        assert_eq!(
+            predictions[0].evaluate(&partial_after),
+            EntityAttributePredictionResult::Unknown
+        );
+        assert_eq!(
+            current_attributes.value_of(&entity("svc-current"), &attribute),
+            Some(&AttributeValue::Boolean(true))
+        );
     }
 
     #[test]

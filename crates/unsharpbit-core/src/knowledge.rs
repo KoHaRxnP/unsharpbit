@@ -231,7 +231,6 @@ impl<'a> PlanningKnowledgeView<'a> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,11 +281,9 @@ mod tests {
         knowledge.observe("service responds", "probe").unwrap();
         knowledge.predict("service responds", "model").unwrap();
 
-        assert!(
-            !knowledge
-                .planning_view()
-                .contains_observation("service responds")
-        );
+        assert!(!knowledge
+            .planning_view()
+            .contains_observation("service responds"));
     }
 
     #[test]

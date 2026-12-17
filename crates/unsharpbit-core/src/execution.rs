@@ -3222,7 +3222,10 @@ mod tests {
         });
 
         assert_eq!(
-            ordered.iter().map(|action| action.name.as_str()).collect::<Vec<_>>(),
+            ordered
+                .iter()
+                .map(|action| action.name.as_str())
+                .collect::<Vec<_>>(),
             [
                 "predicted-success",
                 "unknown-first",
@@ -3232,7 +3235,10 @@ mod tests {
         );
         assert_eq!(calls.len(), actions.len());
         assert_eq!(
-            ordered.iter().map(|action| action.name.clone()).collect::<std::collections::BTreeSet<_>>(),
+            ordered
+                .iter()
+                .map(|action| action.name.clone())
+                .collect::<std::collections::BTreeSet<_>>(),
             actions.iter().map(|action| action.name.clone()).collect()
         );
     }

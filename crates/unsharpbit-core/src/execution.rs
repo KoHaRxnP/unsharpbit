@@ -563,7 +563,14 @@ where
         for prediction in attribute_predictions {
             let result = prediction.evaluate(&attributes_after);
             model
-                .record_attribute_prediction_evaluation(prediction, result)
+                .record_attribute_prediction_evaluation_in_context(
+                    prediction,
+                    result,
+                    crate::relational_model::EntityAttributePredictionContext::new(
+                        relational_before.clone(),
+                        attributes_before.clone(),
+                    ),
+                )
                 .map_err(RelationalGoalRunError::Learning)?;
         }
         let (revision, _) = ingest_observations(

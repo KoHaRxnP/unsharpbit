@@ -1174,12 +1174,12 @@ impl EntityAttributeTransitionModel {
         let mut evidence = BTreeMap::new();
         for attempt in attempts {
             for change in &attempt.delta.changes {
-                evidence.entry(change.clone()).or_insert_with(|| {
-                    EntityAttributeChangeEvidence {
+                evidence
+                    .entry(change.clone())
+                    .or_insert_with(|| EntityAttributeChangeEvidence {
                         attempts: attempts.len() as u64,
                         ..EntityAttributeChangeEvidence::default()
-                    }
-                });
+                    });
             }
         }
         for (change, summary) in &mut evidence {

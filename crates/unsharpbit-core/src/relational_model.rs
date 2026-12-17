@@ -1334,10 +1334,7 @@ impl EntityAttributePredictionDiagnostic {
 impl EntityAttributePrediction {
     /// Preserve the actual observed value when a prediction is contradicted.
     /// Missing attributes remain unknown rather than being treated as false.
-    pub fn diagnose(
-        &self,
-        after: &EntityAttributeState,
-    ) -> EntityAttributePredictionDiagnostic {
+    pub fn diagnose(&self, after: &EntityAttributeState) -> EntityAttributePredictionDiagnostic {
         let (entity, attribute, expected_after) = match &self.expected_change {
             EntityAttributeChange::ValueChanged {
                 entity,

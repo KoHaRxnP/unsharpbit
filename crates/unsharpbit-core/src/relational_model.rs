@@ -6543,11 +6543,7 @@ mod tests {
         );
         let mut unreliable = RelationalTransitionModel::new();
         for _ in 0..2 {
-            unreliable.evaluate_prediction(
-                "deploy",
-                &assessment,
-                RelationalAttemptOutcome::Failed,
-            );
+            unreliable.evaluate_prediction("deploy", &assessment, RelationalAttemptOutcome::Failed);
         }
         assert_eq!(
             unreliable.prediction_trust_for("deploy", 2, 2),

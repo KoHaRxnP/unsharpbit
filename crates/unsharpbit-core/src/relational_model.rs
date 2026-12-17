@@ -6541,10 +6541,6 @@ mod tests {
             model.prediction_trust_for("deploy", 2, 2),
             RelationalPredictionTrust::RecentDecline
         );
-        assert_eq!(
-            model.prediction_trust_for("deploy", 2, 2),
-            RelationalPredictionTrust::RecentDecline
-        );
         let mut unreliable = RelationalTransitionModel::new();
         for _ in 0..2 {
             unreliable.evaluate_prediction(

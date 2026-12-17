@@ -2920,6 +2920,93 @@ mod tests {
     }
 
     #[test]
+    fn attribute_prediction_performance_is_separated_by_exact_context() {
+        let mut model = RelationalTransitionModel::new();
+        let mut first_relations = RelationalState::new();
+        first_relations
+            .observe(observation("service-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        let first_context = EntityAttributePredictionContext::new(
+            first_relations,
+            EntityAttributeState::new(),
+        );
+        let mut second_relations = RelationalState::new();
+        second_relations
+            .observe(observation("service-b", "uses", "db-b", RelationTruth::Holds))
+            .unwrap();
+        let second_context = EntityAttributePredictionContext::new(
+            second_relations,
+            EntityAttributeState::new(),
+        );
+        let prediction_for = |service: &str| EntityAttributePrediction {
+            action_name: "deploy".to_owned(),
+            expected_change: EntityAttributeChange::BecameObserved {
+                entity: entity(service),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(true),
+            },
+            supporting_observations: 2,
+            explicit_contradictions: 0,
+        };
+
+        for result in [
+            EntityAttributePredictionResult::Confirmed,
+            EntityAttributePredictionResult::Unknown,
+        ] {
+            model
+                .record_attribute_prediction_evaluation_in_context(
+                    prediction_for("service-a"),
+                    result,
+                    first_context.clone(),
+                )
+                .unwrap();
+        }
+        model
+            .record_attribute_prediction_evaluation_in_context(
+                prediction_for("service-b"),
+                EntityAttributePredictionResult::Contradicted,
+                second_context.clone(),
+            )
+            .unwrap();
+
+        assert_eq!(
+            model
+                .attribute_prediction_performance_in_context("deploy", &first_context, 1)
+                .lifetime,
+            EntityAttributePredictionCounts {
+                total: 2,
+                confirmed: 1,
+                contradicted: 0,
+                unknown: 1,
+            }
+        );
+        assert_eq!(
+            model
+                .attribute_prediction_performance_in_context("deploy", &second_context, 1)
+                .lifetime,
+            EntityAttributePredictionCounts {
+                total: 1,
+                confirmed: 0,
+                contradicted: 1,
+                unknown: 0,
+            }
+        );
+        assert_eq!(
+            model
+                .attribute_prediction_performance_in_context(
+                    "deploy",
+                    &EntityAttributePredictionContext::new(
+                        RelationalState::new(),
+                        EntityAttributeState::new(),
+                    ),
+                    1,
+                )
+                .lifetime,
+            EntityAttributePredictionCounts::default()
+        );
+    }
+
+    #[test]
     fn validated_attribute_patterns_predict_without_mutating_observations() {
         let mut model = RelationalTransitionModel::new();
         let mut context = RelationalState::new();

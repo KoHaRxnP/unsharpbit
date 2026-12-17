@@ -1643,14 +1643,10 @@ pub fn compare_relational_contexts(
         return RelationalContextComparison::Exact;
     }
 
-    let source_context = EntityAttributePredictionContext::new(
-        source.clone(),
-        EntityAttributeState::new(),
-    );
-    let target_context = EntityAttributePredictionContext::new(
-        target.clone(),
-        EntityAttributeState::new(),
-    );
+    let source_context =
+        EntityAttributePredictionContext::new(source.clone(), EntityAttributeState::new());
+    let target_context =
+        EntityAttributePredictionContext::new(target.clone(), EntityAttributeState::new());
     match match_prediction_contexts_by_entity_renaming(
         &source_context,
         &target_context,
@@ -6880,7 +6876,12 @@ mod tests {
 
         let mut changed = RelationalState::new();
         changed
-            .observe(observation("api-a", "uses", "db-a", RelationTruth::DoesNotHold))
+            .observe(observation(
+                "api-a",
+                "uses",
+                "db-a",
+                RelationTruth::DoesNotHold,
+            ))
             .unwrap();
         let RelationalContextComparison::Changed { difference } =
             compare_relational_contexts(&source, &changed, 7)
@@ -6913,17 +6914,37 @@ mod tests {
     fn relational_context_comparison_reports_ambiguous_and_budget_limited_matches() {
         let mut symmetric = RelationalState::new();
         symmetric
-            .observe(observation("root", "connected", "left", RelationTruth::Holds))
+            .observe(observation(
+                "root",
+                "connected",
+                "left",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         symmetric
-            .observe(observation("root", "connected", "right", RelationTruth::Holds))
+            .observe(observation(
+                "root",
+                "connected",
+                "right",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         let mut renamed_symmetric = RelationalState::new();
         renamed_symmetric
-            .observe(observation("origin", "connected", "first", RelationTruth::Holds))
+            .observe(observation(
+                "origin",
+                "connected",
+                "first",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         renamed_symmetric
-            .observe(observation("origin", "connected", "second", RelationTruth::Holds))
+            .observe(observation(
+                "origin",
+                "connected",
+                "second",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         assert_eq!(
             compare_relational_contexts(&symmetric, &renamed_symmetric, 7),

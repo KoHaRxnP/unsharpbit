@@ -292,7 +292,10 @@ where
                 )
                 .outcome
                 .prediction;
-            let trust_window = options.minimum_decisive_attempts.saturating_mul(2).max(4);
+            let trust_window = usize::try_from(options.minimum_decisive_attempts)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(2)
+                .max(4);
             (model.prediction_trust_for(
                 &candidate.name,
                 trust_window,
@@ -506,7 +509,10 @@ where
                 )
                 .outcome
                 .prediction;
-            let trust_window = options.minimum_decisive_attempts.saturating_mul(2).max(4);
+            let trust_window = usize::try_from(options.minimum_decisive_attempts)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(2)
+                .max(4);
             (model.prediction_trust_for(
                 &candidate.name,
                 trust_window,

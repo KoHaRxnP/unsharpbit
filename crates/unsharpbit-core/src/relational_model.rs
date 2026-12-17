@@ -1033,6 +1033,8 @@ pub struct RelationalPredictionEvaluation {
     pub predicted: Option<RelationalPredictedOutcome>,
     pub observed: RelationalAttemptOutcome,
     pub verdict: Option<RelationalPredictionVerdict>,
+    /// Exact pre-action context; None is reserved for context-free evaluations.
+    pub context: Option<RelationalState>,
 }
 
 /// A candidate context feature found beyond a matched structural pattern.
@@ -3359,13 +3361,40 @@ impl RelationalTransitionModel {
         }
     }
 
-    /// Score a prediction captured before execution, after the observed outcome is known.
-    /// Record the new attempt separately and only after this evaluation.
+    /// Score a prediction captured before execution without associating it with a context.
+    /// Prefer `evaluate_prediction_in_context` when the pre-action snapshot is available.
     pub fn evaluate_prediction(
         &mut self,
         action_name: &str,
         assessment: &RelationalOutcomeAssessment,
         observed: RelationalAttemptOutcome,
+    ) -> Option<RelationalPredictionVerdict> {
+        self.evaluate_prediction_recording_context(action_name, assessment, observed, None)
+    }
+
+    /// Score a prediction and retain the exact pre-action relational snapshot.
+    /// Context-scoped trust never transfers evaluations to structurally similar states.
+    pub fn evaluate_prediction_in_context(
+        &mut self,
+        action_name: &str,
+        assessment: &RelationalOutcomeAssessment,
+        observed: RelationalAttemptOutcome,
+        context: &RelationalState,
+    ) -> Option<RelationalPredictionVerdict> {
+        self.evaluate_prediction_recording_context(
+            action_name,
+            assessment,
+            observed,
+            Some(context.clone()),
+        )
+    }
+
+    fn evaluate_prediction_recording_context(
+        &mut self,
+        action_name: &str,
+        assessment: &RelationalOutcomeAssessment,
+        observed: RelationalAttemptOutcome,
+        context: Option<RelationalState>,
     ) -> Option<RelationalPredictionVerdict> {
         let predicted = assessment.prediction;
         let verdict = match (predicted, observed) {
@@ -3386,6 +3415,7 @@ impl RelationalTransitionModel {
                 predicted,
                 observed,
                 verdict,
+                context,
             });
         let performance = self
             .prediction_performance
@@ -3462,6 +3492,56 @@ impl RelationalTransitionModel {
         minimum_recent_decisive: u64,
     ) -> RelationalPredictionTrust {
         self.prediction_performance_windows_for(action_name, window_size)
+            .assess_trust(minimum_recent_decisive)
+    }
+
+    /// Compute rolling trust using only evaluations from this exact observed
+    /// relational state. No structural matching or context transfer is performed.
+    pub fn prediction_performance_windows_in_context_for(
+        &self,
+        action_name: &str,
+        context: &RelationalState,
+        window_size: usize,
+    ) -> RelationalPredictionPerformanceWindows {
+        let evaluations: Vec<_> = self
+            .prediction_evaluations_for(action_name)
+            .iter()
+            .filter(|evaluation| evaluation.context.as_ref() == Some(context))
+            .collect();
+        let summarize = |slice: &[&RelationalPredictionEvaluation]| {
+            let mut counts = RelationalPredictionPerformance::default();
+            for evaluation in slice {
+                match evaluation.verdict {
+                    Some(RelationalPredictionVerdict::Correct) => {
+                        counts.correct = counts.correct.saturating_add(1);
+                    }
+                    Some(RelationalPredictionVerdict::Incorrect) => {
+                        counts.incorrect = counts.incorrect.saturating_add(1);
+                    }
+                    None => counts.abstained = counts.abstained.saturating_add(1),
+                }
+            }
+            counts
+        };
+        let recent_start = evaluations.len().saturating_sub(window_size);
+        let previous_start = recent_start.saturating_sub(window_size);
+        RelationalPredictionPerformanceWindows {
+            lifetime: summarize(&evaluations),
+            recent: summarize(&evaluations[recent_start..]),
+            previous: summarize(&evaluations[previous_start..recent_start]),
+        }
+    }
+
+    /// Context-scoped trust is deliberately conservative: only exact snapshot
+    /// equality contributes evidence, and insufficient evidence abstains.
+    pub fn prediction_trust_in_context_for(
+        &self,
+        action_name: &str,
+        context: &RelationalState,
+        window_size: usize,
+        minimum_recent_decisive: u64,
+    ) -> RelationalPredictionTrust {
+        self.prediction_performance_windows_in_context_for(action_name, context, window_size)
             .assess_trust(minimum_recent_decisive)
     }
 
@@ -6553,6 +6633,84 @@ mod tests {
         assert_eq!(
             unreliable.prediction_trust_for("deploy", 2, 2),
             RelationalPredictionTrust::Unreliable
+        );
+    }
+
+    #[test]
+    fn relational_prediction_trust_is_scoped_to_exact_pre_action_context() {
+        let mut model = RelationalTransitionModel::new();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: Vec::new(),
+            decisive_attempts: 3,
+        };
+        let context_a = RelationalState::new();
+        let mut context_b = RelationalState::new();
+        context_b
+            .observe(observation("service", "state", "ready", RelationTruth::Holds))
+            .unwrap();
+
+        for _ in 0..3 {
+            model.evaluate_prediction_in_context(
+                "deploy",
+                &assessment,
+                RelationalAttemptOutcome::Succeeded,
+                &context_a,
+            );
+        }
+        for _ in 0..3 {
+            model.evaluate_prediction_in_context(
+                "deploy",
+                &assessment,
+                RelationalAttemptOutcome::Failed,
+                &context_b,
+            );
+        }
+
+        assert_eq!(
+            model.prediction_trust_in_context_for("deploy", &context_a, 4, 2),
+            RelationalPredictionTrust::Reliable
+        );
+        assert_eq!(
+            model.prediction_trust_in_context_for("deploy", &context_b, 4, 2),
+            RelationalPredictionTrust::Unreliable
+        );
+        let unseen_context = RelationalState::new();
+        assert_eq!(
+            model.prediction_trust_in_context_for("deploy", &unseen_context, 4, 2),
+            RelationalPredictionTrust::Reliable
+        );
+    }
+
+    #[test]
+    fn context_scoped_prediction_windows_do_not_include_context_free_evaluations() {
+        let mut model = RelationalTransitionModel::new();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: Vec::new(),
+            decisive_attempts: 1,
+        };
+        let context = RelationalState::new();
+        model.evaluate_prediction(
+            "deploy",
+            &assessment,
+            RelationalAttemptOutcome::Failed,
+        );
+        model.evaluate_prediction_in_context(
+            "deploy",
+            &assessment,
+            RelationalAttemptOutcome::Succeeded,
+            &context,
+        );
+        let windows =
+            model.prediction_performance_windows_in_context_for("deploy", &context, 4);
+        assert_eq!(windows.lifetime.correct, 1);
+        assert_eq!(windows.lifetime.incorrect, 0);
+        assert_eq!(
+            model.prediction_trust_in_context_for("deploy", &context, 4, 1),
+            RelationalPredictionTrust::Reliable
         );
     }
 

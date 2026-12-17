@@ -2681,7 +2681,7 @@ mod tests {
                 "deploy",
                 context_pattern,
                 EntityAttributeChangePattern::ValueChanged {
-                    entity: PatternTerm::Variable("v0".to_owned()),
+                    entity: PatternTerm::Variable("service".to_owned()),
                     attribute: attribute.clone(),
                     before: AttributeValue::Boolean(true),
                     after: AttributeValue::Boolean(false),
@@ -2800,7 +2800,7 @@ mod tests {
                 "deploy",
                 pattern,
                 EntityAttributeChangePattern::ValueChanged {
-                    entity: PatternTerm::Variable("v0".to_owned()),
+                    entity: PatternTerm::Variable("service".to_owned()),
                     attribute: attribute.clone(),
                     before: AttributeValue::Boolean(true),
                     after: AttributeValue::Boolean(false),

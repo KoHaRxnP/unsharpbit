@@ -42,6 +42,117 @@ impl RelationType {
     }
 }
 
+/// Caller-defined identity for an entity attribute.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+pub struct AttributeType(String);
+
+impl AttributeType {
+    pub fn new(value: impl Into<String>) -> Result<Self, RelationalModelError> {
+        let value = value.into();
+        if value.trim().is_empty() {
+            return Err(RelationalModelError::EmptyIdentifier);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Supported exact attribute values. Values are deliberately finite and
+/// totally ordered so observations can be stored and compared deterministically.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum AttributeValue {
+    Text(String),
+    Integer(i64),
+    Boolean(bool),
+}
+
+impl AttributeValue {
+    pub fn text(value: impl Into<String>) -> Self {
+        Self::Text(value.into())
+    }
+}
+
+/// One explicitly observed value for an entity attribute.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityAttributeObservation {
+    pub entity: EntityId,
+    pub attribute: AttributeType,
+    pub value: AttributeValue,
+}
+
+/// Partial typed entity state. Declared entities may have no known attributes;
+/// omitted attributes remain unknown rather than receiving default values.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EntityAttributeState {
+    entities: BTreeSet<EntityId>,
+    attributes: BTreeMap<(EntityId, AttributeType), AttributeValue>,
+}
+
+impl EntityAttributeState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record that an entity was explicitly observed, even if it is isolated.
+    pub fn observe_entity(&mut self, entity: EntityId) {
+        self.entities.insert(entity);
+    }
+
+    /// Record one typed attribute value. A conflicting value is rejected
+    /// without changing the state; callers must resolve source disagreement.
+    pub fn observe_attribute(
+        &mut self,
+        observation: EntityAttributeObservation,
+    ) -> Result<(), RelationalModelError> {
+        let key = (observation.entity.clone(), observation.attribute);
+        if let Some(existing) = self.attributes.get(&key) {
+            if existing != &observation.value {
+                return Err(RelationalModelError::ConflictingAttributeObservation);
+            }
+            return Ok(());
+        }
+        self.entities.insert(observation.entity);
+        self.attributes.insert(key, observation.value);
+        Ok(())
+    }
+
+    pub fn contains_entity(&self, entity: &EntityId) -> bool {
+        self.entities.contains(entity)
+    }
+
+    pub fn entities(&self) -> impl Iterator<Item = &EntityId> {
+        self.entities.iter()
+    }
+
+    pub fn value_of(
+        &self,
+        entity: &EntityId,
+        attribute: &AttributeType,
+    ) -> Option<&AttributeValue> {
+        self.attributes.get(&(entity.clone(), attribute.clone()))
+    }
+
+    pub fn attributes_for(
+        &self,
+        entity: &EntityId,
+    ) -> impl Iterator<Item = (&AttributeType, &AttributeValue)> {
+        self.attributes.iter().filter_map(move |((owner, attribute), value)| {
+            (owner == entity).then_some((attribute, value))
+        })
+    }
+
+    pub fn known_attributes(
+        &self,
+    ) -> impl Iterator<Item = (&EntityId, &AttributeType, &AttributeValue)> {
+        self.attributes
+            .iter()
+            .map(|((entity, attribute), value)| (entity, attribute, value))
+    }
+}
+
 /// A directed relation between two entities.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 pub struct RelationalFact {
@@ -931,6 +1042,7 @@ pub enum RelationalModelError {
     EmptyPatternVariable,
     EmptyPattern,
     ConflictingObservation,
+    ConflictingAttributeObservation,
     NonMonotonicSnapshotSequence,
 }
 
@@ -1567,6 +1679,68 @@ mod tests {
             fact: fact(s, r, o),
             truth,
         }
+    }
+
+    #[test]
+    fn typed_entity_attributes_preserve_values_and_isolated_entities() {
+        let mut state = EntityAttributeState::new();
+        let isolated = entity("isolated-worker");
+        state.observe_entity(isolated.clone());
+        let service = entity("service-a");
+        let enabled = AttributeType::new("enabled").unwrap();
+        let replicas = AttributeType::new("replicas").unwrap();
+        state.observe_attribute(EntityAttributeObservation {
+            entity: service.clone(),
+            attribute: enabled.clone(),
+            value: AttributeValue::Boolean(false),
+        }).unwrap();
+        state.observe_attribute(EntityAttributeObservation {
+            entity: service.clone(),
+            attribute: replicas.clone(),
+            value: AttributeValue::Integer(3),
+        }).unwrap();
+
+        assert!(state.contains_entity(&isolated));
+        assert!(state.attributes_for(&isolated).next().is_none());
+        assert_eq!(state.value_of(&service, &enabled), Some(&AttributeValue::Boolean(false)));
+        assert_eq!(state.value_of(&service, &replicas), Some(&AttributeValue::Integer(3)));
+        assert_eq!(state.value_of(&service, &AttributeType::new("region").unwrap()), None);
+    }
+
+    #[test]
+    fn typed_entity_attribute_conflicts_are_rejected_without_mutation() {
+        let mut state = EntityAttributeState::new();
+        let entity_id = entity("service");
+        let attribute = AttributeType::new("replicas").unwrap();
+        let initial = EntityAttributeObservation {
+            entity: entity_id.clone(),
+            attribute: attribute.clone(),
+            value: AttributeValue::Integer(2),
+        };
+        state.observe_attribute(initial).unwrap();
+        let before = state.clone();
+        assert_eq!(
+            state.observe_attribute(EntityAttributeObservation {
+                entity: entity_id,
+                attribute,
+                value: AttributeValue::Integer(4),
+            }),
+            Err(RelationalModelError::ConflictingAttributeObservation)
+        );
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn typed_entity_attributes_are_exactly_typed_and_deterministic() {
+        assert_ne!(AttributeValue::Text("true".to_owned()), AttributeValue::Boolean(true));
+        assert_ne!(AttributeValue::Integer(1), AttributeValue::Text("1".to_owned()));
+        let mut state = EntityAttributeState::new();
+        state.observe_attribute(EntityAttributeObservation {
+            entity: entity("service"),
+            attribute: AttributeType::new("version").unwrap(),
+            value: AttributeValue::text("1.2.0"),
+        }).unwrap();
+        assert_eq!(state.known_attributes().count(), 1);
     }
 
     #[test]

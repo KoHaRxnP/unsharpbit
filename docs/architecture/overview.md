@@ -61,3 +61,24 @@ guardrail, not proof that an arbitrary caller's input strings are truthful. The 
 direct observations. The lower-level `State` and search APIs remain available
 for simulation, model testing, and explicitly predictive use cases; they must
 not be confused with the observed-state execution boundary.
+
+## Knowledge-to-planner projection
+
+`KnowledgeBase` retains the latest epistemic classification for each
+statement. Its `planning_view()` exposes a deliberately narrower projection:
+only records whose current kind is `Observation` can be enumerated or copied
+into an `ObservedState`. Inferences, predictions, and unknowns remain
+inspectable in the knowledge base but cannot satisfy a real-world goal through
+this projection.
+
+The projection follows latest-record semantics. If a later record reclassifies
+a statement as a prediction, it is no longer included as an observation.
+This is a conservative rule for the current single-record current-state index;
+the append-only evidence ledger remains the separate historical record.
+
+This does not yet make validated learned transition models planner-authoritative.
+Such models remain advisory/predictive until a separate typed contract defines
+their validation criteria, applicability, and permitted influence on search.
+In particular, a validated prediction may eventually inform action ordering
+or expected transition costs, but must not be inserted as an observed world
+fact or satisfy an observed goal.

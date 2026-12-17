@@ -139,10 +139,11 @@ impl EntityAttributeState {
         &self,
         entity: &EntityId,
     ) -> impl Iterator<Item = (&AttributeType, &AttributeValue)> {
+        let entity = entity.clone();
         self.attributes
             .iter()
             .filter_map(move |((owner, attribute), value)| {
-                (owner == entity).then_some((attribute, value))
+                (owner == &entity).then_some((attribute, value))
             })
     }
 

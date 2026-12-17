@@ -1112,3 +1112,20 @@ transition is correct. Missing post-action data remains unknown. Candidate
 refinements must be proposed separately and validated only against future
 observations; no automatic hypothesis rewriting or planning influence is
 introduced by this diagnostic layer.
+
+
+## Reviewable refinement candidates from explicit mismatches
+
+Prediction evaluations can now optionally retain the exact diagnostic and
+pre-action context. An explicitly observed alternative value can produce an
+`EntityAttributeRefinementCandidate`: the candidate records the original
+prediction, the alternative typed change, and the exact context in which the
+mismatch was observed. Candidates are deduplicated but remain proposals only.
+
+Candidate generation does not infer a causal explanation, generalize across
+entity IDs, alter an existing frozen hypothesis, or feed the candidate into
+planning. Unknown/missing post-action observations produce no candidate.
+The exact context is intentionally retained rather than converted into a
+general rule. A future workflow must separately review a candidate, define
+appropriate prospective validation, and test it on later attempts before it
+can be considered supported.

@@ -1682,8 +1682,21 @@ pub fn structurally_equivalent_prediction_contexts(
 pub struct EntityAttributePredictionEvaluation {
     pub prediction: EntityAttributePrediction,
     pub result: EntityAttributePredictionResult,
+    /// Exact observation-level reason when the caller recorded one.
+    pub diagnostic: Option<EntityAttributePredictionDiagnostic>,
     /// None only for evaluations recorded through the context-free API.
     pub context: Option<EntityAttributePredictionContext>,
+}
+
+/// A conservative alternative transition suggested by an explicit prediction
+/// mismatch. It is scoped to the exact pre-action context and is not a learned
+/// rule until independently validated on future attempts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityAttributeRefinementCandidate {
+    pub action_name: String,
+    pub source_prediction: EntityAttributeChange,
+    pub observed_alternative: EntityAttributeChange,
+    pub exact_context: EntityAttributePredictionContext,
 }
 
 /// Outcome counts over attribute-prediction evaluations. These are descriptive
@@ -1943,7 +1956,7 @@ impl RelationalTransitionModel {
         if prediction.action_name.trim().is_empty() {
             return Err(RelationalModelError::EmptyActionName);
         }
-        self.record_attribute_prediction_evaluation_inner(prediction, result, None)
+        self.record_attribute_prediction_evaluation_inner(prediction, result, None, None)
     }
 
     /// Record an evaluation together with the exact observed pre-action context.
@@ -1958,13 +1971,35 @@ impl RelationalTransitionModel {
         if prediction.action_name.trim().is_empty() {
             return Err(RelationalModelError::EmptyActionName);
         }
-        self.record_attribute_prediction_evaluation_inner(prediction, result, Some(context))
+        self.record_attribute_prediction_evaluation_inner(prediction, result, None, Some(context))
+    }
+
+    /// Record a mismatch together with its explicit observed value and exact
+    /// pre-action context. This richer record can later yield a reviewable
+    /// refinement candidate; it is never promoted automatically.
+    pub fn record_attribute_prediction_diagnostic_in_context(
+        &mut self,
+        prediction: EntityAttributePrediction,
+        diagnostic: EntityAttributePredictionDiagnostic,
+        context: EntityAttributePredictionContext,
+    ) -> Result<(), RelationalModelError> {
+        if prediction.action_name.trim().is_empty() {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        let result = diagnostic.result();
+        self.record_attribute_prediction_evaluation_inner(
+            prediction,
+            result,
+            Some(diagnostic),
+            Some(context),
+        )
     }
 
     fn record_attribute_prediction_evaluation_inner(
         &mut self,
         prediction: EntityAttributePrediction,
         result: EntityAttributePredictionResult,
+        diagnostic: Option<EntityAttributePredictionDiagnostic>,
         context: Option<EntityAttributePredictionContext>,
     ) -> Result<(), RelationalModelError> {
         self.attribute_prediction_evaluations
@@ -1973,9 +2008,60 @@ impl RelationalTransitionModel {
             .push(EntityAttributePredictionEvaluation {
                 prediction,
                 result,
+                diagnostic,
                 context,
             });
         Ok(())
+    }
+
+    /// Return exact-context alternatives suggested by explicitly contradicted
+    /// predictions. These are candidates for review and future-only validation,
+    /// not causal explanations or accepted transition rules.
+    pub fn attribute_refinement_candidates(
+        &self,
+        action_name: &str,
+    ) -> Vec<EntityAttributeRefinementCandidate> {
+        let mut candidates = Vec::new();
+        for evaluation in self.attribute_prediction_evaluations_for(action_name) {
+            let (Some(context), Some(EntityAttributePredictionDiagnostic::ExplicitDifferentValue {
+                observed,
+            })) = (evaluation.context.as_ref(), evaluation.diagnostic.as_ref()) else {
+                continue;
+            };
+            let alternative = match &evaluation.prediction.expected_change {
+                EntityAttributeChange::ValueChanged {
+                    entity,
+                    attribute,
+                    before,
+                    after,
+                } if observed != after && observed != before => EntityAttributeChange::ValueChanged {
+                    entity: entity.clone(),
+                    attribute: attribute.clone(),
+                    before: before.clone(),
+                    after: observed.clone(),
+                },
+                EntityAttributeChange::BecameObserved {
+                    entity,
+                    attribute,
+                    value,
+                } if observed != value => EntityAttributeChange::BecameObserved {
+                    entity: entity.clone(),
+                    attribute: attribute.clone(),
+                    value: observed.clone(),
+                },
+                _ => continue,
+            };
+            let candidate = EntityAttributeRefinementCandidate {
+                action_name: evaluation.prediction.action_name.clone(),
+                source_prediction: evaluation.prediction.expected_change.clone(),
+                observed_alternative: alternative,
+                exact_context: context.clone(),
+            };
+            if !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+        candidates
     }
 
     pub fn attribute_prediction_evaluations_for(
@@ -2945,6 +3031,87 @@ mod tests {
             fact: fact(s, r, o),
             truth,
         }
+    }
+
+    #[test]
+    fn explicit_prediction_mismatches_yield_unaccepted_exact_context_candidates() {
+        let mut relations = RelationalState::new();
+        relations
+            .observe(observation("svc-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        let mut attributes = EntityAttributeState::new();
+        let service = entity("svc-a");
+        let enabled = AttributeType::new("enabled").unwrap();
+        attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: enabled.clone(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+        let context = EntityAttributePredictionContext::new(relations, attributes);
+        let prediction = EntityAttributePrediction {
+            action_name: "deploy".to_owned(),
+            expected_change: EntityAttributeChange::ValueChanged {
+                entity: service,
+                attribute: enabled,
+                before: AttributeValue::Boolean(false),
+                after: AttributeValue::Boolean(true),
+            },
+            supporting_observations: 3,
+            explicit_contradictions: 0,
+        };
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_attribute_prediction_diagnostic_in_context(
+                prediction.clone(),
+                EntityAttributePredictionDiagnostic::ExplicitDifferentValue {
+                    observed: AttributeValue::Boolean(true),
+                },
+                context.clone(),
+            )
+            .unwrap();
+
+        let candidates = model.attribute_refinement_candidates("deploy");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].source_prediction, prediction.expected_change);
+        assert_eq!(
+            candidates[0].observed_alternative,
+            EntityAttributeChange::ValueChanged {
+                entity: entity("svc-a"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                before: AttributeValue::Boolean(false),
+                after: AttributeValue::Boolean(true),
+            }
+        );
+        assert_eq!(candidates[0].exact_context, context);
+    }
+
+    #[test]
+    fn unknown_prediction_diagnostics_do_not_create_refinement_candidates() {
+        let context = EntityAttributePredictionContext::new(
+            RelationalState::new(),
+            EntityAttributeState::new(),
+        );
+        let prediction = EntityAttributePrediction {
+            action_name: "deploy".to_owned(),
+            expected_change: EntityAttributeChange::BecameObserved {
+                entity: entity("svc-a"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(true),
+            },
+            supporting_observations: 2,
+            explicit_contradictions: 0,
+        };
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_attribute_prediction_diagnostic_in_context(
+                prediction,
+                EntityAttributePredictionDiagnostic::MissingPostActionObservation,
+                context,
+            )
+            .unwrap();
+        assert!(model.attribute_refinement_candidates("deploy").is_empty());
     }
 
     #[test]

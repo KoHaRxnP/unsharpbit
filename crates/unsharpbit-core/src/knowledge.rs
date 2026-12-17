@@ -199,6 +199,40 @@ impl KnowledgeBase {
     }
 }
 
+    /// Return a read-only projection containing only directly observed facts.
+    pub fn planning_view(&self) -> PlanningKnowledgeView<'_> {
+        PlanningKnowledgeView { knowledge: self }
+    }
+}
+/// Read-only projection of the knowledge base for real-world planning.
+///
+/// Only the latest records explicitly classified as observations are exposed.
+/// Inferences, predictions, and unknowns remain available through the
+/// KnowledgeBase for analysis, but are not promoted into the planner's
+/// observed initial state.
+pub struct PlanningKnowledgeView<'a> {
+    knowledge: &'a KnowledgeBase,
+}
+
+impl<'a> PlanningKnowledgeView<'a> {
+    /// Iterate over facts whose latest knowledge record is an observation.
+    pub fn observed_statements(&self) -> impl Iterator<Item = &'a str> + 'a {
+        self.knowledge.records.values().filter_map(|record| {
+            (record.kind == EvidenceKind::Observation).then_some(record.statement.as_str())
+        })
+    }
+
+    /// Create an evidence-gated planner input without importing model outputs.
+    pub fn observed_state(&self) -> crate::ObservedState {
+        crate::ObservedState::from_statements(self.observed_statements())
+    }
+
+    pub fn contains_observation(&self, statement: &str) -> bool {
+        self.knowledge.is_observed(statement)
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +251,43 @@ mod tests {
         k.predict("service responds", "plan").unwrap();
         assert!(!k.is_observed("service responds"));
         assert_eq!(k.get("service responds").unwrap().revision, 5);
+    }
+
+    #[test]
+    fn planning_view_exposes_observations_but_not_model_outputs() {
+        let mut knowledge = KnowledgeBase::new();
+        knowledge.observe("service responds", "probe").unwrap();
+        knowledge.infer("cache is warm", "rule").unwrap();
+        knowledge.predict("queue will drain", "model").unwrap();
+        knowledge.mark_unknown("owner identified", "scan").unwrap();
+
+        let view = knowledge.planning_view();
+        assert_eq!(
+            view.observed_statements().collect::<Vec<_>>(),
+            ["service responds"]
+        );
+        assert!(view.contains_observation("service responds"));
+        assert!(!view.contains_observation("cache is warm"));
+        assert!(!view.contains_observation("queue will drain"));
+
+        let planner_input = view.observed_state();
+        assert!(planner_input.satisfies(&crate::Goal::new(["service responds"])));
+        assert!(!planner_input.satisfies(&crate::Goal::new(["cache is warm"])));
+        assert!(!planner_input.satisfies(&crate::Goal::new(["queue will drain"])));
+        assert!(!planner_input.satisfies(&crate::Goal::new(["owner identified"])));
+    }
+
+    #[test]
+    fn later_prediction_replaces_observation_in_planning_projection() {
+        let mut knowledge = KnowledgeBase::new();
+        knowledge.observe("service responds", "probe").unwrap();
+        knowledge.predict("service responds", "model").unwrap();
+
+        assert!(
+            !knowledge
+                .planning_view()
+                .contains_observation("service responds")
+        );
     }
 
     #[test]

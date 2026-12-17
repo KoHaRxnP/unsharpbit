@@ -1364,8 +1364,7 @@ pub fn structurally_equivalent_prediction_contexts(
     right: &EntityAttributePredictionContext,
     max_entities: usize,
 ) -> Option<bool> {
-    let mut left_entities: BTreeSet<EntityId> =
-        left.attribute_state.entities().cloned().collect();
+    let mut left_entities: BTreeSet<EntityId> = left.attribute_state.entities().cloned().collect();
     let mut right_entities: BTreeSet<EntityId> =
         right.attribute_state.entities().cloned().collect();
     for (fact, _) in left.relational_state.known_relations() {
@@ -1420,18 +1419,13 @@ pub fn structurally_equivalent_prediction_contexts(
             .attribute_state
             .known_attributes()
             .map(|(entity, attribute, value)| {
-                (
-                    (mapping[entity].clone(), attribute.clone()),
-                    value.clone(),
-                )
+                ((mapping[entity].clone(), attribute.clone()), value.clone())
             })
             .collect();
         let right_attributes: BTreeMap<_, _> = right
             .attribute_state
             .known_attributes()
-            .map(|(entity, attribute, value)| {
-                ((entity.clone(), attribute.clone()), value.clone())
-            })
+            .map(|(entity, attribute, value)| ((entity.clone(), attribute.clone()), value.clone()))
             .collect();
         if mapped_attributes != right_attributes {
             return false;
@@ -1455,13 +1449,7 @@ pub fn structurally_equivalent_prediction_contexts(
         mapping: &mut BTreeMap<EntityId, EntityId>,
     ) -> bool {
         if index == left_entities.len() {
-            return matches_under_mapping(
-                left,
-                right,
-                left_entities,
-                right_entities,
-                mapping,
-            );
+            return matches_under_mapping(left, right, left_entities, right_entities, mapping);
         }
         for target_index in 0..right_entities.len() {
             if used[target_index] {
@@ -1889,11 +1877,7 @@ impl RelationalTransitionModel {
             let Some(candidate) = evaluation.context.as_ref() else {
                 continue;
             };
-            match structurally_equivalent_prediction_contexts(
-                context,
-                candidate,
-                max_entities,
-            ) {
+            match structurally_equivalent_prediction_contexts(context, candidate, max_entities) {
                 Some(true) => evaluations.push(evaluation.clone()),
                 Some(false) => {}
                 None => return None,
@@ -1910,9 +1894,7 @@ impl RelationalTransitionModel {
         let previous_start = recent_start.saturating_sub(window_size);
         Some(EntityAttributePredictionPerformance {
             lifetime,
-            recent: EntityAttributePredictionCounts::from_evaluations(
-                &evaluations[recent_start..],
-            ),
+            recent: EntityAttributePredictionCounts::from_evaluations(&evaluations[recent_start..]),
             previous: EntityAttributePredictionCounts::from_evaluations(
                 &evaluations[previous_start..recent_start],
             ),
@@ -3137,7 +3119,12 @@ mod tests {
 
         let mut right_relations = RelationalState::new();
         right_relations
-            .observe(observation("service-z", "uses", "store-z", RelationTruth::Holds))
+            .observe(observation(
+                "service-z",
+                "uses",
+                "store-z",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         right_relations
             .observe(observation(
@@ -3157,10 +3144,8 @@ mod tests {
             .unwrap();
         right_attributes.observe_entity(entity("isolated-z"));
 
-        let left =
-            EntityAttributePredictionContext::new(left_relations, left_attributes);
-        let right =
-            EntityAttributePredictionContext::new(right_relations, right_attributes);
+        let left = EntityAttributePredictionContext::new(left_relations, left_attributes);
+        let right = EntityAttributePredictionContext::new(right_relations, right_attributes);
         assert_eq!(
             structurally_equivalent_prediction_contexts(&left, &right, 4),
             Some(true)
@@ -3185,12 +3170,15 @@ mod tests {
 
         let mut missing_negative = RelationalState::new();
         missing_negative
-            .observe(observation("service-z", "uses", "store-z", RelationTruth::Holds))
+            .observe(observation(
+                "service-z",
+                "uses",
+                "store-z",
+                RelationTruth::Holds,
+            ))
             .unwrap();
-        let incomplete = EntityAttributePredictionContext::new(
-            missing_negative,
-            right.attribute_state.clone(),
-        );
+        let incomplete =
+            EntityAttributePredictionContext::new(missing_negative, right.attribute_state.clone());
         assert_eq!(
             structurally_equivalent_prediction_contexts(&left, &incomplete, 4),
             Some(false)
@@ -3208,18 +3196,14 @@ mod tests {
         first_relations
             .observe(observation("svc-a", "uses", "db-a", RelationTruth::Holds))
             .unwrap();
-        let first_context = EntityAttributePredictionContext::new(
-            first_relations,
-            EntityAttributeState::new(),
-        );
+        let first_context =
+            EntityAttributePredictionContext::new(first_relations, EntityAttributeState::new());
         let mut second_relations = RelationalState::new();
         second_relations
             .observe(observation("svc-b", "uses", "db-b", RelationTruth::Holds))
             .unwrap();
-        let second_context = EntityAttributePredictionContext::new(
-            second_relations,
-            EntityAttributeState::new(),
-        );
+        let second_context =
+            EntityAttributePredictionContext::new(second_relations, EntityAttributeState::new());
         let prediction = |service: &str| EntityAttributePrediction {
             action_name: "deploy".to_owned(),
             expected_change: EntityAttributeChange::BecameObserved {
@@ -3246,12 +3230,7 @@ mod tests {
             .unwrap();
 
         let performance = model
-            .attribute_prediction_performance_in_equivalent_contexts(
-                "deploy",
-                &first_context,
-                4,
-                1,
-            )
+            .attribute_prediction_performance_in_equivalent_contexts("deploy", &first_context, 4, 1)
             .unwrap();
         assert_eq!(
             performance.lifetime,

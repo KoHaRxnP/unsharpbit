@@ -141,7 +141,7 @@ where
             RelationalAttemptOutcome::Inconclusive
         }
     };
-    let verdict = model.evaluate_prediction(&action.name, &assessment, observed);
+    let verdict = model.evaluate_prediction_in_context(&action.name, &assessment, observed, &before);
     let refinement_analysis =
         if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
             model.analyze_prediction_error(
@@ -296,8 +296,9 @@ where
                 .unwrap_or(usize::MAX)
                 .saturating_mul(2)
                 .max(4);
-            (model.prediction_trust_for(
+            (model.prediction_trust_in_context_for(
                 &candidate.name,
+                &relational_before,
                 trust_window,
                 options.minimum_decisive_attempts,
             ) == crate::relational_model::RelationalPredictionTrust::Reliable)

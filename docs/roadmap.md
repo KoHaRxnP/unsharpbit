@@ -964,6 +964,22 @@ must make attributes and relations part of one coherent world revision, then
 use observed attribute changes to test and refine transition hypotheses
 without treating temporal correlation as causation.
 
+## Entity-independent attribute transition patterns
+
+Typed attribute changes can now be abstracted across entity IDs when the
+changed entity is uniquely bound by a positive relational context in the
+pre-action snapshot. Attribute type and exact before/after values are
+preserved. The API pairs relational and attribute attempts by append order,
+requires the histories to remain aligned, and excludes zero/multiple context
+embeddings or non-injective bindings. Changes on entities outside the matched
+context are omitted. Every uniquely mapped attempt contributes to the
+denominator, including attempts without the specific change.
+
+This remains descriptive temporal association, not causal attribution,
+semantic attribute learning, or a verified action effect. It does not yet
+predict attribute values or alter action selection; prospective validation
+against fresh observations is required before predictive use.
+
 ## Entity identity and temporal relation history
 
 The relational model now includes an explicit `EntityHistoryModel` for accumulating

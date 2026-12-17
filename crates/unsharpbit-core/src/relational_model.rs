@@ -1335,12 +1335,35 @@ impl EntityAttributePrediction {
     }
 }
 
+/// Exact pre-action environment context used to scope prediction evaluation.
+/// Entity identifiers and all explicitly known facts are preserved; no
+/// canonicalization or cross-entity generalization is performed here.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityAttributePredictionContext {
+    pub relational_state: RelationalState,
+    pub attribute_state: EntityAttributeState,
+}
+
+impl EntityAttributePredictionContext {
+    pub fn new(
+        relational_state: RelationalState,
+        attribute_state: EntityAttributeState,
+    ) -> Self {
+        Self {
+            relational_state,
+            attribute_state,
+        }
+    }
+}
+
 /// One prospective typed-attribute prediction evaluated against a fresh snapshot.
 /// Kept separate from observations and from the hypothesis-training history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EntityAttributePredictionEvaluation {
     pub prediction: EntityAttributePrediction,
     pub result: EntityAttributePredictionResult,
+    /// None only for evaluations recorded through the context-free API.
+    pub context: Option<EntityAttributePredictionContext>,
 }
 
 /// Outcome counts over attribute-prediction evaluations. These are descriptive
@@ -1600,10 +1623,38 @@ impl RelationalTransitionModel {
         if prediction.action_name.trim().is_empty() {
             return Err(RelationalModelError::EmptyActionName);
         }
+        self.record_attribute_prediction_evaluation_inner(prediction, result, None)
+    }
+
+    /// Record an evaluation together with the exact observed pre-action context.
+    /// This enables context-specific diagnostics without transferring evidence
+    /// between different entity identities or partial-world snapshots.
+    pub fn record_attribute_prediction_evaluation_in_context(
+        &mut self,
+        prediction: EntityAttributePrediction,
+        result: EntityAttributePredictionResult,
+        context: EntityAttributePredictionContext,
+    ) -> Result<(), RelationalModelError> {
+        if prediction.action_name.trim().is_empty() {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        self.record_attribute_prediction_evaluation_inner(prediction, result, Some(context))
+    }
+
+    fn record_attribute_prediction_evaluation_inner(
+        &mut self,
+        prediction: EntityAttributePrediction,
+        result: EntityAttributePredictionResult,
+        context: Option<EntityAttributePredictionContext>,
+    ) -> Result<(), RelationalModelError> {
         self.attribute_prediction_evaluations
             .entry(prediction.action_name.clone())
             .or_default()
-            .push(EntityAttributePredictionEvaluation { prediction, result });
+            .push(EntityAttributePredictionEvaluation {
+                prediction,
+                result,
+                context,
+            });
         Ok(())
     }
 
@@ -1644,6 +1695,40 @@ impl RelationalTransitionModel {
             lifetime,
             recent,
             previous,
+        }
+    }
+
+    /// Summarize evaluations recorded in one exact pre-action context.
+    /// Context matching is structural and identity-preserving.
+    pub fn attribute_prediction_performance_in_context(
+        &self,
+        action_name: &str,
+        context: &EntityAttributePredictionContext,
+        window_size: usize,
+    ) -> EntityAttributePredictionPerformance {
+        let evaluations: Vec<_> = self
+            .attribute_prediction_evaluations_for(action_name)
+            .iter()
+            .filter(|evaluation| evaluation.context.as_ref() == Some(context))
+            .cloned()
+            .collect();
+        let lifetime = EntityAttributePredictionCounts::from_evaluations(&evaluations);
+        if window_size == 0 {
+            return EntityAttributePredictionPerformance {
+                lifetime,
+                ..EntityAttributePredictionPerformance::default()
+            };
+        }
+        let recent_start = evaluations.len().saturating_sub(window_size);
+        let previous_start = recent_start.saturating_sub(window_size);
+        EntityAttributePredictionPerformance {
+            lifetime,
+            recent: EntityAttributePredictionCounts::from_evaluations(
+                &evaluations[recent_start..],
+            ),
+            previous: EntityAttributePredictionCounts::from_evaluations(
+                &evaluations[previous_start..recent_start],
+            ),
         }
     }
 

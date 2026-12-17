@@ -1209,3 +1209,18 @@ a separate review artifact containing the original candidate, translated
 changes, current context, and correspondence. It does not accept the
 candidate, mutate validation counters, update observations, modify prediction
 rules, or affect planning and execution.
+
+### Explicit acceptance of mapped refinement candidates
+
+A caller can explicitly pass a mapped review artifact to
+`accept_mapped_attribute_refinement_candidate`. Before recording it, the
+model recomputes the bounded context correspondence and compares the complete
+result, rejecting caller-modified or stale mapping data. On acceptance, a new
+candidate is stored with the translated entity IDs and the current exact
+context. Its prospective validation counters start at zero; source-context
+history and the discovery mismatch are not imported.
+
+This operation is an explicit transition into prospective review only. It
+does not activate a prediction, alter observed state, or influence planning.
+Subsequent validation remains restricted to exact matches of the accepted
+current context.

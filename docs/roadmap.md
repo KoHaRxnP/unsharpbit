@@ -1094,3 +1094,21 @@ abstain, so entity-specific predictions are never assigned to an arbitrary
 target. These remain empirical predictions, not causal guarantees; the
 predictions do not mutate observations, satisfy goals, or bypass execution and
 verification. Automatic action-selection gating is not implemented.
+
+
+## Inspectable prediction mismatch diagnostics
+
+Attribute prediction evaluation now exposes a diagnostic alongside the existing
+three-way result. A confirmed prediction records that the expected typed value
+was explicitly observed; a contradicted prediction retains the actual different
+typed value; and an unknown prediction records that the post-action snapshot
+did not report the attribute. The existing `evaluate` API remains compatible
+and derives its result from this diagnostic.
+
+This is a measurement-level diagnosis only. An explicit mismatch does not
+identify why the environment differed, does not prove that the action caused
+the mismatch, and does not establish that an alternative precondition or
+transition is correct. Missing post-action data remains unknown. Candidate
+refinements must be proposed separately and validated only against future
+observations; no automatic hypothesis rewriting or planning influence is
+introduced by this diagnostic layer.

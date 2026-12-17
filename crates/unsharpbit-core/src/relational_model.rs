@@ -1312,8 +1312,32 @@ pub enum EntityAttributePredictionResult {
     Unknown,
 }
 
+/// Inspectable reason for a prediction evaluation. A different explicit value
+/// is retained so later diagnosis can distinguish a mismatch from missing data.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EntityAttributePredictionDiagnostic {
+    ExpectedValueObserved,
+    ExplicitDifferentValue { observed: AttributeValue },
+    MissingPostActionObservation,
+}
+
+impl EntityAttributePredictionDiagnostic {
+    pub fn result(&self) -> EntityAttributePredictionResult {
+        match self {
+            Self::ExpectedValueObserved => EntityAttributePredictionResult::Confirmed,
+            Self::ExplicitDifferentValue { .. } => EntityAttributePredictionResult::Contradicted,
+            Self::MissingPostActionObservation => EntityAttributePredictionResult::Unknown,
+        }
+    }
+}
+
 impl EntityAttributePrediction {
-    pub fn evaluate(&self, after: &EntityAttributeState) -> EntityAttributePredictionResult {
+    /// Preserve the actual observed value when a prediction is contradicted.
+    /// Missing attributes remain unknown rather than being treated as false.
+    pub fn diagnose(
+        &self,
+        after: &EntityAttributeState,
+    ) -> EntityAttributePredictionDiagnostic {
         let (entity, attribute, expected_after) = match &self.expected_change {
             EntityAttributeChange::ValueChanged {
                 entity,
@@ -1328,10 +1352,18 @@ impl EntityAttributePrediction {
             } => (entity, attribute, value),
         };
         match after.value_of(entity, attribute) {
-            Some(value) if value == expected_after => EntityAttributePredictionResult::Confirmed,
-            Some(_) => EntityAttributePredictionResult::Contradicted,
-            None => EntityAttributePredictionResult::Unknown,
+            Some(value) if value == expected_after => {
+                EntityAttributePredictionDiagnostic::ExpectedValueObserved
+            }
+            Some(value) => EntityAttributePredictionDiagnostic::ExplicitDifferentValue {
+                observed: value.clone(),
+            },
+            None => EntityAttributePredictionDiagnostic::MissingPostActionObservation,
         }
+    }
+
+    pub fn evaluate(&self, after: &EntityAttributeState) -> EntityAttributePredictionResult {
+        self.diagnose(after).result()
     }
 }
 
@@ -3851,11 +3883,35 @@ mod tests {
             predictions[0].evaluate(&observed_after),
             EntityAttributePredictionResult::Confirmed
         );
+        assert_eq!(
+            predictions[0].diagnose(&observed_after),
+            EntityAttributePredictionDiagnostic::ExpectedValueObserved
+        );
+
+        let mut mismatched_after = EntityAttributeState::new();
+        mismatched_after
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-current"),
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
+        assert_eq!(
+            predictions[0].diagnose(&mismatched_after),
+            EntityAttributePredictionDiagnostic::ExplicitDifferentValue {
+                observed: AttributeValue::Boolean(true),
+            }
+        );
+
         let mut partial_after = EntityAttributeState::new();
         partial_after.observe_entity(entity("svc-current"));
         assert_eq!(
             predictions[0].evaluate(&partial_after),
             EntityAttributePredictionResult::Unknown
+        );
+        assert_eq!(
+            predictions[0].diagnose(&partial_after),
+            EntityAttributePredictionDiagnostic::MissingPostActionObservation
         );
         assert_eq!(
             current_attributes.value_of(&entity("svc-current"), &attribute),

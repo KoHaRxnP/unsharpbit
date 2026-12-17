@@ -3112,6 +3112,170 @@ mod tests {
     }
 
     #[test]
+    fn structural_context_equivalence_preserves_polarity_and_attributes() {
+        let mut left_relations = RelationalState::new();
+        left_relations
+            .observe(observation("api-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        left_relations
+            .observe(observation(
+                "api-a",
+                "owns",
+                "db-a",
+                RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
+        let mut left_attributes = EntityAttributeState::new();
+        left_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("api-a"),
+                attribute: AttributeType::new("tier").unwrap(),
+                value: AttributeValue::Text("primary".to_owned()),
+            })
+            .unwrap();
+        left_attributes.observe_entity(entity("isolated-a"));
+
+        let mut right_relations = RelationalState::new();
+        right_relations
+            .observe(observation("service-z", "uses", "store-z", RelationTruth::Holds))
+            .unwrap();
+        right_relations
+            .observe(observation(
+                "service-z",
+                "owns",
+                "store-z",
+                RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
+        let mut right_attributes = EntityAttributeState::new();
+        right_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("service-z"),
+                attribute: AttributeType::new("tier").unwrap(),
+                value: AttributeValue::Text("primary".to_owned()),
+            })
+            .unwrap();
+        right_attributes.observe_entity(entity("isolated-z"));
+
+        let left =
+            EntityAttributePredictionContext::new(left_relations, left_attributes);
+        let right =
+            EntityAttributePredictionContext::new(right_relations, right_attributes);
+        assert_eq!(
+            structurally_equivalent_prediction_contexts(&left, &right, 4),
+            Some(true)
+        );
+
+        let mut changed_attributes = right.attribute_state.clone();
+        changed_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("isolated-z"),
+                attribute: AttributeType::new("tier").unwrap(),
+                value: AttributeValue::Text("secondary".to_owned()),
+            })
+            .unwrap();
+        let changed = EntityAttributePredictionContext::new(
+            right.relational_state.clone(),
+            changed_attributes,
+        );
+        assert_eq!(
+            structurally_equivalent_prediction_contexts(&left, &changed, 4),
+            Some(false)
+        );
+
+        let mut missing_negative = RelationalState::new();
+        missing_negative
+            .observe(observation("service-z", "uses", "store-z", RelationTruth::Holds))
+            .unwrap();
+        let incomplete = EntityAttributePredictionContext::new(
+            missing_negative,
+            right.attribute_state.clone(),
+        );
+        assert_eq!(
+            structurally_equivalent_prediction_contexts(&left, &incomplete, 4),
+            Some(false)
+        );
+        assert_eq!(
+            structurally_equivalent_prediction_contexts(&left, &right, 1),
+            None
+        );
+    }
+
+    #[test]
+    fn equivalent_context_performance_aggregates_renamed_entities_only() {
+        let mut model = RelationalTransitionModel::new();
+        let mut first_relations = RelationalState::new();
+        first_relations
+            .observe(observation("svc-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        let first_context = EntityAttributePredictionContext::new(
+            first_relations,
+            EntityAttributeState::new(),
+        );
+        let mut second_relations = RelationalState::new();
+        second_relations
+            .observe(observation("svc-b", "uses", "db-b", RelationTruth::Holds))
+            .unwrap();
+        let second_context = EntityAttributePredictionContext::new(
+            second_relations,
+            EntityAttributeState::new(),
+        );
+        let prediction = |service: &str| EntityAttributePrediction {
+            action_name: "deploy".to_owned(),
+            expected_change: EntityAttributeChange::BecameObserved {
+                entity: entity(service),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(true),
+            },
+            supporting_observations: 2,
+            explicit_contradictions: 0,
+        };
+        model
+            .record_attribute_prediction_evaluation_in_context(
+                prediction("svc-a"),
+                EntityAttributePredictionResult::Confirmed,
+                first_context.clone(),
+            )
+            .unwrap();
+        model
+            .record_attribute_prediction_evaluation_in_context(
+                prediction("svc-b"),
+                EntityAttributePredictionResult::Contradicted,
+                second_context,
+            )
+            .unwrap();
+
+        let performance = model
+            .attribute_prediction_performance_in_equivalent_contexts(
+                "deploy",
+                &first_context,
+                4,
+                1,
+            )
+            .unwrap();
+        assert_eq!(
+            performance.lifetime,
+            EntityAttributePredictionCounts {
+                total: 2,
+                confirmed: 1,
+                contradicted: 1,
+                unknown: 0,
+            }
+        );
+        assert_eq!(performance.recent.contradicted, 1);
+        assert_eq!(performance.previous.confirmed, 1);
+        assert_eq!(
+            model.attribute_prediction_performance_in_equivalent_contexts(
+                "deploy",
+                &first_context,
+                1,
+                1,
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn attribute_prediction_performance_is_separated_by_exact_context() {
         let mut model = RelationalTransitionModel::new();
         let mut first_relations = RelationalState::new();

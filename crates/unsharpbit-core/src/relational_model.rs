@@ -3190,6 +3190,32 @@ mod tests {
     }
 
     #[test]
+    fn structural_context_equivalence_rejects_non_isomorphic_relation_graphs() {
+        let mut left = RelationalState::new();
+        left.observe(observation("a", "links", "b", RelationTruth::Holds))
+            .unwrap();
+        left.observe(observation("b", "links", "c", RelationTruth::Holds))
+            .unwrap();
+
+        let mut right = RelationalState::new();
+        right
+            .observe(observation("x", "links", "y", RelationTruth::Holds))
+            .unwrap();
+        right
+            .observe(observation("z", "links", "y", RelationTruth::Holds))
+            .unwrap();
+
+        let left_context =
+            EntityAttributePredictionContext::new(left, EntityAttributeState::new());
+        let right_context =
+            EntityAttributePredictionContext::new(right, EntityAttributeState::new());
+        assert_eq!(
+            structurally_equivalent_prediction_contexts(&left_context, &right_context, 4),
+            Some(false)
+        );
+    }
+
+    #[test]
     fn equivalent_context_performance_aggregates_renamed_entities_only() {
         let mut model = RelationalTransitionModel::new();
         let mut first_relations = RelationalState::new();

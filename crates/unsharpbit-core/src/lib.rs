@@ -513,7 +513,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[test]
     fn observed_planning_input_cannot_be_seeded_with_inferred_facts() {
         let initial = ObservedState::from_statements(["source exists"]);
         assert!(initial.as_state().has_observed("source exists"));

@@ -1353,6 +1353,162 @@ impl EntityAttributePredictionContext {
     }
 }
 
+/// Result of matching two complete prediction contexts modulo entity-ID renaming.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PredictionContextMatch {
+    NoMatch,
+    Unique(BTreeMap<EntityId, EntityId>),
+    Ambiguous,
+    BudgetExceeded,
+}
+
+/// Find an entity-ID bijection between two complete observed contexts.
+/// Ambiguous mappings are reported separately because entity-specific
+/// predictions cannot safely be transferred through a symmetric graph.
+pub fn match_prediction_contexts_by_entity_renaming(
+    source: &EntityAttributePredictionContext,
+    target: &EntityAttributePredictionContext,
+    max_entities: usize,
+) -> PredictionContextMatch {
+    let mut source_entities: BTreeSet<EntityId> =
+        source.attribute_state.entities().cloned().collect();
+    let mut target_entities: BTreeSet<EntityId> =
+        target.attribute_state.entities().cloned().collect();
+    for (fact, _) in source.relational_state.known_relations() {
+        source_entities.insert(fact.subject.clone());
+        source_entities.insert(fact.object.clone());
+    }
+    for (fact, _) in target.relational_state.known_relations() {
+        target_entities.insert(fact.subject.clone());
+        target_entities.insert(fact.object.clone());
+    }
+    if source_entities.len() != target_entities.len() {
+        return PredictionContextMatch::NoMatch;
+    }
+    let count = source_entities.len();
+    if count > max_entities.min(7) {
+        return PredictionContextMatch::BudgetExceeded;
+    }
+    let source_entities: Vec<_> = source_entities.into_iter().collect();
+    let target_entities: Vec<_> = target_entities.into_iter().collect();
+
+    fn is_match(
+        source: &EntityAttributePredictionContext,
+        target: &EntityAttributePredictionContext,
+        source_entities: &[EntityId],
+        target_entities: &[EntityId],
+        mapping: &BTreeMap<EntityId, EntityId>,
+    ) -> bool {
+        let mapped_relations: BTreeMap<_, _> = source
+            .relational_state
+            .known_relations()
+            .map(|(fact, truth)| {
+                (
+                    RelationalFact::new(
+                        mapping[&fact.subject].clone(),
+                        fact.relation.clone(),
+                        mapping[&fact.object].clone(),
+                    ),
+                    truth,
+                )
+            })
+            .collect();
+        let target_relations: BTreeMap<_, _> = target
+            .relational_state
+            .known_relations()
+            .map(|(fact, truth)| (fact.clone(), truth))
+            .collect();
+        if mapped_relations != target_relations {
+            return false;
+        }
+        let mapped_attributes: BTreeMap<_, _> = source
+            .attribute_state
+            .known_attributes()
+            .map(|(entity, attribute, value)| {
+                ((mapping[entity].clone(), attribute.clone()), value.clone())
+            })
+            .collect();
+        let target_attributes: BTreeMap<_, _> = target
+            .attribute_state
+            .known_attributes()
+            .map(|(entity, attribute, value)| {
+                ((entity.clone(), attribute.clone()), value.clone())
+            })
+            .collect();
+        if mapped_attributes != target_attributes {
+            return false;
+        }
+        let mapped_entities: BTreeSet<_> = source_entities
+            .iter()
+            .map(|entity| mapping[entity].clone())
+            .collect();
+        mapped_entities == target_entities.iter().cloned().collect()
+    }
+
+    fn search(
+        index: usize,
+        source: &EntityAttributePredictionContext,
+        target: &EntityAttributePredictionContext,
+        source_entities: &[EntityId],
+        target_entities: &[EntityId],
+        used: &mut [bool],
+        mapping: &mut BTreeMap<EntityId, EntityId>,
+        matches: &mut Vec<BTreeMap<EntityId, EntityId>>,
+    ) {
+        if matches.len() >= 2 {
+            return;
+        }
+        if index == source_entities.len() {
+            if is_match(source, target, source_entities, target_entities, mapping) {
+                matches.push(mapping.clone());
+            }
+            return;
+        }
+        for target_index in 0..target_entities.len() {
+            if used[target_index] {
+                continue;
+            }
+            used[target_index] = true;
+            mapping.insert(
+                source_entities[index].clone(),
+                target_entities[target_index].clone(),
+            );
+            search(
+                index + 1,
+                source,
+                target,
+                source_entities,
+                target_entities,
+                used,
+                mapping,
+                matches,
+            );
+            mapping.remove(&source_entities[index]);
+            used[target_index] = false;
+            if matches.len() >= 2 {
+                return;
+            }
+        }
+    }
+
+    let mut matches = Vec::new();
+    search(
+        0,
+        source,
+        target,
+        &source_entities,
+        &target_entities,
+        &mut vec![false; target_entities.len()],
+        &mut BTreeMap::new(),
+        &mut matches,
+    );
+    match matches.len() {
+        0 => PredictionContextMatch::NoMatch,
+        1 => PredictionContextMatch::Unique(matches.remove(0)),
+        _ => PredictionContextMatch::Ambiguous,
+    }
+}
+
 /// Compare two complete partial-observation snapshots modulo a bijective
 /// renaming of entity IDs. Every known positive/negative relation, explicitly
 /// observed entity, and typed attribute must correspond exactly. Unknown facts
@@ -1899,6 +2055,102 @@ impl RelationalTransitionModel {
                 &evaluations[previous_start..recent_start],
             ),
         })
+    }
+
+    /// Reuse previously evaluated predictions only when their complete
+    /// source context has one unambiguous entity-ID mapping to the current
+    /// context. Confirmed and contradicted outcomes remain separate; unknown
+    /// outcomes never count as support. This is predictive evidence, not a
+    /// causal guarantee.
+    pub fn predict_attribute_changes_from_equivalent_contexts(
+        &self,
+        action_name: &str,
+        context: &EntityAttributePredictionContext,
+        max_entities: usize,
+        minimum_confirmed: u64,
+    ) -> Vec<EntityAttributePrediction> {
+        if minimum_confirmed == 0 {
+            return Vec::new();
+        }
+        let mut evidence: BTreeMap<EntityAttributeChange, (u64, u64)> = BTreeMap::new();
+        for evaluation in self.attribute_prediction_evaluations_for(action_name) {
+            let Some(source_context) = evaluation.context.as_ref() else {
+                continue;
+            };
+            let PredictionContextMatch::Unique(mapping) =
+                match_prediction_contexts_by_entity_renaming(
+                    source_context,
+                    context,
+                    max_entities,
+                )
+            else {
+                continue;
+            };
+            let mapped_change = match &evaluation.prediction.expected_change {
+                EntityAttributeChange::ValueChanged {
+                    entity,
+                    attribute,
+                    before,
+                    after,
+                } => {
+                    let Some(mapped_entity) = mapping.get(entity) else {
+                        continue;
+                    };
+                    EntityAttributeChange::ValueChanged {
+                        entity: mapped_entity.clone(),
+                        attribute: attribute.clone(),
+                        before: before.clone(),
+                        after: after.clone(),
+                    }
+                }
+                EntityAttributeChange::BecameObserved {
+                    entity,
+                    attribute,
+                    value,
+                } => {
+                    let Some(mapped_entity) = mapping.get(entity) else {
+                        continue;
+                    };
+                    EntityAttributeChange::BecameObserved {
+                        entity: mapped_entity.clone(),
+                        attribute: attribute.clone(),
+                        value: value.clone(),
+                    }
+                }
+            };
+            let counts = evidence.entry(mapped_change).or_default();
+            match evaluation.result {
+                EntityAttributePredictionResult::Confirmed => counts.0 += 1,
+                EntityAttributePredictionResult::Contradicted => counts.1 += 1,
+                EntityAttributePredictionResult::Unknown => {}
+            }
+        }
+
+        evidence
+            .into_iter()
+            .filter_map(|(expected_change, (confirmed, contradicted))| {
+                if confirmed < minimum_confirmed || contradicted > 0 {
+                    return None;
+                }
+                let applicable = match &expected_change {
+                    EntityAttributeChange::ValueChanged {
+                        entity,
+                        attribute,
+                        before,
+                        ..
+                    } => context.attribute_state.value_of(entity, attribute) == Some(before),
+                    EntityAttributeChange::BecameObserved {
+                        entity, attribute, ..
+                    } => context.attribute_state.value_of(entity, attribute).is_none(),
+                };
+                applicable.then_some(EntityAttributePrediction {
+                    action_name: action_name.to_owned(),
+                    expected_change,
+                    supporting_observations: confirmed,
+                    explicit_contradictions: contradicted,
+                })
+            })
+            .collect()
     }
 
     pub fn predict_attribute_changes(

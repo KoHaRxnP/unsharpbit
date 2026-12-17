@@ -6911,6 +6911,23 @@ mod tests {
     }
 
     #[test]
+    fn relational_context_comparison_marks_new_knowledge_as_coverage_only() {
+        let source = RelationalState::new();
+        let mut target = RelationalState::new();
+        target
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let RelationalContextComparison::Changed { difference } =
+            compare_relational_contexts(&source, &target, 7)
+        else {
+            panic!("expected newly observed relation");
+        };
+        assert!(difference.changes.is_empty());
+        assert_eq!(difference.newly_observed.len(), 1);
+        assert!(difference.no_longer_observed.is_empty());
+    }
+
+    #[test]
     fn relational_context_comparison_reports_ambiguous_and_budget_limited_matches() {
         let mut symmetric = RelationalState::new();
         symmetric

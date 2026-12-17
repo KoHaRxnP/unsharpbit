@@ -82,3 +82,20 @@ their validation criteria, applicability, and permitted influence on search.
 In particular, a validated prediction may eventually inform action ordering
 or expected transition costs, but must not be inserted as an observed world
 fact or satisfy an observed goal.
+## Validated model influence on search
+
+The relational goal loops may use `assess_outcome_with_refinements` before
+searching and pass its prospective outcome to the stable action-ordering
+policy. A validated predicted success is tried earlier; an abstention keeps
+the candidate at neutral priority; a validated predicted failure is tried
+later. Original action order breaks ties.
+
+This policy changes branch order only. It does not remove actions, rewrite
+preconditions or effects, seed facts into the observed state, or treat a
+predicted outcome as a completed action. Search remains responsible for
+checking model preconditions, and the executor plus fresh observations remain
+responsible for establishing what happened. Thus learned models can influence
+which candidate is explored first without becoming facts about the world.
+
+A regression test verifies that all candidates remain present and that
+unknown candidates retain their relative order around the prioritized ones.

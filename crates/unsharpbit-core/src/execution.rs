@@ -1889,6 +1889,55 @@ mod tests {
     }
 
     #[test]
+    fn atomic_world_snapshot_carries_attributes_and_relations_together() {
+        use crate::relational_model::{
+            AttributeType, AttributeValue, EntityAttributeObservation, EntityId,
+            EntityAttributeState, RelationObservation, RelationTruth, RelationalFact,
+            RelationType, RelationalState,
+        };
+
+        let service = EntityId::new("service-a").unwrap();
+        let database = EntityId::new("database-a").unwrap();
+        let mut attributes = EntityAttributeState::new();
+        attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
+        let mut relations = RelationalState::new();
+        relations
+            .observe(RelationObservation {
+                fact: RelationalFact::new(
+                    service.clone(),
+                    RelationType::new("uses").unwrap(),
+                    database,
+                ),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
+
+        let snapshot = RelationalWorldSnapshot {
+            observations: vec![ExecutionObservation {
+                statement: "service is healthy".to_owned(),
+            }],
+            relations,
+            attributes,
+        };
+
+        assert_eq!(
+            snapshot.attributes.value_of(
+                &service,
+                &AttributeType::new("enabled").unwrap()
+            ),
+            Some(&AttributeValue::Boolean(true))
+        );
+        assert_eq!(snapshot.relations.known_relations().count(), 1);
+        assert_eq!(snapshot.observations.len(), 1);
+    }
+
+    #[test]
     fn relational_goal_loop_replans_after_completed_failure() {
         let completed = std::rc::Rc::new(std::cell::Cell::new(false));
         let snapshots = RecoveryWorldSnapshots {

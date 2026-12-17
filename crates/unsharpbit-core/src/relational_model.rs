@@ -1431,9 +1431,7 @@ pub fn match_prediction_contexts_by_entity_renaming(
         let target_attributes: BTreeMap<_, _> = target
             .attribute_state
             .known_attributes()
-            .map(|(entity, attribute, value)| {
-                ((entity.clone(), attribute.clone()), value.clone())
-            })
+            .map(|(entity, attribute, value)| ((entity.clone(), attribute.clone()), value.clone()))
             .collect();
         if mapped_attributes != target_attributes {
             return false;
@@ -2078,11 +2076,7 @@ impl RelationalTransitionModel {
                 continue;
             };
             let PredictionContextMatch::Unique(mapping) =
-                match_prediction_contexts_by_entity_renaming(
-                    source_context,
-                    context,
-                    max_entities,
-                )
+                match_prediction_contexts_by_entity_renaming(source_context, context, max_entities)
             else {
                 continue;
             };
@@ -2141,7 +2135,10 @@ impl RelationalTransitionModel {
                     } => context.attribute_state.value_of(entity, attribute) == Some(before),
                     EntityAttributeChange::BecameObserved {
                         entity, attribute, ..
-                    } => context.attribute_state.value_of(entity, attribute).is_none(),
+                    } => context
+                        .attribute_state
+                        .value_of(entity, attribute)
+                        .is_none(),
                 };
                 applicable.then_some(EntityAttributePrediction {
                     action_name: action_name.to_owned(),

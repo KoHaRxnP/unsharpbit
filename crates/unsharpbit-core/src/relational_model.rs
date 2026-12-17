@@ -1731,7 +1731,6 @@ pub fn assess_attribute_refinement_applicability(
     let candidate_relations: BTreeMap<_, _> = candidate_context
         .relational_state
         .known_relations()
-        .map(|(fact, truth)| (fact, truth))
         .collect();
     if current_context
         .relational_state

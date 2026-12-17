@@ -1335,7 +1335,6 @@ impl EntityAttributePrediction {
     }
 }
 
-
 /// Exact action-history model. It does not claim temporal succession proves causation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelationalTransitionModel {
@@ -1577,9 +1576,7 @@ impl RelationalTransitionModel {
                     ..
                 } => attributes_before.value_of(entity, attribute) == Some(before),
                 EntityAttributeChange::BecameObserved {
-                    entity,
-                    attribute,
-                    ..
+                    entity, attribute, ..
                 } => attributes_before.value_of(entity, attribute).is_none(),
             };
             if !applicable {

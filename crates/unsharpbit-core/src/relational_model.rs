@@ -6604,18 +6604,19 @@ mod tests {
             model.prediction_trust_for("deploy", 4, 2),
             RelationalPredictionTrust::NoEvaluations
         );
-        for observed in [
+        model.evaluate_prediction(
+            "deploy",
+            &assessment,
             RelationalAttemptOutcome::Succeeded,
-            RelationalAttemptOutcome::Succeeded,
-            RelationalAttemptOutcome::Succeeded,
-        ] {
-            model.evaluate_prediction("deploy", &assessment, observed);
-        }
+        );
         assert_eq!(
             model.prediction_trust_for("deploy", 4, 2),
             RelationalPredictionTrust::InsufficientRecentEvidence
         );
         for observed in [
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
             RelationalAttemptOutcome::Succeeded,
             RelationalAttemptOutcome::Failed,
             RelationalAttemptOutcome::Succeeded,
@@ -6681,10 +6682,13 @@ mod tests {
             model.prediction_trust_in_context_for("deploy", &context_b, 4, 2),
             RelationalPredictionTrust::Unreliable
         );
-        let unseen_context = RelationalState::new();
+        let mut unseen_context = RelationalState::new();
+        unseen_context
+            .observe(observation("worker", "state", "idle", RelationTruth::Holds))
+            .unwrap();
         assert_eq!(
             model.prediction_trust_in_context_for("deploy", &unseen_context, 4, 2),
-            RelationalPredictionTrust::Reliable
+            RelationalPredictionTrust::NoEvaluations
         );
     }
 

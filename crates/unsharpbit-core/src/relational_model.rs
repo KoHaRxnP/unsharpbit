@@ -1353,6 +1353,153 @@ impl EntityAttributePredictionContext {
     }
 }
 
+/// Compare two complete partial-observation snapshots modulo a bijective
+/// renaming of entity IDs. Every known positive/negative relation, explicitly
+/// observed entity, and typed attribute must correspond exactly. Unknown facts
+/// remain unknown; no subset matching or semantic similarity is attempted.
+///
+/// Returns None when the entity budget is exceeded.
+pub fn structurally_equivalent_prediction_contexts(
+    left: &EntityAttributePredictionContext,
+    right: &EntityAttributePredictionContext,
+    max_entities: usize,
+) -> Option<bool> {
+    let mut left_entities: BTreeSet<EntityId> =
+        left.attribute_state.entities().cloned().collect();
+    let mut right_entities: BTreeSet<EntityId> =
+        right.attribute_state.entities().cloned().collect();
+    for (fact, _) in left.relational_state.known_relations() {
+        left_entities.insert(fact.subject.clone());
+        left_entities.insert(fact.object.clone());
+    }
+    for (fact, _) in right.relational_state.known_relations() {
+        right_entities.insert(fact.subject.clone());
+        right_entities.insert(fact.object.clone());
+    }
+    if left_entities.len() != right_entities.len() {
+        return Some(false);
+    }
+    let count = left_entities.len();
+    if count > max_entities.min(7) {
+        return None;
+    }
+    let left_entities: Vec<_> = left_entities.into_iter().collect();
+    let right_entities: Vec<_> = right_entities.into_iter().collect();
+
+    fn matches_under_mapping(
+        left: &EntityAttributePredictionContext,
+        right: &EntityAttributePredictionContext,
+        left_entities: &[EntityId],
+        right_entities: &[EntityId],
+        mapping: &BTreeMap<EntityId, EntityId>,
+    ) -> bool {
+        let mapped_relations: BTreeMap<_, _> = left
+            .relational_state
+            .known_relations()
+            .map(|(fact, truth)| {
+                (
+                    RelationalFact::new(
+                        mapping[&fact.subject].clone(),
+                        fact.relation.clone(),
+                        mapping[&fact.object].clone(),
+                    ),
+                    truth,
+                )
+            })
+            .collect();
+        let right_relations: BTreeMap<_, _> = right
+            .relational_state
+            .known_relations()
+            .map(|(fact, truth)| (fact.clone(), truth))
+            .collect();
+        if mapped_relations != right_relations {
+            return false;
+        }
+
+        let mapped_attributes: BTreeMap<_, _> = left
+            .attribute_state
+            .known_attributes()
+            .map(|(entity, attribute, value)| {
+                (
+                    (mapping[entity].clone(), attribute.clone()),
+                    value.clone(),
+                )
+            })
+            .collect();
+        let right_attributes: BTreeMap<_, _> = right
+            .attribute_state
+            .known_attributes()
+            .map(|(entity, attribute, value)| {
+                ((entity.clone(), attribute.clone()), value.clone())
+            })
+            .collect();
+        if mapped_attributes != right_attributes {
+            return false;
+        }
+
+        let mapped_entities: BTreeSet<_> = left_entities
+            .iter()
+            .map(|entity| mapping[entity].clone())
+            .collect();
+        let right_entity_set: BTreeSet<_> = right_entities.iter().cloned().collect();
+        mapped_entities == right_entity_set
+    }
+
+    fn search(
+        index: usize,
+        left: &EntityAttributePredictionContext,
+        right: &EntityAttributePredictionContext,
+        left_entities: &[EntityId],
+        right_entities: &[EntityId],
+        used: &mut [bool],
+        mapping: &mut BTreeMap<EntityId, EntityId>,
+    ) -> bool {
+        if index == left_entities.len() {
+            return matches_under_mapping(
+                left,
+                right,
+                left_entities,
+                right_entities,
+                mapping,
+            );
+        }
+        for target_index in 0..right_entities.len() {
+            if used[target_index] {
+                continue;
+            }
+            used[target_index] = true;
+            mapping.insert(
+                left_entities[index].clone(),
+                right_entities[target_index].clone(),
+            );
+            if search(
+                index + 1,
+                left,
+                right,
+                left_entities,
+                right_entities,
+                used,
+                mapping,
+            ) {
+                return true;
+            }
+            mapping.remove(&left_entities[index]);
+            used[target_index] = false;
+        }
+        false
+    }
+
+    Some(search(
+        0,
+        left,
+        right,
+        &left_entities,
+        &right_entities,
+        &mut vec![false; right_entities.len()],
+        &mut BTreeMap::new(),
+    ))
+}
+
 /// One prospective typed-attribute prediction evaluated against a fresh snapshot.
 /// Kept separate from observations and from the hypothesis-training history.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1725,6 +1872,51 @@ impl RelationalTransitionModel {
                 &evaluations[previous_start..recent_start],
             ),
         }
+    }
+
+    /// Aggregate only across contexts that are exact graph-isomorphic
+    /// snapshots under a bijection of entity IDs. All observed relation
+    /// polarities and typed attributes participate in the match.
+    pub fn attribute_prediction_performance_in_equivalent_contexts(
+        &self,
+        action_name: &str,
+        context: &EntityAttributePredictionContext,
+        max_entities: usize,
+        window_size: usize,
+    ) -> Option<EntityAttributePredictionPerformance> {
+        let mut evaluations = Vec::new();
+        for evaluation in self.attribute_prediction_evaluations_for(action_name) {
+            let Some(candidate) = evaluation.context.as_ref() else {
+                continue;
+            };
+            match structurally_equivalent_prediction_contexts(
+                context,
+                candidate,
+                max_entities,
+            ) {
+                Some(true) => evaluations.push(evaluation.clone()),
+                Some(false) => {}
+                None => return None,
+            }
+        }
+        let lifetime = EntityAttributePredictionCounts::from_evaluations(&evaluations);
+        if window_size == 0 {
+            return Some(EntityAttributePredictionPerformance {
+                lifetime,
+                ..EntityAttributePredictionPerformance::default()
+            });
+        }
+        let recent_start = evaluations.len().saturating_sub(window_size);
+        let previous_start = recent_start.saturating_sub(window_size);
+        Some(EntityAttributePredictionPerformance {
+            lifetime,
+            recent: EntityAttributePredictionCounts::from_evaluations(
+                &evaluations[recent_start..],
+            ),
+            previous: EntityAttributePredictionCounts::from_evaluations(
+                &evaluations[previous_start..recent_start],
+            ),
+        })
     }
 
     pub fn predict_attribute_changes(

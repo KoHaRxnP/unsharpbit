@@ -1355,7 +1355,10 @@ pub struct EntityAttributePredictionCounts {
 
 impl EntityAttributePredictionCounts {
     fn from_evaluations(evaluations: &[EntityAttributePredictionEvaluation]) -> Self {
-        let mut counts = Self { total: evaluations.len(), ..Self::default() };
+        let mut counts = Self {
+            total: evaluations.len(),
+            ..Self::default()
+        };
         for evaluation in evaluations {
             match evaluation.result {
                 EntityAttributePredictionResult::Confirmed => counts.confirmed += 1,
@@ -1632,13 +1635,16 @@ impl RelationalTransitionModel {
         }
         let recent_start = evaluations.len().saturating_sub(window_size);
         let previous_start = recent_start.saturating_sub(window_size);
-        let recent = EntityAttributePredictionCounts::from_evaluations(
-            &evaluations[recent_start..],
-        );
+        let recent =
+            EntityAttributePredictionCounts::from_evaluations(&evaluations[recent_start..]);
         let previous = EntityAttributePredictionCounts::from_evaluations(
             &evaluations[previous_start..recent_start],
         );
-        EntityAttributePredictionPerformance { lifetime, recent, previous }
+        EntityAttributePredictionPerformance {
+            lifetime,
+            recent,
+            previous,
+        }
     }
 
     pub fn predict_attribute_changes(
@@ -2823,8 +2829,14 @@ mod tests {
 
         let empty_windows = model.attribute_prediction_performance("deploy", 0);
         assert_eq!(empty_windows.lifetime, performance.lifetime);
-        assert_eq!(empty_windows.recent, EntityAttributePredictionCounts::default());
-        assert_eq!(empty_windows.previous, EntityAttributePredictionCounts::default());
+        assert_eq!(
+            empty_windows.recent,
+            EntityAttributePredictionCounts::default()
+        );
+        assert_eq!(
+            empty_windows.previous,
+            EntityAttributePredictionCounts::default()
+        );
     }
 
     #[test]

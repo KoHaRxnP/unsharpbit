@@ -975,6 +975,59 @@ impl RelationalPredictionPerformance {
     pub fn decisive(&self) -> u64 {
         self.correct.saturating_add(self.incorrect)
     }
+
+    pub fn total(&self) -> u64 {
+        self.correct
+            .saturating_add(self.incorrect)
+            .saturating_add(self.abstained)
+    }
+}
+
+/// Lifetime and adjacent rolling-window counts for prospective relational predictions.
+/// Windows are measured in evaluation order, not wall-clock time.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RelationalPredictionPerformanceWindows {
+    pub lifetime: RelationalPredictionPerformance,
+    pub recent: RelationalPredictionPerformance,
+    pub previous: RelationalPredictionPerformance,
+}
+
+/// A conservative descriptive assessment of recent prediction reliability.
+/// This is not a calibrated probability or a causal claim about model drift.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RelationalPredictionTrust {
+    NoEvaluations,
+    InsufficientRecentEvidence,
+    Reliable,
+    RecentDecline,
+    Unreliable,
+}
+
+impl RelationalPredictionPerformanceWindows {
+    /// Require a minimum number of decisive recent outcomes. A recent majority
+    /// of incorrect predictions is unreliable; a decline from a sufficiently
+    /// sampled previous window is surfaced separately.
+    pub fn assess_trust(
+        self,
+        minimum_recent_decisive: u64,
+    ) -> RelationalPredictionTrust {
+        if self.lifetime.total() == 0 {
+            return RelationalPredictionTrust::NoEvaluations;
+        }
+        if self.recent.decisive() < minimum_recent_decisive {
+            return RelationalPredictionTrust::InsufficientRecentEvidence;
+        }
+        if self.recent.correct <= self.recent.incorrect {
+            return RelationalPredictionTrust::Unreliable;
+        }
+        if self.previous.decisive() >= minimum_recent_decisive
+            && (self.recent.correct as u128) * (self.previous.decisive() as u128)
+                < (self.previous.correct as u128) * (self.recent.decisive() as u128)
+        {
+            return RelationalPredictionTrust::RecentDecline;
+        }
+        RelationalPredictionTrust::Reliable
+    }
 }
 
 /// Immutable evaluation tied to a prediction made before execution.
@@ -3368,6 +3421,51 @@ impl RelationalTransitionModel {
             .get(action_name)
             .copied()
             .unwrap_or_default()
+    }
+
+    /// Return lifetime, recent, and immediately preceding prediction-evaluation
+    /// windows. Abstentions remain visible and do not enter decisive accuracy.
+    pub fn prediction_performance_windows_for(
+        &self,
+        action_name: &str,
+        window_size: usize,
+    ) -> RelationalPredictionPerformanceWindows {
+        let evaluations = self.prediction_evaluations_for(action_name);
+        let lifetime = self.prediction_performance_for(action_name);
+        let recent_start = evaluations.len().saturating_sub(window_size);
+        let previous_start = recent_start.saturating_sub(window_size);
+        let summarize = |slice: &[RelationalPredictionEvaluation]| {
+            let mut counts = RelationalPredictionPerformance::default();
+            for evaluation in slice {
+                match evaluation.verdict {
+                    Some(RelationalPredictionVerdict::Correct) => {
+                        counts.correct = counts.correct.saturating_add(1);
+                    }
+                    Some(RelationalPredictionVerdict::Incorrect) => {
+                        counts.incorrect = counts.incorrect.saturating_add(1);
+                    }
+                    None => counts.abstained = counts.abstained.saturating_add(1),
+                }
+            }
+            counts
+        };
+        RelationalPredictionPerformanceWindows {
+            lifetime,
+            recent: summarize(&evaluations[recent_start..]),
+            previous: summarize(&evaluations[previous_start..recent_start]),
+        }
+    }
+
+    /// Assess trust from the latest bounded window. This reports reliability
+    /// only; it does not mutate or suppress the underlying prediction model.
+    pub fn prediction_trust_for(
+        &self,
+        action_name: &str,
+        window_size: usize,
+        minimum_recent_decisive: u64,
+    ) -> RelationalPredictionTrust {
+        self.prediction_performance_windows_for(action_name, window_size)
+            .assess_trust(minimum_recent_decisive)
     }
 
     pub fn attempt_count(&self) -> usize {
@@ -6382,6 +6480,73 @@ mod tests {
                 before: AttributeValue::text("idle"),
                 after: AttributeValue::text("busy"),
             }
+        );
+    }
+
+    #[test]
+    fn relational_prediction_performance_tracks_lifetime_and_adjacent_windows() {
+        let mut model = RelationalTransitionModel::new();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: Vec::new(),
+            decisive_attempts: 3,
+        };
+        for observed in [
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Failed,
+            RelationalAttemptOutcome::Inconclusive,
+            RelationalAttemptOutcome::Failed,
+            RelationalAttemptOutcome::Succeeded,
+        ] {
+            model.evaluate_prediction("deploy", &assessment, observed);
+        }
+        let windows = model.prediction_performance_windows_for("deploy", 2);
+        assert_eq!(windows.lifetime.correct, 4);
+        assert_eq!(windows.lifetime.incorrect, 1);
+        assert_eq!(windows.lifetime.abstained, 1);
+        assert_eq!(windows.recent.correct, 1);
+        assert_eq!(windows.recent.incorrect, 1);
+        assert_eq!(windows.previous.correct, 2);
+        assert_eq!(windows.previous.incorrect, 0);
+        assert_eq!(windows.previous.abstained, 1);
+    }
+
+    #[test]
+    fn relational_prediction_trust_abstains_on_small_samples_and_detects_decline() {
+        let mut model = RelationalTransitionModel::new();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: Vec::new(),
+            decisive_attempts: 3,
+        };
+        assert_eq!(
+            model.prediction_trust_for("deploy", 4, 2),
+            RelationalPredictionTrust::NoEvaluations
+        );
+        model.evaluate_prediction("deploy", &assessment, RelationalAttemptOutcome::Succeeded);
+        assert_eq!(
+            model.prediction_trust_for("deploy", 4, 2),
+            RelationalPredictionTrust::InsufficientRecentEvidence
+        );
+        for observed in [
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Failed,
+            RelationalAttemptOutcome::Failed,
+        ] {
+            model.evaluate_prediction("deploy", &assessment, observed);
+        }
+        assert_eq!(
+            model.prediction_trust_for("deploy", 3, 2),
+            RelationalPredictionTrust::Unreliable
+        );
+        assert_eq!(
+            model.prediction_trust_for("deploy", 2, 2),
+            RelationalPredictionTrust::RecentDecline
         );
     }
 

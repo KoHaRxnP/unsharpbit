@@ -1224,3 +1224,7 @@ This operation is an explicit transition into prospective review only. It
 does not activate a prediction, alter observed state, or influence planning.
 Subsequent validation remains restricted to exact matches of the accepted
 current context.
+
+The acceptance API verifies the translated artifact against the original
+candidate and current context before creating the new exact-context record.
+This is a guarded, explicit review action rather than automatic transfer.

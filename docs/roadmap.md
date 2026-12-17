@@ -1075,13 +1075,22 @@ The atomic runner records the exact pre-action relational and typed
 attribute snapshots alongside each evaluation. The model exposes
 `attribute_prediction_performance_in_context` for exact-identity diagnostics
 and `attribute_prediction_performance_in_equivalent_contexts` for bounded
-structural transfer across entity-ID renamings. Structural equivalence requires
+structural aggregation across entity-ID renamings. Structural matching requires
 a bijection over the complete observed entity set and exact preservation of all
 known positive and negative relations, isolated observed entities, and typed
 attribute values. Unknown facts remain unknown; no partial-subgraph matching,
 semantic similarity, or causal interpretation is used. Matching is bounded by
-a caller-supplied entity budget with a hard ceiling of seven entities and
-abstains when the budget is exceeded. This currently transfers descriptive
-prediction-performance evidence only; it does not yet transfer prediction
-hypotheses or alter action selection. Automatic prediction gating is not
-implemented.
+a caller-supplied entity budget with a hard ceiling of seven entities.
+
+The model also exposes
+`match_prediction_contexts_by_entity_renaming`, which distinguishes no match,
+a unique mapping, ambiguous mappings, and budget exhaustion. The new
+`predict_attribute_changes_from_equivalent_contexts` reuses historical
+prediction evaluations only when the complete source context has one unique
+entity mapping to the current context. It requires a minimum number of
+confirmed outcomes, rejects any explicitly contradicted candidate, and ignores
+unknown outcomes. Symmetric contexts with multiple valid entity mappings
+abstain, so entity-specific predictions are never assigned to an arbitrary
+target. These remain empirical predictions, not causal guarantees; the
+predictions do not mutate observations, satisfy goals, or bypass execution and
+verification. Automatic action-selection gating is not implemented.

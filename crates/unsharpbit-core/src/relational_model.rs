@@ -6490,17 +6490,18 @@ mod tests {
             decisive_attempts: 3,
         };
         for observed in [
-            RelationalAttemptOutcome::Succeeded,
-            RelationalAttemptOutcome::Succeeded,
-            RelationalAttemptOutcome::Failed,
             RelationalAttemptOutcome::Inconclusive,
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Succeeded,
             RelationalAttemptOutcome::Failed,
             RelationalAttemptOutcome::Succeeded,
         ] {
             model.evaluate_prediction("deploy", &assessment, observed);
         }
         let windows = model.prediction_performance_windows_for("deploy", 2);
-        assert_eq!(windows.lifetime.correct, 4);
+        assert_eq!(windows.lifetime.correct, 5);
         assert_eq!(windows.lifetime.incorrect, 1);
         assert_eq!(windows.lifetime.abstained, 1);
         assert_eq!(windows.recent.correct, 1);
@@ -6531,19 +6532,30 @@ mod tests {
         for observed in [
             RelationalAttemptOutcome::Succeeded,
             RelationalAttemptOutcome::Succeeded,
+            RelationalAttemptOutcome::Failed,
             RelationalAttemptOutcome::Succeeded,
-            RelationalAttemptOutcome::Failed,
-            RelationalAttemptOutcome::Failed,
         ] {
             model.evaluate_prediction("deploy", &assessment, observed);
         }
         assert_eq!(
-            model.prediction_trust_for("deploy", 3, 2),
-            RelationalPredictionTrust::Unreliable
+            model.prediction_trust_for("deploy", 2, 2),
+            RelationalPredictionTrust::RecentDecline
         );
         assert_eq!(
             model.prediction_trust_for("deploy", 2, 2),
             RelationalPredictionTrust::RecentDecline
+        );
+        let mut unreliable = RelationalTransitionModel::new();
+        for _ in 0..2 {
+            unreliable.evaluate_prediction(
+                "deploy",
+                &assessment,
+                RelationalAttemptOutcome::Failed,
+            );
+        }
+        assert_eq!(
+            unreliable.prediction_trust_for("deploy", 2, 2),
+            RelationalPredictionTrust::Unreliable
         );
     }
 

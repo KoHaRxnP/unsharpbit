@@ -739,6 +739,22 @@ pub struct RelationalPatternEvidence {
     pub inconclusive: u64,
 }
 
+fn resolve_attribute_change_pattern(
+    pattern: &EntityAttributeChangePattern,
+    bindings: &BTreeMap<String, EntityId>,
+) -> Option<EntityAttributeChange> {
+    let resolve = |term: &PatternTerm| match term {
+        PatternTerm::Variable(name) => bindings.get(name).cloned(),
+        PatternTerm::Constant(entity) => Some(entity.clone()),
+    };
+    match pattern {
+        EntityAttributeChangePattern::ValueChanged { entity, attribute, before, after } =>
+            Some(EntityAttributeChange::ValueChanged { entity: resolve(entity)?, attribute: attribute.clone(), before: before.clone(), after: after.clone() }),
+        EntityAttributeChangePattern::BecameObserved { entity, attribute, value } =>
+            Some(EntityAttributeChange::BecameObserved { entity: resolve(entity)?, attribute: attribute.clone(), value: value.clone() }),
+    }
+}
+
 /// Extract a canonical graph pattern from a snapshot.
 ///
 /// This performs bounded exact graph canonicalization over explicitly holding
@@ -1042,6 +1058,7 @@ fn additional_relation_counts(
 pub enum RelationalModelError {
     EmptyIdentifier,
     EmptyActionName,
+    InvalidAttributePatternBinding,
     EmptyPatternVariable,
     EmptyPattern,
     ConflictingObservation,
@@ -1225,6 +1242,32 @@ impl EntityAttributeTransitionModel {
     }
 }
 
+/// A frozen attribute-change hypothesis evaluated only on later attempts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityAttributePatternValidation {
+    pub action_name: String,
+    pub context_pattern: RelationalPattern,
+    pub change_pattern: EntityAttributeChangePattern,
+    pub validation_attempts: u64,
+    pub validation_observed: u64,
+    pub validation_succeeded: u64,
+    pub validation_failed: u64,
+    pub validation_inconclusive: u64,
+}
+
+impl EntityAttributePatternValidation {
+    /// Require enough future observations of the hypothesized change and a
+    /// unanimous decisive outcome. Mixed outcomes and insufficient evidence abstain.
+    pub fn supported_outcome(&self, minimum_observations: u64) -> Option<RelationalPredictedOutcome> {
+        if self.validation_observed < minimum_observations { return None; }
+        match (self.validation_succeeded, self.validation_failed) {
+            (successes, 0) if successes > 0 => Some(RelationalPredictedOutcome::Succeeded),
+            (0, failures) if failures > 0 => Some(RelationalPredictedOutcome::Failed),
+            _ => None,
+        }
+    }
+}
+
 /// Exact action-history model. It does not claim temporal succession proves causation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelationalTransitionModel {
@@ -1234,6 +1277,7 @@ pub struct RelationalTransitionModel {
     prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
     attribute_transitions: EntityAttributeTransitionModel,
+    attribute_pattern_validations: BTreeMap<String, Vec<EntityAttributePatternValidation>>,
 }
 
 impl RelationalTransitionModel {
@@ -1272,8 +1316,70 @@ impl RelationalTransitionModel {
         after: EntityAttributeState,
         outcome: RelationalAttemptOutcome,
     ) -> Result<(), RelationalModelError> {
-        self.attribute_transitions
-            .record_attempt(action_name, before, after, outcome)
+        let action_name = action_name.into();
+        if action_name.trim().is_empty() { return Err(RelationalModelError::EmptyActionName); }
+        let relational_attempts = self.attempts_for(&action_name);
+        let attribute_attempts = self.attribute_attempts_for(&action_name);
+        if relational_attempts.len() == attribute_attempts.len() + 1 {
+            if let Some(relational) = relational_attempts.last() {
+                let delta = EntityAttributeDelta::between(&before, &after);
+                if let Some(validations) = self.attribute_pattern_validations.get_mut(&action_name) {
+                    for validation in validations {
+                        let matches = match_pattern(&relational.before, &validation.context_pattern, 2);
+                        if matches.len() != 1 { continue; }
+                        let distinct: BTreeSet<_> = matches[0].bindings.values().cloned().collect();
+                        if distinct.len() != matches[0].bindings.len() { continue; }
+                        let Some(expected) = resolve_attribute_change_pattern(&validation.change_pattern, &matches[0].bindings) else { continue; };
+                        validation.validation_attempts = validation.validation_attempts.saturating_add(1);
+                        if delta.changes.contains(&expected) {
+                            validation.validation_observed = validation.validation_observed.saturating_add(1);
+                            match outcome {
+                                RelationalAttemptOutcome::Succeeded => validation.validation_succeeded = validation.validation_succeeded.saturating_add(1),
+                                RelationalAttemptOutcome::Failed => validation.validation_failed = validation.validation_failed.saturating_add(1),
+                                RelationalAttemptOutcome::Inconclusive => validation.validation_inconclusive = validation.validation_inconclusive.saturating_add(1),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.attribute_transitions.record_attempt(action_name, before, after, outcome)
+    }
+
+    /// Freeze a discovered context/change pair. Existing attempts are never replayed;
+    /// only later paired attempts contribute to validation.
+    pub fn retain_attribute_change_pattern_hypothesis(
+        &mut self,
+        action_name: impl Into<String>,
+        context_pattern: RelationalPattern,
+        change_pattern: EntityAttributeChangePattern,
+    ) -> Result<bool, RelationalModelError> {
+        let action_name = action_name.into();
+        if action_name.trim().is_empty() { return Err(RelationalModelError::EmptyActionName); }
+        let term = match &change_pattern {
+            EntityAttributeChangePattern::ValueChanged { entity, .. }
+            | EntityAttributeChangePattern::BecameObserved { entity, .. } => entity,
+        };
+        if let PatternTerm::Variable(name) = term {
+            if !context_pattern.relations.iter().any(|r|
+                matches!(&r.subject, PatternTerm::Variable(v) if v == name)
+                || matches!(&r.object, PatternTerm::Variable(v) if v == name)
+            ) { return Err(RelationalModelError::InvalidAttributePatternBinding); }
+        }
+        let validations = self.attribute_pattern_validations.entry(action_name.clone()).or_default();
+        if validations.iter().any(|v| v.context_pattern == context_pattern && v.change_pattern == change_pattern) {
+            return Ok(false);
+        }
+        validations.push(EntityAttributePatternValidation {
+            action_name, context_pattern, change_pattern,
+            validation_attempts: 0, validation_observed: 0,
+            validation_succeeded: 0, validation_failed: 0, validation_inconclusive: 0,
+        });
+        Ok(true)
+    }
+
+    pub fn attribute_pattern_validations_for(&self, action_name: &str) -> &[EntityAttributePatternValidation] {
+        self.attribute_pattern_validations.get(action_name).map(Vec::as_slice).unwrap_or(&[])
     }
 
     pub fn attribute_attempts_for(&self, action_name: &str) -> &[EntityAttributeAttempt] {
@@ -2238,6 +2344,77 @@ mod tests {
             (summary.attempts, summary.observed, summary.succeeded),
             (2, 2, 2)
         );
+    }
+
+    #[test]
+    fn attribute_pattern_validation_uses_only_future_paired_attempts() {
+        let mut model = RelationalTransitionModel::new();
+        let mut context = RelationalState::new();
+        context.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+        let context_pattern = canonical_pattern(&context, 4, 4).unwrap();
+        let attribute = AttributeType::new("enabled").unwrap();
+        let hypothesis = EntityAttributeChangePattern::ValueChanged {
+            entity: PatternTerm::Variable("v0".to_owned()), attribute: attribute.clone(),
+            before: AttributeValue::Boolean(true), after: AttributeValue::Boolean(false),
+        };
+        let mut discovery_before = EntityAttributeState::new();
+        discovery_before.observe_attribute(EntityAttributeObservation {
+            entity: entity("svc"), attribute: attribute.clone(), value: AttributeValue::Boolean(true),
+        }).unwrap();
+        let mut discovery_after = EntityAttributeState::new();
+        discovery_after.observe_attribute(EntityAttributeObservation {
+            entity: entity("svc"), attribute: attribute.clone(), value: AttributeValue::Boolean(false),
+        }).unwrap();
+        model.record_attempt("deploy", context.clone(), context.clone(), RelationalAttemptOutcome::Succeeded).unwrap();
+        model.record_attribute_attempt("deploy", discovery_before, discovery_after, RelationalAttemptOutcome::Succeeded).unwrap();
+        assert!(model.retain_attribute_change_pattern_hypothesis("deploy", context_pattern, hypothesis).unwrap());
+
+        let mut future_context = RelationalState::new();
+        future_context.observe(observation("svc-new", "uses", "db-new", RelationTruth::Holds)).unwrap();
+        let mut before = EntityAttributeState::new();
+        before.observe_attribute(EntityAttributeObservation {
+            entity: entity("svc-new"), attribute: attribute.clone(), value: AttributeValue::Boolean(true),
+        }).unwrap();
+        let mut after = EntityAttributeState::new();
+        after.observe_attribute(EntityAttributeObservation {
+            entity: entity("svc-new"), attribute: attribute.clone(), value: AttributeValue::Boolean(false),
+        }).unwrap();
+        model.record_attempt("deploy", future_context.clone(), future_context, RelationalAttemptOutcome::Succeeded).unwrap();
+        model.record_attribute_attempt("deploy", before, after, RelationalAttemptOutcome::Succeeded).unwrap();
+        let validation = &model.attribute_pattern_validations_for("deploy")[0];
+        assert_eq!(validation.validation_attempts, 1);
+        assert_eq!(validation.validation_observed, 1);
+        assert_eq!(validation.supported_outcome(1), Some(RelationalPredictedOutcome::Succeeded));
+    }
+
+    #[test]
+    fn attribute_pattern_validation_abstains_on_ambiguous_contexts() {
+        let mut model = RelationalTransitionModel::new();
+        let mut context = RelationalState::new();
+        context.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+        let pattern = canonical_pattern(&context, 4, 4).unwrap();
+        let attribute = AttributeType::new("enabled").unwrap();
+        let hypothesis = EntityAttributeChangePattern::ValueChanged {
+            entity: PatternTerm::Variable("v0".to_owned()), attribute: attribute.clone(),
+            before: AttributeValue::Boolean(true), after: AttributeValue::Boolean(false),
+        };
+        model.retain_attribute_change_pattern_hypothesis("deploy", pattern, hypothesis).unwrap();
+        let mut ambiguous = RelationalState::new();
+        ambiguous.observe(observation("svc-a", "uses", "db-a", RelationTruth::Holds)).unwrap();
+        ambiguous.observe(observation("svc-b", "uses", "db-b", RelationTruth::Holds)).unwrap();
+        let mut before = EntityAttributeState::new();
+        before.observe_attribute(EntityAttributeObservation {
+            entity: entity("svc-a"), attribute: attribute.clone(), value: AttributeValue::Boolean(true),
+        }).unwrap();
+        let mut after = EntityAttributeState::new();
+        after.observe_attribute(EntityAttributeObservation {
+            entity: entity("svc-a"), attribute, value: AttributeValue::Boolean(false),
+        }).unwrap();
+        model.record_attempt("deploy", ambiguous.clone(), ambiguous, RelationalAttemptOutcome::Succeeded).unwrap();
+        model.record_attribute_attempt("deploy", before, after, RelationalAttemptOutcome::Succeeded).unwrap();
+        let validation = &model.attribute_pattern_validations_for("deploy")[0];
+        assert_eq!(validation.validation_attempts, 0);
+        assert_eq!(validation.supported_outcome(1), None);
     }
 
     #[test]

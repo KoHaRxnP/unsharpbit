@@ -1190,3 +1190,5 @@ global identity claim and does not itself apply or promote a refinement. A
 caller may use it to translate entity-specific references only after checking
 that the assessment is `Applicable`; ambiguity and budget exhaustion
 continue to abstain.
+
+The mapping API is intentionally advisory: it supplies a checked correspondence but leaves any state mutation or prediction-model update to a separate, explicitly reviewed operation.

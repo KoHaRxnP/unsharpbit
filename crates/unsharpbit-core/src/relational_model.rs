@@ -2560,6 +2560,87 @@ mod tests {
     }
 
     #[test]
+    fn attribute_pattern_validation_distinguishes_explicit_contradiction_from_unknown() {
+        let mut model = RelationalTransitionModel::new();
+        let mut context = RelationalState::new();
+        context
+            .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let pattern = canonical_pattern(&context, 4, 4).unwrap();
+        let attribute = AttributeType::new("enabled").unwrap();
+        model
+            .retain_attribute_change_pattern_hypothesis(
+                "deploy",
+                pattern,
+                EntityAttributeChangePattern::ValueChanged {
+                    entity: PatternTerm::Variable("v0".to_owned()),
+                    attribute: attribute.clone(),
+                    before: AttributeValue::Boolean(true),
+                    after: AttributeValue::Boolean(false),
+                },
+            )
+            .unwrap();
+
+        let mut before = EntityAttributeState::new();
+        before
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-new"),
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
+        let mut contradicted_after = EntityAttributeState::new();
+        contradicted_after
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc-new"),
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                context.clone(),
+                context.clone(),
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record_attribute_attempt(
+                "deploy",
+                before.clone(),
+                contradicted_after,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+
+        let mut unknown_after = EntityAttributeState::new();
+        unknown_after.observe_entity(entity("svc-new"));
+        model
+            .record_attempt(
+                "deploy",
+                context.clone(),
+                context,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record_attribute_attempt(
+                "deploy",
+                before,
+                unknown_after,
+                RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+
+        let validation = &model.attribute_pattern_validations_for("deploy")[0];
+        assert_eq!(validation.validation_attempts, 2);
+        assert_eq!(validation.validation_observed, 0);
+        assert_eq!(validation.validation_contradicted, 1);
+        assert_eq!(validation.validation_unknown, 1);
+    }
+
+    #[test]
     fn attribute_pattern_validation_abstains_on_ambiguous_contexts() {
         let mut model = RelationalTransitionModel::new();
         let mut context = RelationalState::new();

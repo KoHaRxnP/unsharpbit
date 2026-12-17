@@ -122,6 +122,14 @@ insufficient evidence, recent decline, and unreliable history all produce
 neutral ordering. The recent window is at least four evaluations and otherwise
 twice the configured minimum decisive-attempt count.
 
+Runtime prediction evaluations also retain the exact pre-action
+RelationalState. The execution loops use context-scoped rolling windows for the
+ordering gate: only evaluations whose complete snapshot is exactly equal to
+the current snapshot contribute. Structurally similar states, renamed entities,
+and context-free historical evaluations are not transferred. A context with
+no matching evaluations therefore has NoEvaluations and receives neutral
+ordering until it accumulates enough decisive evidence of its own.
+
 This gate does not rewrite learned transitions, erase historical evidence, or
 disable actions. Every action remains eligible for search subject to its normal
 preconditions and the existing state-scoped completed-failure guard. These

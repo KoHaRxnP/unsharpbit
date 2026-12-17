@@ -1699,6 +1699,25 @@ pub struct EntityAttributeRefinementCandidate {
     pub exact_context: EntityAttributePredictionContext,
 }
 
+/// Prospective validation history for an explicitly accepted, exact-context
+/// refinement candidate. The observation that produced the candidate is never
+/// included; counters begin at acceptance and only later attempts are recorded.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityAttributeRefinementValidation {
+    pub candidate: EntityAttributeRefinementCandidate,
+    pub attempts: usize,
+    pub confirmed: usize,
+    pub contradicted: usize,
+    pub unknown: usize,
+}
+
+impl EntityAttributeRefinementValidation {
+    /// A descriptive support signal, not evidence of causation.
+    pub fn supported(&self, minimum_confirmed: usize) -> bool {
+        self.confirmed >= minimum_confirmed && self.contradicted == 0
+    }
+}
+
 /// Outcome counts over attribute-prediction evaluations. These are descriptive
 /// counts, not calibrated probabilities or causal-effect estimates.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1752,7 +1771,7 @@ pub struct RelationalTransitionModel {
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
     attribute_transitions: EntityAttributeTransitionModel,
     attribute_pattern_validations: BTreeMap<String, Vec<EntityAttributePatternValidation>>,
-    attribute_prediction_evaluations: BTreeMap<String, Vec<EntityAttributePredictionEvaluation>>,
+    attribute_prediction_evaluations: BTreeMap<String, Vec<EntityAttributePredictionEvaluation>>,\n    attribute_refinement_validations: BTreeMap<String, Vec<EntityAttributeRefinementValidation>>,
 }
 
 impl RelationalTransitionModel {
@@ -2066,6 +2085,79 @@ impl RelationalTransitionModel {
             }
         }
         candidates
+    }
+
+    /// Explicitly accept a review candidate for future-only validation.
+    /// Re-accepting an identical candidate is idempotent.
+    pub fn accept_attribute_refinement_candidate(
+        &mut self,
+        candidate: EntityAttributeRefinementCandidate,
+    ) -> Result<bool, RelationalModelError> {
+        if candidate.action_name.trim().is_empty() {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        let validations = self.attribute_refinement_validations
+            .entry(candidate.action_name.clone()).or_default();
+        if validations.iter().any(|v| v.candidate == candidate) {
+            return Ok(false);
+        }
+        validations.push(EntityAttributeRefinementValidation {
+            candidate, attempts: 0, confirmed: 0, contradicted: 0, unknown: 0,
+        });
+        Ok(true)
+    }
+
+    /// Record one later attempt against accepted candidates. Only an exact
+    /// pre-action context is eligible. Missing post-action values remain
+    /// unknown; an explicitly different value is a contradiction.
+    pub fn record_attribute_refinement_validation(
+        &mut self,
+        action_name: &str,
+        before: &EntityAttributePredictionContext,
+        after: &EntityAttributeState,
+    ) -> usize {
+        let Some(validations) = self.attribute_refinement_validations.get_mut(action_name) else {
+            return 0;
+        };
+        let mut recorded = 0;
+        for validation in validations {
+            if &validation.candidate.exact_context != before {
+                continue;
+            }
+            validation.attempts = validation.attempts.saturating_add(1);
+            let (entity, attribute, expected, required_before) =
+                match &validation.candidate.observed_alternative {
+                    EntityAttributeChange::ValueChanged { entity, attribute, before, after } =>
+                        (entity, attribute, after, Some(before)),
+                    EntityAttributeChange::BecameObserved { entity, attribute, value } =>
+                        (entity, attribute, value, None),
+                };
+            let precondition_holds = match required_before {
+                Some(value) => before.attribute_state.value_of(entity, attribute) == Some(value),
+                None => before.attribute_state.value_of(entity, attribute).is_none(),
+            };
+            if !precondition_holds {
+                validation.unknown = validation.unknown.saturating_add(1);
+            } else {
+                match after.value_of(entity, attribute) {
+                    Some(value) if value == expected => {
+                        validation.confirmed = validation.confirmed.saturating_add(1)
+                    }
+                    Some(_) => validation.contradicted = validation.contradicted.saturating_add(1),
+                    None => validation.unknown = validation.unknown.saturating_add(1),
+                }
+            }
+            recorded += 1;
+        }
+        recorded
+    }
+
+    pub fn attribute_refinement_validations(
+        &self,
+        action_name: &str,
+    ) -> &[EntityAttributeRefinementValidation] {
+        self.attribute_refinement_validations.get(action_name)
+            .map(Vec::as_slice).unwrap_or(&[])
     }
 
     pub fn attribute_prediction_evaluations_for(

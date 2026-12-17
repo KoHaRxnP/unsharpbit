@@ -3200,6 +3200,44 @@ mod tests {
     }
 
     #[test]
+    fn validated_outcome_ordering_is_advisory_and_preserves_every_action() {
+        let actions = vec![
+            Action::new("unknown-first", [], []),
+            Action::new("predicted-failure", [], []),
+            Action::new("predicted-success", [], []),
+            Action::new("unknown-second", [], []),
+        ];
+        let mut calls = Vec::new();
+        let ordered = order_actions_by_prediction(&actions, |action| {
+            calls.push(action.name.clone());
+            match action.name.as_str() {
+                "predicted-success" => {
+                    Some(crate::relational_model::RelationalPredictedOutcome::Succeeded)
+                }
+                "predicted-failure" => {
+                    Some(crate::relational_model::RelationalPredictedOutcome::Failed)
+                }
+                _ => None,
+            }
+        });
+
+        assert_eq!(
+            ordered.iter().map(|action| action.name.as_str()).collect::<Vec<_>>(),
+            [
+                "predicted-success",
+                "unknown-first",
+                "unknown-second",
+                "predicted-failure",
+            ]
+        );
+        assert_eq!(calls.len(), actions.len());
+        assert_eq!(
+            ordered.iter().map(|action| action.name.clone()).collect::<std::collections::BTreeSet<_>>(),
+            actions.iter().map(|action| action.name.clone()).collect()
+        );
+    }
+
+    #[test]
     fn action_learning_goal_loop_stops_before_a_drifted_action_executes() {
         let mut world = SimulatedWorld::new(["source exists"]);
         let actions = [Action::new(

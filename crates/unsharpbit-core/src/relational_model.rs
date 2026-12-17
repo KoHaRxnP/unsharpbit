@@ -1405,7 +1405,8 @@ impl RelationalTransitionModel {
                                 };
                                 entity.is_some_and(|id| {
                                     before.value_of(id, attribute) == Some(expected_before)
-                                        && after.value_of(id, attribute)
+                                        && after
+                                            .value_of(id, attribute)
                                             .is_some_and(|value| value != expected_after)
                                 })
                             }
@@ -1420,7 +1421,8 @@ impl RelationalTransitionModel {
                                 };
                                 entity.is_some_and(|id| {
                                     before.value_of(id, attribute).is_none()
-                                        && after.value_of(id, attribute)
+                                        && after
+                                            .value_of(id, attribute)
                                             .is_some_and(|value| value != expected_value)
                                 })
                             }

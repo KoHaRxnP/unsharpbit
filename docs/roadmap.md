@@ -1174,3 +1174,19 @@ does not silently select a winner. A candidate is only marked supported after
 the configured number of prospective confirmations and with no explicit
 contradictions. These statuses are review metadata only: they are not consumed
 by prediction, planning, or execution and do not establish causal effects.
+
+### Refinement applicability entity correspondence
+
+The mapping-aware applicability API returns both the tri-state assessment and,
+only when applicability is established, a candidate-to-current
+`EntityId` correspondence. Exact-context matches return the identity
+mapping; unique complete structural matches return the unique bijection found
+by the bounded matcher. Isolated entities explicitly registered in the
+attribute snapshot are included in exact-context mappings. `NotApplicable`
+and `Unknown` results carry no mapping.
+
+This correspondence is limited to the supplied snapshots. It is not a durable
+global identity claim and does not itself apply or promote a refinement. A
+caller may use it to translate entity-specific references only after checking
+that the assessment is `Applicable`; ambiguity and budget exhaustion
+continue to abstain.

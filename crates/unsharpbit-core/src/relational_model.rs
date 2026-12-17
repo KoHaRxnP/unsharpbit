@@ -1833,7 +1833,7 @@ pub struct MappedEntityAttributeRefinementCandidate {
 /// Conservative result of translating a candidate into a current context.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AttributeRefinementCandidateMapping {
-    Applicable(MappedEntityAttributeRefinementCandidate),
+    Applicable(Box<MappedEntityAttributeRefinementCandidate>),
     NotApplicable,
     Unknown,
     /// The candidate refers to an entity absent from its own frozen context.
@@ -1901,13 +1901,13 @@ pub fn map_attribute_refinement_candidate(
     ) else {
         return AttributeRefinementCandidateMapping::InvalidCandidateEntity;
     };
-    AttributeRefinementCandidateMapping::Applicable(MappedEntityAttributeRefinementCandidate {
+    AttributeRefinementCandidateMapping::Applicable(Box::new(MappedEntityAttributeRefinementCandidate {
         source_candidate: candidate.clone(),
         source_prediction,
         observed_alternative,
         current_context: current_context.clone(),
         entity_mapping,
-    })
+    }))
 }
 
 /// A conservative alternative transition suggested by an explicit prediction
@@ -2350,7 +2350,7 @@ impl RelationalTransitionModel {
             &mapped.current_context,
             max_entities,
         );
-        if verified != AttributeRefinementCandidateMapping::Applicable(mapped.clone()) {
+        if verified != AttributeRefinementCandidateMapping::Applicable(Box::new(mapped.clone())) {
             return Err(RelationalModelError::InvalidAttributeRefinementMapping);
         }
         let candidate = EntityAttributeRefinementCandidate {
@@ -6365,9 +6365,9 @@ mod tests {
         };
         let mut model = RelationalTransitionModel::new();
         assert!(model
-            .accept_mapped_attribute_refinement_candidate(mapped, 7)
+            .accept_mapped_attribute_refinement_candidate(*mapped, 7)
             .unwrap());
-        let validations = model.attribute_refinement_validations_for("start");
+        let validations = model.attribute_refinement_validations("start");
         assert_eq!(validations.len(), 1);
         assert_eq!(validations[0].attempts, 0);
         assert_eq!(validations[0].confirmed, 0);

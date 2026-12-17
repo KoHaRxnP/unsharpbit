@@ -384,6 +384,14 @@ where
         model
             .record_attempt(&action.name, relational_before, relational_after, observed)
             .map_err(RelationalGoalRunError::Learning)?;
+        model
+            .record_attribute_attempt(
+                &action.name,
+                attributes_before,
+                attributes_after,
+                observed,
+            )
+            .map_err(RelationalGoalRunError::Learning)?;
         if let Some(analysis) = refinement_analysis {
             model.retain_prediction_error_analysis(analysis);
         }
@@ -473,6 +481,7 @@ where
 
         // Capture relational context once per planning iteration. The
         // resulting predictions influence branch order, not action eligibility.
+        let attributes_before = world_before.attributes;
         let relational_before = world_before.relations;
         let ordered_actions = order_actions_by_prediction(actions, |candidate| {
             model
@@ -550,6 +559,7 @@ where
         })?;
         let after = world_after.observations;
         let relational_after = world_after.relations;
+        let attributes_after = world_after.attributes;
         let (revision, _) = ingest_observations(
             &report.observations,
             &format!("execution:{}", action.name),
@@ -1973,6 +1983,8 @@ mod tests {
 
         assert!(matches!(outcome, RunOutcome::GoalReached { steps: 2, .. }));
         assert_eq!(executor.attempts, ["fragile", "fallback"]);
+        assert_eq!(model.attribute_attempts_for("fragile").len(), 1);
+        assert_eq!(model.attribute_attempts_for("fallback").len(), 1);
     }
 
     #[test]

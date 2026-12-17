@@ -6431,11 +6431,11 @@ mod tests {
         );
         let mut model = RelationalTransitionModel::new();
         assert_eq!(
-            model.accept_mapped_attribute_refinement_candidate(mapped, 7),
+            model.accept_mapped_attribute_refinement_candidate(*mapped, 7),
             Err(RelationalModelError::InvalidAttributeRefinementMapping)
         );
         assert!(model
-            .attribute_refinement_validations_for("start")
+            .attribute_refinement_validations("start")
             .is_empty());
         let _ = target;
     }

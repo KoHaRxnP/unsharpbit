@@ -1443,59 +1443,64 @@ pub fn match_prediction_contexts_by_entity_renaming(
         mapped_entities == target_entities.iter().cloned().collect()
     }
 
-    fn search(
-        index: usize,
-        source: &EntityAttributePredictionContext,
-        target: &EntityAttributePredictionContext,
-        source_entities: &[EntityId],
-        target_entities: &[EntityId],
-        used: &mut [bool],
-        mapping: &mut BTreeMap<EntityId, EntityId>,
-        matches: &mut Vec<BTreeMap<EntityId, EntityId>>,
-    ) {
-        if matches.len() >= 2 {
-            return;
-        }
-        if index == source_entities.len() {
-            if is_match(source, target, source_entities, target_entities, mapping) {
-                matches.push(mapping.clone());
-            }
-            return;
-        }
-        for target_index in 0..target_entities.len() {
-            if used[target_index] {
-                continue;
-            }
-            used[target_index] = true;
-            mapping.insert(
-                source_entities[index].clone(),
-                target_entities[target_index].clone(),
-            );
-            search(
-                index + 1,
-                source,
-                target,
-                source_entities,
-                target_entities,
-                used,
-                mapping,
-                matches,
-            );
-            mapping.remove(&source_entities[index]);
-            used[target_index] = false;
+    struct MappingSearch<'a> {
+        source: &'a EntityAttributePredictionContext,
+        target: &'a EntityAttributePredictionContext,
+        source_entities: &'a [EntityId],
+        target_entities: &'a [EntityId],
+    }
+
+    impl MappingSearch<'_> {
+        fn visit(
+            &self,
+            index: usize,
+            used: &mut [bool],
+            mapping: &mut BTreeMap<EntityId, EntityId>,
+            matches: &mut Vec<BTreeMap<EntityId, EntityId>>,
+        ) {
             if matches.len() >= 2 {
                 return;
+            }
+            if index == self.source_entities.len() {
+                if is_match(
+                    self.source,
+                    self.target,
+                    self.source_entities,
+                    self.target_entities,
+                    mapping,
+                ) {
+                    matches.push(mapping.clone());
+                }
+                return;
+            }
+            for target_index in 0..self.target_entities.len() {
+                if used[target_index] {
+                    continue;
+                }
+                used[target_index] = true;
+                mapping.insert(
+                    self.source_entities[index].clone(),
+                    self.target_entities[target_index].clone(),
+                );
+                self.visit(index + 1, used, mapping, matches);
+                mapping.remove(&self.source_entities[index]);
+                used[target_index] = false;
+                if matches.len() >= 2 {
+                    return;
+                }
             }
         }
     }
 
-    let mut matches = Vec::new();
-    search(
-        0,
+    let search = MappingSearch {
         source,
         target,
-        &source_entities,
-        &target_entities,
+        source_entities: &source_entities,
+        target_entities: &target_entities,
+    };
+    let mut matches = Vec::new();
+    search.visit(
+        0,
         &mut vec![false; target_entities.len()],
         &mut BTreeMap::new(),
         &mut matches,

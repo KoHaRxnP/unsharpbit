@@ -1844,6 +1844,53 @@ mod tests {
         }
     }
 
+    struct AttributePredictionSnapshots {
+        calls: std::cell::Cell<usize>,
+    }
+
+    impl RelationalWorldSnapshotProvider for AttributePredictionSnapshots {
+        type Error = &'static str;
+
+        fn world_snapshot(&self) -> Result<RelationalWorldSnapshot, Self::Error> {
+            use crate::relational_model::{
+                AttributeType, AttributeValue, EntityAttributeObservation, EntityAttributeState,
+                EntityId, RelationObservation, RelationTruth, RelationType, RelationalFact,
+                RelationalState,
+            };
+
+            let call = self.calls.get();
+            self.calls.set(call + 1);
+            let service = EntityId::new("service-current").unwrap();
+            let database = EntityId::new("database-current").unwrap();
+            let mut relations = RelationalState::new();
+            relations
+                .observe(RelationObservation {
+                    fact: RelationalFact::new(
+                        service.clone(),
+                        RelationType::new("uses").unwrap(),
+                        database,
+                    ),
+                    truth: RelationTruth::Holds,
+                })
+                .unwrap();
+            let mut attributes = EntityAttributeState::new();
+            attributes
+                .observe_attribute(EntityAttributeObservation {
+                    entity: service,
+                    attribute: AttributeType::new("enabled").unwrap(),
+                    value: AttributeValue::Boolean(call == 0),
+                })
+                .unwrap();
+            Ok(RelationalWorldSnapshot {
+                observations: vec![ExecutionObservation {
+                    statement: if call == 0 { "ready" } else { "goal" }.to_owned(),
+                }],
+                relations,
+                attributes,
+            })
+        }
+    }
+
     struct CompletingExecutor;
 
     impl Executor for CompletingExecutor {
@@ -1994,6 +2041,117 @@ mod tests {
         assert_eq!(executor.attempts, ["fragile", "fallback"]);
         assert_eq!(model.attribute_attempts_for("fragile").len(), 1);
         assert_eq!(model.attribute_attempts_for("fallback").len(), 1);
+    }
+
+    #[test]
+    fn relational_goal_loop_records_typed_attribute_prediction_separately() {
+        use crate::relational_model::{
+            AttributeType, AttributeValue, EntityAttributeChangePattern,
+            EntityAttributeObservation, EntityAttributeState, EntityId, PatternRelation,
+            PatternTerm, RelationObservation, RelationTruth, RelationType, RelationalFact,
+            RelationalPattern, RelationalState,
+        };
+
+        let attribute = AttributeType::new("enabled").unwrap();
+        let context_pattern = RelationalPattern::new(vec![PatternRelation::new(
+            PatternTerm::Variable("service".to_owned()),
+            RelationType::new("uses").unwrap(),
+            PatternTerm::Variable("database".to_owned()),
+        )])
+        .unwrap();
+        let mut model = crate::relational_model::RelationalTransitionModel::new();
+        model
+            .retain_attribute_change_pattern_hypothesis(
+                "deploy",
+                context_pattern,
+                EntityAttributeChangePattern::ValueChanged {
+                    entity: PatternTerm::Variable("service".to_owned()),
+                    attribute: attribute.clone(),
+                    before: AttributeValue::Boolean(true),
+                    after: AttributeValue::Boolean(false),
+                },
+            )
+            .unwrap();
+
+        let history_service = EntityId::new("service-history").unwrap();
+        let history_database = EntityId::new("database-history").unwrap();
+        let mut history_context = RelationalState::new();
+        history_context
+            .observe(RelationObservation {
+                fact: RelationalFact::new(
+                    history_service.clone(),
+                    RelationType::new("uses").unwrap(),
+                    history_database,
+                ),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
+        let mut before_attributes = EntityAttributeState::new();
+        before_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: history_service.clone(),
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(true),
+            })
+            .unwrap();
+        let mut after_attributes = EntityAttributeState::new();
+        after_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: history_service,
+                attribute: attribute.clone(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+        model
+            .record_attempt(
+                "deploy",
+                history_context.clone(),
+                history_context,
+                crate::relational_model::RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+        model
+            .record_attribute_attempt(
+                "deploy",
+                before_attributes,
+                after_attributes,
+                crate::relational_model::RelationalAttemptOutcome::Succeeded,
+            )
+            .unwrap();
+
+        let snapshots = AttributePredictionSnapshots {
+            calls: std::cell::Cell::new(0),
+        };
+        let mut executor = CompletingExecutor;
+        let mut knowledge = KnowledgeBase::new();
+        let outcome = run_goal_with_relational_learning(
+            &mut executor,
+            &snapshots,
+            &crate::Goal::new(["goal"]),
+            &[Action::new("deploy", ["ready"], [crate::Fact::inferred("goal")])],
+            &mut knowledge,
+            &mut model,
+            RelationalGoalRunOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 2,
+                minimum_decisive_attempts: 1,
+                max_entities: 8,
+                max_relations: 16,
+            },
+        )
+        .unwrap();
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 1, .. }));
+        let evaluations = model.attribute_prediction_evaluations_for("deploy");
+        assert_eq!(evaluations.len(), 1);
+        assert_eq!(
+            evaluations[0].result,
+            crate::relational_model::EntityAttributePredictionResult::Confirmed
+        );
+        // The prediction is not inserted into the symbolic observation store;
+        // only the environment's ordinary snapshot satisfies the goal.
+        assert!(knowledge.is_observed("goal"));
+        assert!(!knowledge.is_observed("enabled=false"));
     }
 
     #[test]

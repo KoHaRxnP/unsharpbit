@@ -1699,19 +1699,41 @@ pub enum AttributeRefinementApplicability {
     Unknown,
 }
 
+/// Result of assessing a frozen refinement context against a current context.
+///
+/// A mapping is present only when applicability is established. Its keys are
+/// candidate-context entity IDs and its values are the corresponding current
+/// context entity IDs. This is identity correspondence, not semantic identity
+/// outside the two supplied snapshots.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AttributeRefinementApplicabilityAssessment {
+    pub applicability: AttributeRefinementApplicability,
+    pub entity_mapping: Option<BTreeMap<EntityId, EntityId>>,
+}
+
 /// Assess whether a candidate's frozen context applies to a current context.
 ///
 /// Exact identity matches and unique complete structural isomorphisms are
-/// applicable. Explicit disagreements on shared entity identities are
-/// not-applicable. Missing facts, changed identity sets, ambiguous mappings,
-/// and budget exhaustion remain unknown rather than being treated as failure.
-pub fn assess_attribute_refinement_applicability(
+/// applicable and return an explicit candidate-to-current entity mapping.
+/// Explicit disagreements on shared entity identities are not-applicable.
+/// Missing facts, changed identity sets, ambiguous mappings, and budget
+/// exhaustion remain unknown rather than being treated as failure.
+pub fn assess_attribute_refinement_applicability_with_mapping(
     candidate_context: &EntityAttributePredictionContext,
     current_context: &EntityAttributePredictionContext,
     max_entities: usize,
-) -> AttributeRefinementApplicability {
+) -> AttributeRefinementApplicabilityAssessment {
     if candidate_context == current_context {
-        return AttributeRefinementApplicability::Applicable;
+        let entities: BTreeSet<_> = candidate_context
+            .relational_state
+            .known_relations()
+            .flat_map(|(fact, _)| [fact.subject.clone(), fact.object.clone()])
+            .chain(candidate_context.attribute_state.entities().cloned())
+            .collect();
+        return AttributeRefinementApplicabilityAssessment {
+            applicability: AttributeRefinementApplicability::Applicable,
+            entity_mapping: Some(entities.into_iter().map(|id| (id.clone(), id)).collect()),
+        };
     }
 
     match match_prediction_contexts_by_entity_renaming(
@@ -1719,11 +1741,17 @@ pub fn assess_attribute_refinement_applicability(
         current_context,
         max_entities,
     ) {
-        PredictionContextMatch::Unique(_) => {
-            return AttributeRefinementApplicability::Applicable;
+        PredictionContextMatch::Unique(mapping) => {
+            return AttributeRefinementApplicabilityAssessment {
+                applicability: AttributeRefinementApplicability::Applicable,
+                entity_mapping: Some(mapping),
+            };
         }
         PredictionContextMatch::Ambiguous | PredictionContextMatch::BudgetExceeded => {
-            return AttributeRefinementApplicability::Unknown;
+            return AttributeRefinementApplicabilityAssessment {
+                applicability: AttributeRefinementApplicability::Unknown,
+                entity_mapping: None,
+            };
         }
         PredictionContextMatch::NoMatch => {}
     }
@@ -1741,7 +1769,10 @@ pub fn assess_attribute_refinement_applicability(
                 .is_some_and(|known| *known != truth)
         })
     {
-        return AttributeRefinementApplicability::NotApplicable;
+        return AttributeRefinementApplicabilityAssessment {
+            applicability: AttributeRefinementApplicability::NotApplicable,
+            entity_mapping: None,
+        };
     }
 
     let candidate_attributes: BTreeMap<_, _> = candidate_context
@@ -1758,10 +1789,30 @@ pub fn assess_attribute_refinement_applicability(
                 .is_some_and(|known| *known != value)
         })
     {
-        return AttributeRefinementApplicability::NotApplicable;
+        return AttributeRefinementApplicabilityAssessment {
+            applicability: AttributeRefinementApplicability::NotApplicable,
+            entity_mapping: None,
+        };
     }
 
-    AttributeRefinementApplicability::Unknown
+    AttributeRefinementApplicabilityAssessment {
+        applicability: AttributeRefinementApplicability::Unknown,
+        entity_mapping: None,
+    }
+}
+
+/// Assess applicability without exposing the entity correspondence.
+pub fn assess_attribute_refinement_applicability(
+    candidate_context: &EntityAttributePredictionContext,
+    current_context: &EntityAttributePredictionContext,
+    max_entities: usize,
+) -> AttributeRefinementApplicability {
+    assess_attribute_refinement_applicability_with_mapping(
+        candidate_context,
+        current_context,
+        max_entities,
+    )
+    .applicability
 }
 
 /// A conservative alternative transition suggested by an explicit prediction

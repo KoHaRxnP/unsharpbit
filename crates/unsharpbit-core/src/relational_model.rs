@@ -1343,6 +1343,46 @@ pub struct EntityAttributePredictionEvaluation {
     pub result: EntityAttributePredictionResult,
 }
 
+/// Outcome counts over attribute-prediction evaluations. These are descriptive
+/// counts, not calibrated probabilities or causal-effect estimates.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EntityAttributePredictionCounts {
+    pub total: usize,
+    pub confirmed: usize,
+    pub contradicted: usize,
+    pub unknown: usize,
+}
+
+impl EntityAttributePredictionCounts {
+    fn from_evaluations(evaluations: &[EntityAttributePredictionEvaluation]) -> Self {
+        let mut counts = Self { total: evaluations.len(), ..Self::default() };
+        for evaluation in evaluations {
+            match evaluation.result {
+                EntityAttributePredictionResult::Confirmed => counts.confirmed += 1,
+                EntityAttributePredictionResult::Contradicted => counts.contradicted += 1,
+                EntityAttributePredictionResult::Unknown => counts.unknown += 1,
+            }
+        }
+        counts
+    }
+
+    /// Evaluations with a decisive post-action observation.
+    pub fn decided(self) -> usize {
+        self.confirmed + self.contradicted
+    }
+}
+
+/// Lifetime and adjacent rolling-window counts for one action's predictions.
+/// Windows are measured in prediction evaluations, not wall-clock time.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EntityAttributePredictionPerformance {
+    pub lifetime: EntityAttributePredictionCounts,
+    /// Most recent window_size evaluations.
+    pub recent: EntityAttributePredictionCounts,
+    /// The immediately preceding window of the same size.
+    pub previous: EntityAttributePredictionCounts,
+}
+
 /// Exact action-history model. It does not claim temporal succession proves causation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelationalTransitionModel {
@@ -1572,6 +1612,33 @@ impl RelationalTransitionModel {
             .get(action_name)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Summarize lifetime and adjacent recent windows. Unknown outcomes remain
+    /// visible and are excluded only by callers choosing to inspect decided().
+    /// A zero window size returns lifetime counts with empty rolling windows.
+    pub fn attribute_prediction_performance(
+        &self,
+        action_name: &str,
+        window_size: usize,
+    ) -> EntityAttributePredictionPerformance {
+        let evaluations = self.attribute_prediction_evaluations_for(action_name);
+        let lifetime = EntityAttributePredictionCounts::from_evaluations(evaluations);
+        if window_size == 0 {
+            return EntityAttributePredictionPerformance {
+                lifetime,
+                ..EntityAttributePredictionPerformance::default()
+            };
+        }
+        let recent_start = evaluations.len().saturating_sub(window_size);
+        let previous_start = recent_start.saturating_sub(window_size);
+        let recent = EntityAttributePredictionCounts::from_evaluations(
+            &evaluations[recent_start..],
+        );
+        let previous = EntityAttributePredictionCounts::from_evaluations(
+            &evaluations[previous_start..recent_start],
+        );
+        EntityAttributePredictionPerformance { lifetime, recent, previous }
     }
 
     pub fn predict_attribute_changes(
@@ -2697,6 +2764,67 @@ mod tests {
             validation.supported_outcome(1),
             Some(RelationalPredictedOutcome::Succeeded)
         );
+    }
+
+    #[test]
+    fn attribute_prediction_performance_exposes_recent_drift_without_hiding_unknowns() {
+        let mut model = RelationalTransitionModel::new();
+        let prediction = EntityAttributePrediction {
+            action_name: "deploy".to_owned(),
+            expected_change: EntityAttributeChange::BecameObserved {
+                entity: entity("service"),
+                attribute: AttributeType::new("enabled").unwrap(),
+                value: AttributeValue::Boolean(true),
+            },
+            supporting_observations: 3,
+            explicit_contradictions: 0,
+        };
+        for result in [
+            EntityAttributePredictionResult::Confirmed,
+            EntityAttributePredictionResult::Unknown,
+            EntityAttributePredictionResult::Confirmed,
+            EntityAttributePredictionResult::Contradicted,
+            EntityAttributePredictionResult::Contradicted,
+        ] {
+            model
+                .record_attribute_prediction_evaluation(prediction.clone(), result)
+                .unwrap();
+        }
+
+        let performance = model.attribute_prediction_performance("deploy", 2);
+        assert_eq!(
+            performance.lifetime,
+            EntityAttributePredictionCounts {
+                total: 5,
+                confirmed: 2,
+                contradicted: 2,
+                unknown: 1,
+            }
+        );
+        assert_eq!(performance.lifetime.decided(), 4);
+        assert_eq!(
+            performance.previous,
+            EntityAttributePredictionCounts {
+                total: 2,
+                confirmed: 1,
+                contradicted: 0,
+                unknown: 1,
+            }
+        );
+        assert_eq!(
+            performance.recent,
+            EntityAttributePredictionCounts {
+                total: 2,
+                confirmed: 0,
+                contradicted: 2,
+                unknown: 0,
+            }
+        );
+
+        let empty_windows = model.attribute_prediction_performance("deploy", 0);
+        assert_eq!(empty_windows.lifetime, performance.lifetime);
+        assert_eq!(empty_windows.recent, EntityAttributePredictionCounts::default());
+        assert_eq!(empty_windows.previous, EntityAttributePredictionCounts::default());
     }
 
     #[test]

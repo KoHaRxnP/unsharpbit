@@ -329,6 +329,12 @@ where
             options.max_relations,
         );
         let assessment = policy_assessment.outcome;
+        let attribute_predictions = model.predict_attribute_changes(
+            &action.name,
+            &relational_before,
+            &attributes_before,
+            options.minimum_decisive_attempts,
+        );
         let report = executor
             .execute(action)
             .map_err(RelationalGoalRunError::Execution)?;
@@ -552,6 +558,14 @@ where
         let after = world_after.observations;
         let relational_after = world_after.relations;
         let attributes_after = world_after.attributes;
+        // Evaluate frozen predictions against the fresh atomic post-action
+        // attributes before recording this attempt into the learning model.
+        for prediction in attribute_predictions {
+            let result = prediction.evaluate(&attributes_after);
+            model
+                .record_attribute_prediction_evaluation(prediction, result)
+                .map_err(RelationalGoalRunError::Learning)?;
+        }
         let (revision, _) = ingest_observations(
             &report.observations,
             &format!("execution:{}", action.name),

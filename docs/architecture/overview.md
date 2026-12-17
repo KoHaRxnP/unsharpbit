@@ -136,3 +136,21 @@ preconditions and the existing state-scoped completed-failure guard. These
 counts are not calibrated probabilities, and a decline is not proof of a
 causal environmental change. Execution and fresh observations remain
 authoritative.
+
+## Reference evidence from equivalent contexts
+
+The relational model can expose historical prediction evaluations from a
+structurally equivalent context when the complete known relation graphs have
+one unique entity-ID bijection. The result includes the source context, the
+explicit source-to-current entity mapping, and that source context's separate
+performance counts. Ambiguous mappings and entity-budget exhaustion are
+reported separately; non-matching and unseen contexts contribute no reference.
+
+This is diagnostic/reference information only. It is not merged into the
+current context's rolling windows, does not change its trust assessment, and
+cannot affect action ordering or generate a prediction. A structurally
+isomorphic graph is not evidence that the environments share hidden
+conditions or action behavior. Exact-context trust remains NoEvaluations until
+that exact snapshot has its own prediction evaluations. This API currently
+compares complete known relation graphs only; it does not infer changes from
+omitted facts or attempt approximate/partial graph matching.

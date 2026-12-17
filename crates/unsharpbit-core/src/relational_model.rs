@@ -1815,6 +1815,88 @@ pub fn assess_attribute_refinement_applicability(
     .applicability
 }
 
+/// A refinement candidate translated to entity identities in a current context.
+///
+/// This is a review artifact only. Constructing it does not accept, activate,
+/// validate, or apply the candidate to the transition model.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappedEntityAttributeRefinementCandidate {
+    pub source_candidate: EntityAttributeRefinementCandidate,
+    pub source_prediction: EntityAttributeChange,
+    pub observed_alternative: EntityAttributeChange,
+    pub current_context: EntityAttributePredictionContext,
+    /// Candidate-context entity IDs mapped to current-context entity IDs.
+    pub entity_mapping: BTreeMap<EntityId, EntityId>,
+}
+
+/// Conservative result of translating a candidate into a current context.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AttributeRefinementCandidateMapping {
+    Applicable(MappedEntityAttributeRefinementCandidate),
+    NotApplicable,
+    Unknown,
+    /// The candidate refers to an entity absent from its own frozen context.
+    InvalidCandidateEntity,
+}
+
+fn map_attribute_change_entity(
+    change: &EntityAttributeChange,
+    mapping: &BTreeMap<EntityId, EntityId>,
+) -> Option<EntityAttributeChange> {
+    match change {
+        EntityAttributeChange::ValueChanged { entity, attribute, before, after } => {
+            Some(EntityAttributeChange::ValueChanged {
+                entity: mapping.get(entity)?.clone(),
+                attribute: attribute.clone(),
+                before: before.clone(),
+                after: after.clone(),
+            })
+        }
+        EntityAttributeChange::BecameObserved { entity, attribute, value } => {
+            Some(EntityAttributeChange::BecameObserved {
+                entity: mapping.get(entity)?.clone(),
+                attribute: attribute.clone(),
+                value: value.clone(),
+            })
+        }
+    }
+}
+
+/// Translate a frozen candidate only when its entire known context has a
+/// unique, bounded correspondence with the current context.
+///
+/// The candidate's two entity-specific changes are translated together. If
+/// either entity is not represented in the correspondence, the function
+/// abstains with InvalidCandidateEntity. No model state is mutated.
+pub fn map_attribute_refinement_candidate(
+    candidate: &EntityAttributeRefinementCandidate,
+    current_context: &EntityAttributePredictionContext,
+    max_entities: usize,
+) -> AttributeRefinementCandidateMapping {
+    let assessment = assess_attribute_refinement_applicability_with_mapping(
+        &candidate.exact_context, current_context, max_entities,
+    );
+    let Some(entity_mapping) = assessment.entity_mapping else {
+        return match assessment.applicability {
+            AttributeRefinementApplicability::NotApplicable => AttributeRefinementCandidateMapping::NotApplicable,
+            AttributeRefinementApplicability::Unknown | AttributeRefinementApplicability::Applicable => AttributeRefinementCandidateMapping::Unknown,
+        };
+    };
+    let (Some(source_prediction), Some(observed_alternative)) = (
+        map_attribute_change_entity(&candidate.source_prediction, &entity_mapping),
+        map_attribute_change_entity(&candidate.observed_alternative, &entity_mapping),
+    ) else {
+        return AttributeRefinementCandidateMapping::InvalidCandidateEntity;
+    };
+    AttributeRefinementCandidateMapping::Applicable(MappedEntityAttributeRefinementCandidate {
+        source_candidate: candidate.clone(),
+        source_prediction,
+        observed_alternative,
+        current_context: current_context.clone(),
+        entity_mapping,
+    })
+}
+
 /// A conservative alternative transition suggested by an explicit prediction
 /// mismatch. It is scoped to the exact pre-action context and is not a learned
 /// rule until independently validated on future attempts.
@@ -6034,5 +6116,56 @@ mod tests {
                 ),
             ])
         );
+    }
+    #[test]
+    fn refinement_candidate_maps_both_changes_to_current_entity_ids() {
+        let service = EntityId::new("service").unwrap();
+        let api = EntityId::new("api").unwrap();
+        let status = AttributeType::new("status").unwrap();
+        let idle = AttributeValue::text("idle");
+        let ready = AttributeValue::text("ready");
+        let busy = AttributeValue::text("busy");
+        let mut source_relations = RelationalState::new();
+        source_relations.observe(observation("service", "uses", "database", RelationTruth::Holds)).unwrap();
+        let mut source_attributes = EntityAttributeState::new();
+        source_attributes.observe_attribute(EntityAttributeObservation { entity: service.clone(), attribute: status.clone(), value: idle.clone() }).unwrap();
+        let source_context = EntityAttributePredictionContext::new(source_relations, source_attributes);
+        let mut current_relations = RelationalState::new();
+        current_relations.observe(observation("api", "uses", "db", RelationTruth::Holds)).unwrap();
+        let mut current_attributes = EntityAttributeState::new();
+        current_attributes.observe_attribute(EntityAttributeObservation { entity: api.clone(), attribute: status.clone(), value: idle.clone() }).unwrap();
+        let current_context = EntityAttributePredictionContext::new(current_relations, current_attributes);
+        let candidate = EntityAttributeRefinementCandidate {
+            action_name: "start".to_owned(),
+            source_prediction: EntityAttributeChange::ValueChanged { entity: service.clone(), attribute: status.clone(), before: idle.clone(), after: ready },
+            observed_alternative: EntityAttributeChange::ValueChanged { entity: service, attribute: status, before: idle, after: busy.clone() },
+            exact_context: source_context,
+        };
+        let mapped = map_attribute_refinement_candidate(&candidate, &current_context, 7);
+        let AttributeRefinementCandidateMapping::Applicable(mapped) = mapped else { panic!("expected a unique applicable mapping"); };
+        assert_eq!(mapped.source_prediction, EntityAttributeChange::ValueChanged { entity: api.clone(), attribute: AttributeType::new("status").unwrap(), before: AttributeValue::text("idle"), after: AttributeValue::text("ready") });
+        assert_eq!(mapped.observed_alternative, EntityAttributeChange::ValueChanged { entity: api.clone(), attribute: AttributeType::new("status").unwrap(), before: AttributeValue::text("idle"), after: busy });
+        assert_eq!(mapped.entity_mapping[&EntityId::new("service").unwrap()], api);
+        assert_eq!(mapped.current_context, current_context);
+        assert_eq!(mapped.source_candidate, candidate);
+    }
+
+    #[test]
+    fn refinement_candidate_mapping_abstains_for_ambiguous_context() {
+        let mut source_relations = RelationalState::new();
+        source_relations.observe(observation("hub-a", "connects", "leaf-a", RelationTruth::Holds)).unwrap();
+        source_relations.observe(observation("hub-a", "connects", "leaf-b", RelationTruth::Holds)).unwrap();
+        let source_context = EntityAttributePredictionContext::new(source_relations, EntityAttributeState::new());
+        let mut current_relations = RelationalState::new();
+        current_relations.observe(observation("hub-x", "connects", "leaf-x", RelationTruth::Holds)).unwrap();
+        current_relations.observe(observation("hub-x", "connects", "leaf-y", RelationTruth::Holds)).unwrap();
+        let current_context = EntityAttributePredictionContext::new(current_relations, EntityAttributeState::new());
+        let candidate = EntityAttributeRefinementCandidate {
+            action_name: "connect".to_owned(),
+            source_prediction: EntityAttributeChange::BecameObserved { entity: EntityId::new("hub-a").unwrap(), attribute: AttributeType::new("status").unwrap(), value: AttributeValue::text("ready") },
+            observed_alternative: EntityAttributeChange::BecameObserved { entity: EntityId::new("hub-a").unwrap(), attribute: AttributeType::new("status").unwrap(), value: AttributeValue::text("busy") },
+            exact_context: source_context,
+        };
+        assert_eq!(map_attribute_refinement_candidate(&candidate, &current_context, 7), AttributeRefinementCandidateMapping::Unknown);
     }
 }

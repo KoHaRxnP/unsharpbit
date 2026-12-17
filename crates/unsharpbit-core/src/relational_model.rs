@@ -1341,47 +1341,46 @@ impl RelationalTransitionModel {
         if action_name.trim().is_empty() {
             return Err(RelationalModelError::EmptyActionName);
         }
-        let relational_attempts = self.attempts_for(&action_name);
-        let attribute_attempts = self.attribute_attempts_for(&action_name);
-        if relational_attempts.len() == attribute_attempts.len() + 1 {
-            if let Some(relational) = relational_attempts.last() {
-                let delta = EntityAttributeDelta::between(&before, &after);
-                if let Some(validations) = self.attribute_pattern_validations.get_mut(&action_name)
-                {
-                    for validation in validations {
-                        let matches =
-                            match_pattern(&relational.before, &validation.context_pattern, 2);
-                        if matches.len() != 1 {
-                            continue;
-                        }
-                        let distinct: BTreeSet<_> = matches[0].bindings.values().cloned().collect();
-                        if distinct.len() != matches[0].bindings.len() {
-                            continue;
-                        }
-                        let Some(expected) = resolve_attribute_change_pattern(
-                            &validation.change_pattern,
-                            &matches[0].bindings,
-                        ) else {
-                            continue;
-                        };
-                        validation.validation_attempts =
-                            validation.validation_attempts.saturating_add(1);
-                        if delta.changes.contains(&expected) {
-                            validation.validation_observed =
-                                validation.validation_observed.saturating_add(1);
-                            match outcome {
-                                RelationalAttemptOutcome::Succeeded => {
-                                    validation.validation_succeeded =
-                                        validation.validation_succeeded.saturating_add(1)
-                                }
-                                RelationalAttemptOutcome::Failed => {
-                                    validation.validation_failed =
-                                        validation.validation_failed.saturating_add(1)
-                                }
-                                RelationalAttemptOutcome::Inconclusive => {
-                                    validation.validation_inconclusive =
-                                        validation.validation_inconclusive.saturating_add(1)
-                                }
+        let relational_count = self.attempts_for(&action_name).len();
+        let attribute_count = self.attribute_attempts_for(&action_name).len();
+        let relational_before = (relational_count == attribute_count + 1)
+            .then(|| self.attempts_for(&action_name).last().map(|attempt| attempt.before.clone()))
+            .flatten();
+        if let Some(relational_before) = relational_before {
+            let delta = EntityAttributeDelta::between(&before, &after);
+            if let Some(validations) = self.attribute_pattern_validations.get_mut(&action_name) {
+                for validation in validations {
+                    let matches = match_pattern(&relational_before, &validation.context_pattern, 2);
+                    if matches.len() != 1 {
+                        continue;
+                    }
+                    let distinct: BTreeSet<_> = matches[0].bindings.values().cloned().collect();
+                    if distinct.len() != matches[0].bindings.len() {
+                        continue;
+                    }
+                    let Some(expected) = resolve_attribute_change_pattern(
+                        &validation.change_pattern,
+                        &matches[0].bindings,
+                    ) else {
+                        continue;
+                    };
+                    validation.validation_attempts =
+                        validation.validation_attempts.saturating_add(1);
+                    if delta.changes.contains(&expected) {
+                        validation.validation_observed =
+                            validation.validation_observed.saturating_add(1);
+                        match outcome {
+                            RelationalAttemptOutcome::Succeeded => {
+                                validation.validation_succeeded =
+                                    validation.validation_succeeded.saturating_add(1)
+                            }
+                            RelationalAttemptOutcome::Failed => {
+                                validation.validation_failed =
+                                    validation.validation_failed.saturating_add(1)
+                            }
+                            RelationalAttemptOutcome::Inconclusive => {
+                                validation.validation_inconclusive =
+                                    validation.validation_inconclusive.saturating_add(1)
                             }
                         }
                     }

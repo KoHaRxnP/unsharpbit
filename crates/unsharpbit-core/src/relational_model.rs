@@ -1736,7 +1736,11 @@ pub fn assess_attribute_refinement_applicability(
     if current_context
         .relational_state
         .known_relations()
-        .any(|(fact, truth)| candidate_relations.get(&fact).is_some_and(|known| *known != truth))
+        .any(|(fact, truth)| {
+            candidate_relations
+                .get(&fact)
+                .is_some_and(|known| *known != truth)
+        })
     {
         return AttributeRefinementApplicability::NotApplicable;
     }
@@ -1746,13 +1750,15 @@ pub fn assess_attribute_refinement_applicability(
         .known_attributes()
         .map(|(entity, attribute, value)| ((entity, attribute), value))
         .collect();
-    if current_context.attribute_state.known_attributes().any(
-        |(entity, attribute, value)| {
+    if current_context
+        .attribute_state
+        .known_attributes()
+        .any(|(entity, attribute, value)| {
             candidate_attributes
                 .get(&(entity, attribute))
                 .is_some_and(|known| *known != value)
-        },
-    ) {
+        })
+    {
         return AttributeRefinementApplicability::NotApplicable;
     }
 
@@ -5744,7 +5750,12 @@ mod tests {
     fn refinement_applicability_distinguishes_match_conflict_and_unknown() {
         let mut source_relations = RelationalState::new();
         source_relations
-            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .observe(observation(
+                "service",
+                "uses",
+                "database",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         let mut source_attributes = EntityAttributeState::new();
         source_attributes.observe_entity(EntityId::new("service").unwrap());
@@ -5755,10 +5766,7 @@ mod tests {
                 value: AttributeValue::text("idle"),
             })
             .unwrap();
-        let source = EntityAttributePredictionContext::new(
-            source_relations,
-            source_attributes,
-        );
+        let source = EntityAttributePredictionContext::new(source_relations, source_attributes);
 
         let mut renamed_relations = RelationalState::new();
         renamed_relations
@@ -5773,10 +5781,7 @@ mod tests {
                 value: AttributeValue::text("idle"),
             })
             .unwrap();
-        let renamed = EntityAttributePredictionContext::new(
-            renamed_relations,
-            renamed_attributes,
-        );
+        let renamed = EntityAttributePredictionContext::new(renamed_relations, renamed_attributes);
         assert_eq!(
             assess_attribute_refinement_applicability(&source, &renamed, 7),
             AttributeRefinementApplicability::Applicable
@@ -5814,27 +5819,43 @@ mod tests {
     fn refinement_applicability_abstains_on_ambiguous_entity_mapping() {
         let mut source_relations = RelationalState::new();
         source_relations
-            .observe(observation("hub-a", "connects", "leaf-a", RelationTruth::Holds))
+            .observe(observation(
+                "hub-a",
+                "connects",
+                "leaf-a",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         source_relations
-            .observe(observation("hub-a", "connects", "leaf-b", RelationTruth::Holds))
+            .observe(observation(
+                "hub-a",
+                "connects",
+                "leaf-b",
+                RelationTruth::Holds,
+            ))
             .unwrap();
-        let source = EntityAttributePredictionContext::new(
-            source_relations,
-            EntityAttributeState::new(),
-        );
+        let source =
+            EntityAttributePredictionContext::new(source_relations, EntityAttributeState::new());
 
         let mut target_relations = RelationalState::new();
         target_relations
-            .observe(observation("hub-x", "connects", "leaf-x", RelationTruth::Holds))
+            .observe(observation(
+                "hub-x",
+                "connects",
+                "leaf-x",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         target_relations
-            .observe(observation("hub-x", "connects", "leaf-y", RelationTruth::Holds))
+            .observe(observation(
+                "hub-x",
+                "connects",
+                "leaf-y",
+                RelationTruth::Holds,
+            ))
             .unwrap();
-        let target = EntityAttributePredictionContext::new(
-            target_relations,
-            EntityAttributeState::new(),
-        );
+        let target =
+            EntityAttributePredictionContext::new(target_relations, EntityAttributeState::new());
         assert_eq!(
             assess_attribute_refinement_applicability(&source, &target, 7),
             AttributeRefinementApplicability::Unknown

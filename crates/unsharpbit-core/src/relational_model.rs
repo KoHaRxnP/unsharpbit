@@ -1186,11 +1186,11 @@ impl EntityAttributeTransitionModel {
             for attempt in attempts {
                 if attempt.delta.changes.contains(change) {
                     summary.observed += 1;
-                }
-                match attempt.outcome {
-                    RelationalAttemptOutcome::Succeeded => summary.succeeded += 1,
-                    RelationalAttemptOutcome::Failed => summary.failed += 1,
-                    RelationalAttemptOutcome::Inconclusive => summary.inconclusive += 1,
+                    match attempt.outcome {
+                        RelationalAttemptOutcome::Succeeded => summary.succeeded += 1,
+                        RelationalAttemptOutcome::Failed => summary.failed += 1,
+                        RelationalAttemptOutcome::Inconclusive => summary.inconclusive += 1,
+                    }
                 }
             }
         }
@@ -1206,6 +1206,7 @@ pub struct RelationalTransitionModel {
     prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
     prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
+    attribute_transitions: EntityAttributeTransitionModel,
 }
 
 impl RelationalTransitionModel {
@@ -1235,6 +1236,28 @@ impl RelationalTransitionModel {
         };
         self.attempts.entry(action_name).or_default().push(attempt);
         Ok(())
+    }
+
+    pub fn record_attribute_attempt(
+        &mut self,
+        action_name: impl Into<String>,
+        before: EntityAttributeState,
+        after: EntityAttributeState,
+        outcome: RelationalAttemptOutcome,
+    ) -> Result<(), RelationalModelError> {
+        self.attribute_transitions
+            .record_attempt(action_name, before, after, outcome)
+    }
+
+    pub fn attribute_attempts_for(&self, action_name: &str) -> &[EntityAttributeAttempt] {
+        self.attribute_transitions.attempts_for(action_name)
+    }
+
+    pub fn attribute_change_evidence_for(
+        &self,
+        action_name: &str,
+    ) -> BTreeMap<EntityAttributeChange, EntityAttributeChangeEvidence> {
+        self.attribute_transitions.change_evidence_for(action_name)
     }
 
     pub fn attempts_for(&self, action_name: &str) -> &[RelationalAttempt] {

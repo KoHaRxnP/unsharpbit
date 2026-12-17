@@ -1145,3 +1145,16 @@ increments `confirmed`, an explicitly different value increments
 Duplicate acceptance is idempotent. `supported(minimum_confirmed)` is only a
 descriptive predictive-support signal and requires no contradictions; it does
 not establish causation and does not modify prediction or planning behavior.
+
+
+### Attribute refinement conflict review
+
+Accepted attribute-refinement candidates now receive a review status:
+`InsufficientEvidence`, `Supported`, `Contradicted`, or `Conflicted`.
+A conflict exists when the same action, exact pre-action context, and source
+prediction have multiple distinct observed alternatives. Conflicted candidates
+remain conflicted even if one alternative has more confirmations; frequency
+does not silently select a winner. A candidate is only marked supported after
+the configured number of prospective confirmations and with no explicit
+contradictions. These statuses are review metadata only: they are not consumed
+by prediction, planning, or execution and do not establish causal effects.

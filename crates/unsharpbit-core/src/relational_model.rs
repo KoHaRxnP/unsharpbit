@@ -1824,7 +1824,7 @@ impl RelationalTransitionModel {
                     .map(|attempt| attempt.before.clone())
             })
             .flatten();
-        if let Some(relational_before) = relational_before {
+        if let Some(relational_before) = relational_before.as_ref() {
             let delta = EntityAttributeDelta::between(&before, &after);
             if let Some(validations) = self.attribute_pattern_validations.get_mut(&action_name) {
                 for validation in validations {

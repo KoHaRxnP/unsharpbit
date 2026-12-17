@@ -1049,6 +1049,155 @@ pub enum RelationalModelError {
     NonMonotonicSnapshotSequence,
 }
 
+/// An attribute change explicitly visible across two partial snapshots.
+/// A missing after-value is not represented: omission is unknown, not deletion.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum EntityAttributeChange {
+    ValueChanged {
+        entity: EntityId,
+        attribute: AttributeType,
+        before: AttributeValue,
+        after: AttributeValue,
+    },
+    BecameObserved {
+        entity: EntityId,
+        attribute: AttributeType,
+        value: AttributeValue,
+    },
+}
+
+/// Exact difference between two partial typed-attribute states.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EntityAttributeDelta {
+    pub changes: BTreeSet<EntityAttributeChange>,
+}
+
+impl EntityAttributeDelta {
+    pub fn between(before: &EntityAttributeState, after: &EntityAttributeState) -> Self {
+        let mut changes = BTreeSet::new();
+        for (entity, attribute, after_value) in after.known_attributes() {
+            match before.value_of(entity, attribute) {
+                Some(before_value) if before_value != after_value => {
+                    changes.insert(EntityAttributeChange::ValueChanged {
+                        entity: entity.clone(),
+                        attribute: attribute.clone(),
+                        before: before_value.clone(),
+                        after: after_value.clone(),
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    changes.insert(EntityAttributeChange::BecameObserved {
+                        entity: entity.clone(),
+                        attribute: attribute.clone(),
+                        value: after_value.clone(),
+                    });
+                }
+            }
+        }
+        Self { changes }
+    }
+}
+
+/// One exact before/after attribute observation around an action attempt.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityAttributeAttempt {
+    pub action_name: String,
+    pub before: EntityAttributeState,
+    pub after: EntityAttributeState,
+    pub outcome: RelationalAttemptOutcome,
+    pub delta: EntityAttributeDelta,
+}
+
+/// Descriptive evidence for an attribute change across action attempts.
+/// This is temporal association only; it does not establish causation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EntityAttributeChangeEvidence {
+    pub attempts: u64,
+    pub observed: u64,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub inconclusive: u64,
+}
+
+/// Record exact attribute-state transitions without treating omitted values
+/// as deletions or attributing observed changes causally to an action.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EntityAttributeTransitionModel {
+    attempts: BTreeMap<String, Vec<EntityAttributeAttempt>>,
+}
+
+impl EntityAttributeTransitionModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record_attempt(
+        &mut self,
+        action_name: impl Into<String>,
+        before: EntityAttributeState,
+        after: EntityAttributeState,
+        outcome: RelationalAttemptOutcome,
+    ) -> Result<(), RelationalModelError> {
+        let action_name = action_name.into();
+        if action_name.trim().is_empty() {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        let delta = EntityAttributeDelta::between(&before, &after);
+        self.attempts
+            .entry(action_name.clone())
+            .or_default()
+            .push(EntityAttributeAttempt {
+                action_name,
+                before,
+                after,
+                outcome,
+                delta,
+            });
+        Ok(())
+    }
+
+    pub fn attempts_for(&self, action_name: &str) -> &[EntityAttributeAttempt] {
+        self.attempts
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Summarize how often an exact attribute change was observed after an
+    /// action. Every attempt contributes to the denominator.
+    pub fn change_evidence_for(
+        &self,
+        action_name: &str,
+    ) -> BTreeMap<EntityAttributeChange, EntityAttributeChangeEvidence> {
+        let attempts = self.attempts_for(action_name);
+        let mut evidence = BTreeMap::new();
+        for attempt in attempts {
+            for change in &attempt.delta.changes {
+                evidence.entry(change.clone()).or_insert_with(|| {
+                    EntityAttributeChangeEvidence {
+                        attempts: attempts.len() as u64,
+                        ..EntityAttributeChangeEvidence::default()
+                    }
+                });
+            }
+        }
+        for (change, summary) in &mut evidence {
+            for attempt in attempts {
+                if attempt.delta.changes.contains(change) {
+                    summary.observed += 1;
+                }
+                match attempt.outcome {
+                    RelationalAttemptOutcome::Succeeded => summary.succeeded += 1,
+                    RelationalAttemptOutcome::Failed => summary.failed += 1,
+                    RelationalAttemptOutcome::Inconclusive => summary.inconclusive += 1,
+                }
+            }
+        }
+        evidence
+    }
+}
+
 /// Exact action-history model. It does not claim temporal succession proves causation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelationalTransitionModel {

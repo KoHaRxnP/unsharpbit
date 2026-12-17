@@ -139,9 +139,11 @@ impl EntityAttributeState {
         &self,
         entity: &EntityId,
     ) -> impl Iterator<Item = (&AttributeType, &AttributeValue)> {
-        self.attributes.iter().filter_map(move |((owner, attribute), value)| {
-            (owner == entity).then_some((attribute, value))
-        })
+        self.attributes
+            .iter()
+            .filter_map(move |((owner, attribute), value)| {
+                (owner == entity).then_some((attribute, value))
+            })
     }
 
     pub fn known_attributes(
@@ -1689,22 +1691,35 @@ mod tests {
         let service = entity("service-a");
         let enabled = AttributeType::new("enabled").unwrap();
         let replicas = AttributeType::new("replicas").unwrap();
-        state.observe_attribute(EntityAttributeObservation {
-            entity: service.clone(),
-            attribute: enabled.clone(),
-            value: AttributeValue::Boolean(false),
-        }).unwrap();
-        state.observe_attribute(EntityAttributeObservation {
-            entity: service.clone(),
-            attribute: replicas.clone(),
-            value: AttributeValue::Integer(3),
-        }).unwrap();
+        state
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: enabled.clone(),
+                value: AttributeValue::Boolean(false),
+            })
+            .unwrap();
+        state
+            .observe_attribute(EntityAttributeObservation {
+                entity: service.clone(),
+                attribute: replicas.clone(),
+                value: AttributeValue::Integer(3),
+            })
+            .unwrap();
 
         assert!(state.contains_entity(&isolated));
         assert!(state.attributes_for(&isolated).next().is_none());
-        assert_eq!(state.value_of(&service, &enabled), Some(&AttributeValue::Boolean(false)));
-        assert_eq!(state.value_of(&service, &replicas), Some(&AttributeValue::Integer(3)));
-        assert_eq!(state.value_of(&service, &AttributeType::new("region").unwrap()), None);
+        assert_eq!(
+            state.value_of(&service, &enabled),
+            Some(&AttributeValue::Boolean(false))
+        );
+        assert_eq!(
+            state.value_of(&service, &replicas),
+            Some(&AttributeValue::Integer(3))
+        );
+        assert_eq!(
+            state.value_of(&service, &AttributeType::new("region").unwrap()),
+            None
+        );
     }
 
     #[test]
@@ -1732,14 +1747,22 @@ mod tests {
 
     #[test]
     fn typed_entity_attributes_are_exactly_typed_and_deterministic() {
-        assert_ne!(AttributeValue::Text("true".to_owned()), AttributeValue::Boolean(true));
-        assert_ne!(AttributeValue::Integer(1), AttributeValue::Text("1".to_owned()));
+        assert_ne!(
+            AttributeValue::Text("true".to_owned()),
+            AttributeValue::Boolean(true)
+        );
+        assert_ne!(
+            AttributeValue::Integer(1),
+            AttributeValue::Text("1".to_owned())
+        );
         let mut state = EntityAttributeState::new();
-        state.observe_attribute(EntityAttributeObservation {
-            entity: entity("service"),
-            attribute: AttributeType::new("version").unwrap(),
-            value: AttributeValue::text("1.2.0"),
-        }).unwrap();
+        state
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("service"),
+                attribute: AttributeType::new("version").unwrap(),
+                value: AttributeValue::text("1.2.0"),
+            })
+            .unwrap();
         assert_eq!(state.known_attributes().count(), 1);
     }
 

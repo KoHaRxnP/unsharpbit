@@ -2128,7 +2128,11 @@ mod tests {
             &mut executor,
             &snapshots,
             &crate::Goal::new(["goal"]),
-            &[Action::new("deploy", ["ready"], [crate::Fact::inferred("goal")])],
+            &[Action::new(
+                "deploy",
+                ["ready"],
+                [crate::Fact::inferred("goal")],
+            )],
             &mut knowledge,
             &mut model,
             RelationalGoalRunOptions {

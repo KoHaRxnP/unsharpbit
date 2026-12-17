@@ -659,6 +659,24 @@ pub struct RelationalDelta {
     pub no_longer_observed: Vec<RelationalFact>,
 }
 
+/// Comparison of two partial relational snapshots.
+/// A structural match is exact up to a unique entity-ID bijection; it is not
+/// evidence that the environments have equivalent hidden conditions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RelationalContextComparison {
+    Exact,
+    StructurallyEquivalent {
+        entity_mapping: BTreeMap<EntityId, EntityId>,
+    },
+    Changed {
+        /// Includes known truth changes and observation-coverage changes.
+        /// no_longer_observed means unknown in the target, not deleted.
+        difference: RelationalDelta,
+    },
+    Ambiguous,
+    BudgetExceeded,
+}
+
 impl RelationalDelta {
     pub fn between(before: &RelationalState, after: &RelationalState) -> Self {
         let mut changes = Vec::new();
@@ -1609,6 +1627,43 @@ pub fn match_prediction_contexts_by_entity_renaming(
         0 => PredictionContextMatch::NoMatch,
         1 => PredictionContextMatch::Unique(matches.remove(0)),
         _ => PredictionContextMatch::Ambiguous,
+    }
+}
+
+/// Compare relational snapshots without treating missing observations as
+/// negative facts. Exact identity is checked first; then complete graph
+/// equivalence under a unique entity-ID renaming; otherwise an explicit
+/// identity-based coverage/change delta is returned.
+pub fn compare_relational_contexts(
+    source: &RelationalState,
+    target: &RelationalState,
+    max_entities: usize,
+) -> RelationalContextComparison {
+    if source == target {
+        return RelationalContextComparison::Exact;
+    }
+
+    let source_context = EntityAttributePredictionContext::new(
+        source.clone(),
+        EntityAttributeState::new(),
+    );
+    let target_context = EntityAttributePredictionContext::new(
+        target.clone(),
+        EntityAttributeState::new(),
+    );
+    match match_prediction_contexts_by_entity_renaming(
+        &source_context,
+        &target_context,
+        max_entities,
+    ) {
+        PredictionContextMatch::Unique(entity_mapping) => {
+            RelationalContextComparison::StructurallyEquivalent { entity_mapping }
+        }
+        PredictionContextMatch::Ambiguous => RelationalContextComparison::Ambiguous,
+        PredictionContextMatch::BudgetExceeded => RelationalContextComparison::BudgetExceeded,
+        PredictionContextMatch::NoMatch => RelationalContextComparison::Changed {
+            difference: RelationalDelta::between(source, target),
+        },
     }
 }
 
@@ -6797,6 +6852,80 @@ mod tests {
         assert_eq!(
             model.prediction_trust_in_context_for("deploy", &context, 4, 1),
             RelationalPredictionTrust::Reliable
+        );
+    }
+
+    #[test]
+    fn relational_context_comparison_separates_exact_renamed_and_changed_states() {
+        let mut source = RelationalState::new();
+        source
+            .observe(observation("api-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        assert_eq!(
+            compare_relational_contexts(&source, &source, 7),
+            RelationalContextComparison::Exact
+        );
+
+        let mut renamed = RelationalState::new();
+        renamed
+            .observe(observation("api-b", "uses", "db-b", RelationTruth::Holds))
+            .unwrap();
+        let RelationalContextComparison::StructurallyEquivalent { entity_mapping } =
+            compare_relational_contexts(&source, &renamed, 7)
+        else {
+            panic!("expected unique structural equivalence");
+        };
+        assert_eq!(entity_mapping[&entity("api-a")], entity("api-b"));
+        assert_eq!(entity_mapping[&entity("db-a")], entity("db-b"));
+
+        let mut changed = RelationalState::new();
+        changed
+            .observe(observation("api-a", "uses", "db-a", RelationTruth::DoesNotHold))
+            .unwrap();
+        let RelationalContextComparison::Changed { difference } =
+            compare_relational_contexts(&source, &changed, 7)
+        else {
+            panic!("expected explicit relation change");
+        };
+        assert_eq!(difference.changes.len(), 1);
+        assert!(difference.newly_observed.is_empty());
+        assert!(difference.no_longer_observed.is_empty());
+    }
+
+    #[test]
+    fn relational_context_comparison_distinguishes_coverage_loss_from_change() {
+        let mut source = RelationalState::new();
+        source
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let target = RelationalState::new();
+        let RelationalContextComparison::Changed { difference } =
+            compare_relational_contexts(&source, &target, 7)
+        else {
+            panic!("expected coverage difference");
+        };
+        assert!(difference.changes.is_empty());
+        assert!(difference.newly_observed.is_empty());
+        assert_eq!(difference.no_longer_observed.len(), 1);
+    }
+
+    #[test]
+    fn relational_context_comparison_reports_ambiguous_and_budget_limited_matches() {
+        let mut symmetric = RelationalState::new();
+        symmetric
+            .observe(observation("a", "connected", "b", RelationTruth::Holds))
+            .unwrap();
+        let mut renamed_symmetric = RelationalState::new();
+        renamed_symmetric
+            .observe(observation("x", "connected", "y", RelationTruth::Holds))
+            .unwrap();
+        assert_eq!(
+            compare_relational_contexts(&symmetric, &renamed_symmetric, 7),
+            RelationalContextComparison::Ambiguous
+        );
+        assert_eq!(
+            compare_relational_contexts(&symmetric, &renamed_symmetric, 1),
+            RelationalContextComparison::BudgetExceeded
         );
     }
 

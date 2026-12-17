@@ -141,7 +141,8 @@ where
             RelationalAttemptOutcome::Inconclusive
         }
     };
-    let verdict = model.evaluate_prediction_in_context(&action.name, &assessment, observed, &before);
+    let verdict =
+        model.evaluate_prediction_in_context(&action.name, &assessment, observed, &before);
     let refinement_analysis =
         if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
             model.analyze_prediction_error(
@@ -388,7 +389,12 @@ where
                 RelationalAttemptOutcome::Inconclusive
             }
         };
-        let verdict = model.evaluate_prediction_in_context(&action.name, &assessment, observed, &relational_before);
+        let verdict = model.evaluate_prediction_in_context(
+            &action.name,
+            &assessment,
+            observed,
+            &relational_before,
+        );
         let refinement_analysis =
             if verdict == Some(crate::relational_model::RelationalPredictionVerdict::Incorrect) {
                 model.analyze_prediction_error(

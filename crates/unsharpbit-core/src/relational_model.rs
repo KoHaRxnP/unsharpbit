@@ -6648,7 +6648,12 @@ mod tests {
         let context_a = RelationalState::new();
         let mut context_b = RelationalState::new();
         context_b
-            .observe(observation("service", "state", "ready", RelationTruth::Holds))
+            .observe(observation(
+                "service",
+                "state",
+                "ready",
+                RelationTruth::Holds,
+            ))
             .unwrap();
 
         for _ in 0..3 {
@@ -6693,19 +6698,14 @@ mod tests {
             decisive_attempts: 1,
         };
         let context = RelationalState::new();
-        model.evaluate_prediction(
-            "deploy",
-            &assessment,
-            RelationalAttemptOutcome::Failed,
-        );
+        model.evaluate_prediction("deploy", &assessment, RelationalAttemptOutcome::Failed);
         model.evaluate_prediction_in_context(
             "deploy",
             &assessment,
             RelationalAttemptOutcome::Succeeded,
             &context,
         );
-        let windows =
-            model.prediction_performance_windows_in_context_for("deploy", &context, 4);
+        let windows = model.prediction_performance_windows_in_context_for("deploy", &context, 4);
         assert_eq!(windows.lifetime.correct, 1);
         assert_eq!(windows.lifetime.incorrect, 0);
         assert_eq!(

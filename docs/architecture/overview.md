@@ -115,9 +115,16 @@ windows meet the caller's minimum decisive sample size and the recent
 correctness ratio is lower than the preceding window. A recent window without
 a strict majority of correct predictions is unreliable.
 
-This assessment is diagnostic only in the current increment. It does not
-rewrite learned transitions, erase historical evidence, or automatically
-disable actions. In particular, these counts are not calibrated probabilities
-and a decline is not proof of a causal environmental change. A later planner
-policy may use the typed assessment to reduce model influence while preserving
-candidate eligibility and execution-time verification.
+The relational goal loops now use this assessment as an advisory gate for
+action ordering. They require a Reliable result from the recent window before
+a learned outcome can move an action earlier or later. No evaluations,
+insufficient evidence, recent decline, and unreliable history all produce
+neutral ordering. The recent window is at least four evaluations and otherwise
+twice the configured minimum decisive-attempt count.
+
+This gate does not rewrite learned transitions, erase historical evidence, or
+disable actions. Every action remains eligible for search subject to its normal
+preconditions and the existing state-scoped completed-failure guard. These
+counts are not calibrated probabilities, and a decline is not proof of a
+causal environmental change. Execution and fresh observations remain
+authoritative.

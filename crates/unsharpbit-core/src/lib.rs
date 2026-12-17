@@ -100,6 +100,56 @@ impl State {
     }
 }
 
+/// An immutable planning input constructed only from directly observed statements.
+///
+/// This wrapper is the trust boundary between environment evidence and the
+/// predictive search model. Callers cannot insert inferred or predicted facts
+/// through this type; predicted states are created only inside search.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ObservedState {
+    state: State,
+}
+
+impl ObservedState {
+    /// Build a planning input from statements returned by an observation
+    /// source. The caller is responsible for ensuring these statements are
+    /// direct observations rather than model outputs.
+    pub fn from_statements<I, S>(statements: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut state = State::new();
+        for statement in statements {
+            state.record(Fact::observed(statement));
+        }
+        Self { state }
+    }
+
+    /// Check a real-world goal against the observed input only.
+    pub fn satisfies(&self, goal: &Goal) -> bool {
+        goal.is_satisfied_by(&self.state)
+    }
+
+    /// Expose the observed snapshot without allowing mutation.
+    pub fn as_state(&self) -> &State {
+        &self.state
+    }
+}
+
+/// Search from an evidence-gated initial state.
+///
+/// The returned search result is predictive. Its inferred effects must not be
+/// fed back into an ObservedState or treated as proof of goal achievement.
+pub fn breadth_first_search_from_observed(
+    initial: &ObservedState,
+    goal: &Goal,
+    actions: &[Action],
+    limits: SearchLimits,
+) -> Result<SearchOutcome, SearchError> {
+    breadth_first_search(initial.as_state(), goal, actions, limits)
+}
+
 /// A desired condition set. Every condition is mandatory in this initial model.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Goal {
@@ -463,6 +513,39 @@ mod tests {
     use super::*;
 
     #[test]
+    #[test]
+    fn observed_planning_input_cannot_be_seeded_with_inferred_facts() {
+        let initial = ObservedState::from_statements(["source exists"]);
+        assert!(initial.as_state().has_observed("source exists"));
+        assert_eq!(initial.as_state().fact_status("destination exists"), None);
+    }
+
+    #[test]
+    fn observed_planning_input_does_not_treat_predicted_goal_as_achieved() {
+        let initial = ObservedState::from_statements(["source exists"]);
+        let goal = Goal::new(["destination exists"]);
+        let actions = [Action::new(
+            "copy",
+            ["source exists"],
+            [Fact::inferred("destination exists")],
+        )];
+
+        assert!(!initial.satisfies(&goal));
+        let SearchOutcome::Found(result) = breadth_first_search_from_observed(
+            &initial,
+            &goal,
+            &actions,
+            SearchLimits::default(),
+        )
+        .unwrap()
+        else {
+            panic!("expected predictive plan");
+        };
+        assert!(goal.is_predicted_satisfied_by(&result.final_state));
+        assert!(!initial.satisfies(&goal));
+        assert!(!result.final_state.has_observed("destination exists"));
+    }
+
     fn empty_goal_is_satisfied() {
         assert!(Goal::default().is_satisfied_by(&State::new()));
     }

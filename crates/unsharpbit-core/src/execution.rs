@@ -249,7 +249,9 @@ where
             .snapshot()
             .map_err(RelationalGoalRunError::EnvironmentSnapshot)?;
         let observed_state = crate::ObservedState::from_statements(
-            before.iter().map(|observation| observation.statement.clone()),
+            before
+                .iter()
+                .map(|observation| observation.statement.clone()),
         );
         let mut updated_knowledge = knowledge.clone();
         for observation in &before {
@@ -290,8 +292,13 @@ where
                 .outcome
                 .prediction
         });
-        let search = crate::breadth_first_search_from_observed(&observed_state, goal, &ordered_actions, options.limits)
-            .map_err(RelationalGoalRunError::Search)?;
+        let search = crate::breadth_first_search_from_observed(
+            &observed_state,
+            goal,
+            &ordered_actions,
+            options.limits,
+        )
+        .map_err(RelationalGoalRunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
             crate::SearchOutcome::NoPlan { expanded_states } => {
@@ -442,7 +449,9 @@ where
             .map_err(RelationalGoalRunError::EnvironmentSnapshot)?;
         let before = world_before.observations;
         let observed_state = crate::ObservedState::from_statements(
-            before.iter().map(|observation| observation.statement.clone()),
+            before
+                .iter()
+                .map(|observation| observation.statement.clone()),
         );
         let mut updated_knowledge = knowledge.clone();
         for observation in &before {
@@ -495,8 +504,13 @@ where
                 !failed_actions_by_state.contains(&(state_identity.clone(), candidate.name.clone()))
             })
             .collect();
-        let search = crate::breadth_first_search_from_observed(&observed_state, goal, &eligible_actions, options.limits)
-            .map_err(RelationalGoalRunError::Search)?;
+        let search = crate::breadth_first_search_from_observed(
+            &observed_state,
+            goal,
+            &eligible_actions,
+            options.limits,
+        )
+        .map_err(RelationalGoalRunError::Search)?;
         let plan = match search {
             crate::SearchOutcome::Found(found) => found.plan,
             crate::SearchOutcome::NoPlan { expanded_states } => {

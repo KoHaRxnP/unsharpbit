@@ -531,13 +531,9 @@ mod tests {
         )];
 
         assert!(!initial.satisfies(&goal));
-        let SearchOutcome::Found(result) = breadth_first_search_from_observed(
-            &initial,
-            &goal,
-            &actions,
-            SearchLimits::default(),
-        )
-        .unwrap()
+        let SearchOutcome::Found(result) =
+            breadth_first_search_from_observed(&initial, &goal, &actions, SearchLimits::default())
+                .unwrap()
         else {
             panic!("expected predictive plan");
         };

@@ -3202,10 +3202,26 @@ mod tests {
     #[test]
     fn validated_outcome_ordering_is_advisory_and_preserves_every_action() {
         let actions = vec![
-            Action::new("unknown-first", [], []),
-            Action::new("predicted-failure", [], []),
-            Action::new("predicted-success", [], []),
-            Action::new("unknown-second", [], []),
+            Action::new(
+                "unknown-first",
+                std::iter::empty::<&str>(),
+                std::iter::empty::<crate::Fact>(),
+            ),
+            Action::new(
+                "predicted-failure",
+                std::iter::empty::<&str>(),
+                std::iter::empty::<crate::Fact>(),
+            ),
+            Action::new(
+                "predicted-success",
+                std::iter::empty::<&str>(),
+                std::iter::empty::<crate::Fact>(),
+            ),
+            Action::new(
+                "unknown-second",
+                std::iter::empty::<&str>(),
+                std::iter::empty::<crate::Fact>(),
+            ),
         ];
         let mut calls = Vec::new();
         let ordered = order_actions_by_prediction(&actions, |action| {

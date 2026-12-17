@@ -907,6 +907,30 @@ as canonical graph patterns without claiming a unique identity correspondence.
 Unbound entities are not yet modeled as persistent objects with learned
 identity, attributes, or lifecycle.
 
+## Typed entity attributes
+
+The entity model now has a separate `EntityAttributeState` for explicitly
+observed entities and typed attributes. Callers can declare an entity even
+when it has no relations or attributes, so isolated entities are representable.
+Attribute names are caller-defined, and values retain their exact type
+(`Text`, `Integer`, or `Boolean`); for example, boolean `false` is a known
+value, not an absent observation.
+
+The state is partial: an omitted attribute returns unknown, not a default or
+negative value. Repeated identical observations are idempotent, while
+conflicting values for the same entity and attribute are rejected without
+mutation. The model does not coerce values across types, infer attribute
+semantics from names, resolve conflicting sources, or establish identity
+across different `EntityId` values. Source-scoped identity and provenance
+remain necessary before combining observations from independent providers.
+
+This is the first explicit representation of intrinsic entity properties;
+it is not yet integrated into the atomic relational world-snapshot provider,
+temporal entity history, or action-transition learner. The next integration
+must make attributes and relations part of one coherent world revision, then
+use observed attribute changes to test and refine transition hypotheses
+without treating temporal correlation as causation.
+
 ## Entity identity and temporal relation history
 
 The relational model now includes an explicit `EntityHistoryModel` for accumulating

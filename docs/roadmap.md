@@ -1129,3 +1129,19 @@ The exact context is intentionally retained rather than converted into a
 general rule. A future workflow must separately review a candidate, define
 appropriate prospective validation, and test it on later attempts before it
 can be considered supported.
+
+
+### Prospective validation of accepted attribute refinements
+
+An `EntityAttributeRefinementCandidate` can now be explicitly accepted with
+`accept_attribute_refinement_candidate`. Acceptance creates a separate
+`EntityAttributeRefinementValidation` record whose counters start at zero;
+the mismatch that originally produced the candidate is never replayed as
+validation evidence. Only later attempts with the exact same pre-action
+`EntityAttributePredictionContext` are eligible. A matching alternative value
+increments `confirmed`, an explicitly different value increments
+`contradicted`, and an absent value or unmet known precondition increments
+`unknown`. Different action names and different contexts are ignored.
+Duplicate acceptance is idempotent. `supported(minimum_confirmed)` is only a
+descriptive predictive-support signal and requires no contradictions; it does
+not establish causation and does not modify prediction or planning behavior.

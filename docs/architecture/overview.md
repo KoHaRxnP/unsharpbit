@@ -37,3 +37,26 @@ This model is intentionally restrictive. Partial observability, uncertain transi
 ## Language boundary
 
 Rust contains the executable reference model. Lean 4 contains mathematical definitions and theorems about the abstract model. Similar names do not by themselves establish implementation refinement. Any future claim that Rust behavior is covered by a Lean theorem must identify and justify the representation relation between the two.
+
+
+## Planner trust boundary
+
+The execution-facing goal loops construct an `ObservedState` from statements
+returned by the environment snapshot provider. Its constructor accepts only
+statements and records each as `Observed`; callers cannot seed this wrapper
+with `Inferred` or `Unknown` facts. The wrapper exposes an immutable
+`State` view and a goal check that uses observed facts only.
+
+`breadth_first_search_from_observed` is the supported entry point for
+searches whose initial state comes from an environment snapshot. Search may
+still produce a predictive `State`: action effects remain inferred and can
+support multi-step model-level reachability. A predictive search result is not
+an observation and does not establish real-world goal completion. The
+execution loop must obtain a new environment snapshot before declaring the
+goal reached.
+
+This is an API-level guardrail, not proof that an arbitrary caller's input
+strings are truthful. The snapshot provider remains responsible for reporting
+direct observations. The lower-level `State` and search APIs remain available
+for simulation, model testing, and explicitly predictive use cases; they must
+not be confused with the observed-state execution boundary.

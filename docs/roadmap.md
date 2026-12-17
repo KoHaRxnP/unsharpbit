@@ -907,6 +907,22 @@ as canonical graph patterns without claiming a unique identity correspondence.
 Unbound entities are not yet modeled as persistent objects with learned
 identity, attributes, or lifecycle.
 
+## Attribute transition observation
+
+The relational action model now also retains exact typed-attribute
+before/after attempts. `EntityAttributeDelta` distinguishes a value changing
+while known from an attribute becoming observed for the first time. An
+attribute omitted from the after-snapshot produces no deletion event because
+partial snapshots cannot establish that it ceased to exist.
+
+`EntityAttributeChangeEvidence` reports the number of retained attempts as
+the denominator and counts outcomes only among attempts where that exact
+change was observed. The goal-directed runner records this delta from the
+attribute states in its coherent pre-action and post-action world snapshots.
+These are entity-ID-specific temporal associations; they are not causal
+effects, generalized concepts, or predictions. They must not be used as
+verified action effects.
+
 ## Unified atomic entity world snapshots
 
 `RelationalWorldSnapshot` now carries three views from one provider revision:

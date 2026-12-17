@@ -2670,11 +2670,11 @@ mod tests {
             .observe(observation("svc", "uses", "db", RelationTruth::Holds))
             .unwrap();
         let context_pattern = RelationalPattern::new(vec![PatternRelation::new(
-                PatternTerm::Variable("service".to_owned()),
-                RelationType::new("uses").unwrap(),
-                PatternTerm::Variable("database".to_owned()),
-            )])
-            .unwrap();
+            PatternTerm::Variable("service".to_owned()),
+            RelationType::new("uses").unwrap(),
+            PatternTerm::Variable("database".to_owned()),
+        )])
+        .unwrap();
         let attribute = AttributeType::new("enabled").unwrap();
         model
             .retain_attribute_change_pattern_hypothesis(
@@ -2789,11 +2789,11 @@ mod tests {
             .observe(observation("svc", "uses", "db", RelationTruth::Holds))
             .unwrap();
         let pattern = RelationalPattern::new(vec![PatternRelation::new(
-                PatternTerm::Variable("service".to_owned()),
-                RelationType::new("uses").unwrap(),
-                PatternTerm::Variable("database".to_owned()),
-            )])
-            .unwrap();
+            PatternTerm::Variable("service".to_owned()),
+            RelationType::new("uses").unwrap(),
+            PatternTerm::Variable("database".to_owned()),
+        )])
+        .unwrap();
         let attribute = AttributeType::new("enabled").unwrap();
         model
             .retain_attribute_change_pattern_hypothesis(

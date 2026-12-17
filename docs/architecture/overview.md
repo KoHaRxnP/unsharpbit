@@ -55,8 +55,9 @@ an observation and does not establish real-world goal completion. The
 execution loop must obtain a new environment snapshot before declaring the
 goal reached.
 
-This is an API-level guardrail, not proof that an arbitrary caller's input
-strings are truthful. The snapshot provider remains responsible for reporting
+Tests cover both the constructor boundary and the distinction between a
+predictive search result and observed goal completion. This is an API-level
+guardrail, not proof that an arbitrary caller's input strings are truthful. The snapshot provider remains responsible for reporting
 direct observations. The lower-level `State` and search APIs remain available
 for simulation, model testing, and explicitly predictive use cases; they must
 not be confused with the observed-state execution boundary.

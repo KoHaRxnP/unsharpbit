@@ -64,6 +64,9 @@ pub trait RelationalSnapshotProvider {
 pub struct RelationalWorldSnapshot {
     pub observations: Vec<ExecutionObservation>,
     pub relations: crate::relational_model::RelationalState,
+    /// Explicitly observed entity identities and typed attributes from the
+    /// same environment revision as the ordinary and relational observations.
+    pub attributes: crate::relational_model::EntityAttributeState,
 }
 
 /// Supplies ordinary and relational state from the same environment revision.
@@ -1817,6 +1820,7 @@ mod tests {
                     statement: statement.to_owned(),
                 }],
                 relations: crate::relational_model::RelationalState::new(),
+                attributes: crate::relational_model::EntityAttributeState::new(),
             })
         }
     }
@@ -1854,6 +1858,7 @@ mod tests {
                     statement: statement.to_owned(),
                 }],
                 relations: crate::relational_model::RelationalState::new(),
+                attributes: crate::relational_model::EntityAttributeState::new(),
             })
         }
     }

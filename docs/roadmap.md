@@ -980,6 +980,28 @@ semantic attribute learning, or a verified action effect. It does not yet
 predict attribute values or alter action selection; prospective validation
 against fresh observations is required before predictive use.
 
+## Prospective validation of attribute-change hypotheses
+
+A discovered entity-independent attribute-change pattern can now be frozen as
+an `EntityAttributePatternValidation`. The discovery history is not replayed
+into its validation counters: only later attribute attempts paired with a
+relational attempt contribute. Pairing is accepted only when the relational
+history contains exactly one not-yet-paired attempt for that action.
+
+Each later attempt must uniquely match the frozen positive relational context
+and produce an injective variable binding. Ambiguous or missing embeddings are
+excluded. The validator separately counts later contexts and actual
+occurrences of the hypothesized typed attribute change. A supported outcome
+requires a configurable minimum number of future occurrences and unanimous
+decisive outcomes; mixed success/failure evidence or insufficient observations
+abstains.
+
+This is prospective reproducibility evidence, not proof that the action caused
+the attribute change. It is not yet used to predict attribute values, certify
+effects, or modify planning. The next integration must evaluate hypotheses
+against the relevant post-action world state and preserve prediction/observation
+separation before any learned pattern can influence decisions.
+
 ## Entity identity and temporal relation history
 
 The relational model now includes an explicit `EntityHistoryModel` for accumulating

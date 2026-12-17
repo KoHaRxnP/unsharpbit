@@ -1071,11 +1071,17 @@ each action. The recent window can be compared with the immediately preceding
 window to inspect changes in observed prediction behavior. Counts preserve
 unknown outcomes separately; they are not calibrated confidence scores, and
 the windows are measured in evaluation order rather than wall-clock time.
-The atomic runner now records the exact pre-action relational and typed
+The atomic runner records the exact pre-action relational and typed
 attribute snapshots alongside each evaluation. The model exposes
-`attribute_prediction_performance_in_context` to compute lifetime and
-rolling-window counts for one exact context, without entity-ID
-canonicalization or transfer to structurally similar snapshots. This is
-deliberately conservative: context equivalence and abstraction remain separate
-future capabilities. Automatic prediction gating from these statistics is
-not implemented.
+`attribute_prediction_performance_in_context` for exact-identity diagnostics
+and `attribute_prediction_performance_in_equivalent_contexts` for bounded
+structural transfer across entity-ID renamings. Structural equivalence requires
+a bijection over the complete observed entity set and exact preservation of all
+known positive and negative relations, isolated observed entities, and typed
+attribute values. Unknown facts remain unknown; no partial-subgraph matching,
+semantic similarity, or causal interpretation is used. Matching is bounded by
+a caller-supplied entity budget with a hard ceiling of seven entities and
+abstains when the budget is exceeded. This currently transfers descriptive
+prediction-performance evidence only; it does not yet transfer prediction
+hypotheses or alter action selection. Automatic prediction gating is not
+implemented.

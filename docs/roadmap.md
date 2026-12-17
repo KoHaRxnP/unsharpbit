@@ -1059,3 +1059,6 @@ or planner. Repetition across attempts is evidence of prospective
 reproducibility, not proof of causation or a guarantee under distribution
 shift. No prediction can bypass action execution or goal verification.
 
+Prediction evaluation is a pure comparison operation: callers must supply the
+fresh post-action attribute state, and the result is not recorded as an
+observation or fed back into the model automatically.

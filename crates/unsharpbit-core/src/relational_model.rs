@@ -1293,6 +1293,49 @@ impl EntityAttributePatternValidation {
     }
 }
 
+/// A proposed typed-attribute change derived from a frozen, prospectively
+/// repeated pattern. It is a prediction only; it never mutates observed state.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntityAttributePrediction {
+    pub action_name: String,
+    pub expected_change: EntityAttributeChange,
+    pub supporting_observations: u64,
+    pub explicit_contradictions: u64,
+}
+
+/// Result of checking a frozen attribute prediction against a fresh partial
+/// post-action snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EntityAttributePredictionResult {
+    Confirmed,
+    Contradicted,
+    Unknown,
+}
+
+impl EntityAttributePrediction {
+    pub fn evaluate(&self, after: &EntityAttributeState) -> EntityAttributePredictionResult {
+        let (entity, attribute, expected_after) = match &self.expected_change {
+            EntityAttributeChange::ValueChanged {
+                entity,
+                attribute,
+                after,
+                ..
+            } => (entity, attribute, after),
+            EntityAttributeChange::BecameObserved {
+                entity,
+                attribute,
+                value,
+            } => (entity, attribute, value),
+        };
+        match after.value_of(entity, attribute) {
+            Some(value) if value == expected_after => EntityAttributePredictionResult::Confirmed,
+            Some(_) => EntityAttributePredictionResult::Contradicted,
+            None => EntityAttributePredictionResult::Unknown,
+        }
+    }
+}
+
+
 /// Exact action-history model. It does not claim temporal succession proves causation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelationalTransitionModel {
@@ -1489,6 +1532,67 @@ impl RelationalTransitionModel {
             validation_inconclusive: 0,
         });
         Ok(true)
+    }
+
+    /// Produce attribute-change predictions only from hypotheses that have
+    /// repeated in future attempts and have no explicit prospective contradiction.
+    /// Matching must be unique in the current pre-action relational snapshot.
+    /// Predictions are returned separately and never applied to observed state.
+    pub fn predict_attribute_changes(
+        &self,
+        action_name: &str,
+        relational_before: &RelationalState,
+        attributes_before: &EntityAttributeState,
+        minimum_observations: u64,
+    ) -> Vec<EntityAttributePrediction> {
+        if minimum_observations == 0 {
+            return Vec::new();
+        }
+        let mut predictions = BTreeSet::new();
+        for validation in self.attribute_pattern_validations_for(action_name) {
+            if validation.validation_observed < minimum_observations
+                || validation.validation_contradicted > 0
+            {
+                continue;
+            }
+            let matches = match_pattern(relational_before, &validation.context_pattern, 2);
+            if matches.len() != 1 {
+                continue;
+            }
+            let bindings = &matches[0].bindings;
+            let distinct: BTreeSet<_> = bindings.values().cloned().collect();
+            if distinct.len() != bindings.len() {
+                continue;
+            }
+            let Some(expected_change) =
+                resolve_attribute_change_pattern(&validation.change_pattern, bindings)
+            else {
+                continue;
+            };
+            let applicable = match &expected_change {
+                EntityAttributeChange::ValueChanged {
+                    entity,
+                    attribute,
+                    before,
+                    ..
+                } => attributes_before.value_of(entity, attribute) == Some(before),
+                EntityAttributeChange::BecameObserved {
+                    entity,
+                    attribute,
+                    ..
+                } => attributes_before.value_of(entity, attribute).is_none(),
+            };
+            if !applicable {
+                continue;
+            }
+            predictions.insert(EntityAttributePrediction {
+                action_name: action_name.to_owned(),
+                expected_change,
+                supporting_observations: validation.validation_observed,
+                explicit_contradictions: validation.validation_contradicted,
+            });
+        }
+        predictions.into_iter().collect()
     }
 
     pub fn attribute_pattern_validations_for(

@@ -3046,7 +3046,7 @@ mod tests {
             .observe_attribute(EntityAttributeObservation {
                 entity: service.clone(),
                 attribute: enabled.clone(),
-                value: AttributeValue::Boolean(false),
+                value: AttributeValue::Integer(1),
             })
             .unwrap();
         let context = EntityAttributePredictionContext::new(relations, attributes);
@@ -3055,8 +3055,8 @@ mod tests {
             expected_change: EntityAttributeChange::ValueChanged {
                 entity: service,
                 attribute: enabled,
-                before: AttributeValue::Boolean(false),
-                after: AttributeValue::Boolean(true),
+                before: AttributeValue::Integer(1),
+                after: AttributeValue::Integer(2),
             },
             supporting_observations: 3,
             explicit_contradictions: 0,
@@ -3066,7 +3066,7 @@ mod tests {
             .record_attribute_prediction_diagnostic_in_context(
                 prediction.clone(),
                 EntityAttributePredictionDiagnostic::ExplicitDifferentValue {
-                    observed: AttributeValue::Boolean(true),
+                    observed: AttributeValue::Integer(3),
                 },
                 context.clone(),
             )
@@ -3080,8 +3080,8 @@ mod tests {
             EntityAttributeChange::ValueChanged {
                 entity: entity("svc-a"),
                 attribute: AttributeType::new("enabled").unwrap(),
-                before: AttributeValue::Boolean(false),
-                after: AttributeValue::Boolean(true),
+                before: AttributeValue::Integer(1),
+                after: AttributeValue::Integer(3),
             }
         );
         assert_eq!(candidates[0].exact_context, context);

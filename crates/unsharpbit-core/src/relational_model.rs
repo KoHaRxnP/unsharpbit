@@ -4833,15 +4833,15 @@ impl RelationalTransitionModel {
         self.dependency_conditioned_prediction_evaluations_for(action_name)
             .iter()
             .enumerate()
-            .map(|(evaluation_index, evaluation)| DependencyConditionPostOutcomeSummary {
-                evaluation_index,
-                observed: evaluation.observed,
-                verdict: evaluation.verdict,
-                post_state: self.dependency_condition_post_history_summary(
-                    action_name,
+            .map(
+                |(evaluation_index, evaluation)| DependencyConditionPostOutcomeSummary {
                     evaluation_index,
-                ),
-            })
+                    observed: evaluation.observed,
+                    verdict: evaluation.verdict,
+                    post_state: self
+                        .dependency_condition_post_history_summary(action_name, evaluation_index),
+                },
+            )
             .collect()
     }
 
@@ -9715,7 +9715,10 @@ mod tests {
         let summaries = model.dependency_condition_post_outcome_summaries("deploy");
         assert_eq!(summaries.len(), 2);
         assert_eq!(summaries[0].evaluation_index, 0);
-        assert_eq!(summaries[0].observed, RelationalAttemptOutcome::Inconclusive);
+        assert_eq!(
+            summaries[0].observed,
+            RelationalAttemptOutcome::Inconclusive
+        );
         assert_eq!(summaries[0].verdict, None);
         assert_eq!(summaries[0].post_state.snapshot_count, 0);
         assert_eq!(summaries[1].evaluation_index, 1);

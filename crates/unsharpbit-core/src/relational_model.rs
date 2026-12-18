@@ -9799,7 +9799,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn dependency_condition_action_evidence_keeps_outcomes_and_post_states_separate() {
         let dependency = ResolvedPredictionDependency::Relation {
             fact: fact("svc", "uses", "db"),
@@ -9852,6 +9851,7 @@ mod tests {
         assert_eq!(evidence.evaluations_without_post_state, 1);
     }
 
+    #[test]
     fn dependency_condition_post_history_rejects_unknown_evaluation_index() {
         let mut model = RelationalTransitionModel::new();
         assert_eq!(

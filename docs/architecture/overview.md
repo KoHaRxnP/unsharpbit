@@ -458,6 +458,26 @@ caused them. Snapshot completeness and provenance remain the responsibility
 of the caller.
 
 
+## Action-level dependency evidence report
+
+`dependency_condition_action_evidence` provides a read-only aggregate for one
+action. It separates Applicable, NotApplicable, Unknown, and unusable/ambiguous
+evaluations. Executor outcomes (Succeeded, Failed, Inconclusive) are counted
+only among Applicable evaluations, so outcomes outside the declared context
+are not mixed into the action's applicable-context evidence.
+
+Later dependency observations are counted separately as Preserved,
+ExplicitlyViolated, or Unknown clause observations. Evaluations with no
+post-state snapshots are counted explicitly; absence of a post-state record is
+not fabricated into an Unknown clause observation. The report is an
+inspection aid, not a calibrated risk score, causal explanation, or prediction
+trust value. A post-action condition violation is not evidence that the action
+caused it.
+
+The report does not block or reorder actions, modify prediction verdicts,
+change trust, or update world state. Callers must continue to use fresh
+observations and the normal execution/verification loop for decisions.
+
 ## Dependency post-state and executor-outcome summary
 
 `dependency_condition_post_outcome_summary` provides a read-only view joining

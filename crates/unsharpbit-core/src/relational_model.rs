@@ -927,21 +927,42 @@ pub enum RelationalPredictionDependencyAssessment {
 /// conjunctions; integer attributes currently support exact equality only.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PredictionDependency {
-    Relation { relation: PatternRelation, expected: RelationTruth },
-    Attribute { entity: PatternTerm, attribute: AttributeType, expected: AttributeValue },
+    Relation {
+        relation: PatternRelation,
+        expected: RelationTruth,
+    },
+    Attribute {
+        entity: PatternTerm,
+        attribute: AttributeType,
+        expected: AttributeValue,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResolvedPredictionDependency {
-    Relation { fact: RelationalFact, expected: RelationTruth },
-    Attribute { entity: EntityId, attribute: AttributeType, expected: AttributeValue },
+    Relation {
+        fact: RelationalFact,
+        expected: RelationTruth,
+    },
+    Attribute {
+        entity: EntityId,
+        attribute: AttributeType,
+        expected: AttributeValue,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TypedPredictionDependencyAssessment {
-    Satisfied { dependencies: Vec<ResolvedPredictionDependency> },
-    Violated { violated: Vec<ResolvedPredictionDependency> },
-    Unknown { missing: Vec<ResolvedPredictionDependency>, violated: Vec<ResolvedPredictionDependency> },
+    Satisfied {
+        dependencies: Vec<ResolvedPredictionDependency>,
+    },
+    Violated {
+        violated: Vec<ResolvedPredictionDependency>,
+    },
+    Unknown {
+        missing: Vec<ResolvedPredictionDependency>,
+        violated: Vec<ResolvedPredictionDependency>,
+    },
     NoUsableDependencyPattern,
     AmbiguousSourceBinding,
 }
@@ -981,23 +1002,34 @@ pub fn assess_typed_prediction_dependencies(
     for dependency in dependencies {
         match dependency {
             PredictionDependency::Relation { relation, expected } => {
-                let (Some(subject), Some(object)) = (resolve(&relation.subject), resolve(&relation.object)) else {
+                let (Some(subject), Some(object)) =
+                    (resolve(&relation.subject), resolve(&relation.object))
+                else {
                     return TypedPredictionDependencyAssessment::NoUsableDependencyPattern;
                 };
                 let fact = RelationalFact::new(subject, relation.relation.clone(), object);
-                let item = ResolvedPredictionDependency::Relation { fact: fact.clone(), expected: *expected };
+                let item = ResolvedPredictionDependency::Relation {
+                    fact: fact.clone(),
+                    expected: *expected,
+                };
                 match target.truth_of(&fact) {
                     Some(actual) if actual == *expected => satisfied.push(item),
                     Some(_) => violated.push(item),
                     None => missing.push(item),
                 }
             }
-            PredictionDependency::Attribute { entity, attribute, expected } => {
+            PredictionDependency::Attribute {
+                entity,
+                attribute,
+                expected,
+            } => {
                 let Some(entity) = resolve(entity) else {
                     return TypedPredictionDependencyAssessment::NoUsableDependencyPattern;
                 };
                 let item = ResolvedPredictionDependency::Attribute {
-                    entity: entity.clone(), attribute: attribute.clone(), expected: expected.clone(),
+                    entity: entity.clone(),
+                    attribute: attribute.clone(),
+                    expected: expected.clone(),
                 };
                 match target_attributes.value_of(&entity, attribute) {
                     Some(actual) if actual == expected => satisfied.push(item),
@@ -1012,7 +1044,9 @@ pub fn assess_typed_prediction_dependencies(
     } else if !violated.is_empty() {
         TypedPredictionDependencyAssessment::Violated { violated }
     } else {
-        TypedPredictionDependencyAssessment::Satisfied { dependencies: satisfied }
+        TypedPredictionDependencyAssessment::Satisfied {
+            dependencies: satisfied,
+        }
     }
 }
 
@@ -7181,20 +7215,32 @@ mod tests {
             PatternTerm::variable("service").unwrap(),
             RelationType::new("uses").unwrap(),
             PatternTerm::variable("database").unwrap(),
-        )]).unwrap();
+        )])
+        .unwrap();
         let mut source = RelationalState::new();
-        source.observe(observation("api", "uses", "db", RelationTruth::Holds)).unwrap();
+        source
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
         let assessment = RelationalOutcomeAssessment {
             status: RelationalPredictionStatus::Predicted,
             prediction: Some(RelationalPredictedOutcome::Succeeded),
-            matching_patterns: vec![RelationalPatternEvidence { pattern, attempts: 4, succeeded: 4, failed: 0, inconclusive: 0 }],
+            matching_patterns: vec![RelationalPatternEvidence {
+                pattern,
+                attempts: 4,
+                succeeded: 4,
+                failed: 0,
+                inconclusive: 0,
+            }],
             decisive_attempts: 4,
         };
         let mut attributes = EntityAttributeState::new();
-        attributes.observe_attribute(EntityAttributeObservation {
-            entity: entity("api"), attribute: AttributeType::new("replicas").unwrap(),
-            value: AttributeValue::Integer(3),
-        }).unwrap();
+        attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("api"),
+                attribute: AttributeType::new("replicas").unwrap(),
+                value: AttributeValue::Integer(3),
+            })
+            .unwrap();
         let dependencies = vec![
             PredictionDependency::Relation {
                 relation: PatternRelation::new(
@@ -7211,14 +7257,27 @@ mod tests {
             },
         ];
         let mut target = source.clone();
-        target.observe(observation("api", "blocked_by", "db", RelationTruth::DoesNotHold)).unwrap();
+        target
+            .observe(observation(
+                "api",
+                "blocked_by",
+                "db",
+                RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
         assert!(matches!(
             assess_typed_prediction_dependencies(&assessment, &source, &target, &attributes, &dependencies),
             TypedPredictionDependencyAssessment::Satisfied { dependencies } if dependencies.len() == 2
         ));
         let unknown_attributes = EntityAttributeState::new();
         assert!(matches!(
-            assess_typed_prediction_dependencies(&assessment, &source, &target, &unknown_attributes, &dependencies),
+            assess_typed_prediction_dependencies(
+                &assessment,
+                &source,
+                &target,
+                &unknown_attributes,
+                &dependencies
+            ),
             TypedPredictionDependencyAssessment::Unknown { .. }
         ));
     }
@@ -7229,13 +7288,22 @@ mod tests {
             PatternTerm::variable("service").unwrap(),
             RelationType::new("uses").unwrap(),
             PatternTerm::variable("database").unwrap(),
-        )]).unwrap();
+        )])
+        .unwrap();
         let mut source = RelationalState::new();
-        source.observe(observation("api", "uses", "db", RelationTruth::Holds)).unwrap();
+        source
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
         let assessment = RelationalOutcomeAssessment {
             status: RelationalPredictionStatus::Predicted,
             prediction: Some(RelationalPredictedOutcome::Succeeded),
-            matching_patterns: vec![RelationalPatternEvidence { pattern, attempts: 2, succeeded: 2, failed: 0, inconclusive: 0 }],
+            matching_patterns: vec![RelationalPatternEvidence {
+                pattern,
+                attempts: 2,
+                succeeded: 2,
+                failed: 0,
+                inconclusive: 0,
+            }],
             decisive_attempts: 2,
         };
         let dependencies = [PredictionDependency::Relation {
@@ -7247,9 +7315,17 @@ mod tests {
             expected: RelationTruth::Holds,
         }];
         let mut target = RelationalState::new();
-        target.observe(observation("api", "uses", "db", RelationTruth::DoesNotHold)).unwrap();
+        target
+            .observe(observation("api", "uses", "db", RelationTruth::DoesNotHold))
+            .unwrap();
         assert!(matches!(
-            assess_typed_prediction_dependencies(&assessment, &source, &target, &EntityAttributeState::new(), &dependencies),
+            assess_typed_prediction_dependencies(
+                &assessment,
+                &source,
+                &target,
+                &EntityAttributeState::new(),
+                &dependencies
+            ),
             TypedPredictionDependencyAssessment::Violated { .. }
         ));
     }

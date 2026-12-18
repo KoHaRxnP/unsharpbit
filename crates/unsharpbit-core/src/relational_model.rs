@@ -5012,9 +5012,7 @@ impl RelationalTransitionModel {
             .saturating_add(report.unknown)
             .saturating_add(report.unusable_or_ambiguous);
         if report.eligible_evaluations > 0 {
-            let uncertain = report
-                .unknown
-                .saturating_add(report.unusable_or_ambiguous);
+            let uncertain = report.unknown.saturating_add(report.unusable_or_ambiguous);
             report.uncertain_percent =
                 ((uncertain as u128 * 100) / report.eligible_evaluations as u128) as u8;
         }
@@ -9976,35 +9974,41 @@ mod tests {
             .observe(observation("api", "connects", "db", RelationTruth::Holds))
             .unwrap();
         let mut model = RelationalTransitionModel::new();
-        model.record_dependency_conditioned_prediction_evaluation(
-            "deploy",
-            DependencyConditionedPredictionAssessment::Applicable {
-                predicted_outcome: RelationalPredictedOutcome::Succeeded,
-                dependencies: Vec::new(),
-            },
-            RelationalAttemptOutcome::Succeeded,
-            &context,
-        ).unwrap();
-        model.record_dependency_conditioned_prediction_evaluation(
-            "deploy",
-            DependencyConditionedPredictionAssessment::Unknown {
-                satisfied: Vec::new(),
-                missing: Vec::new(),
-                violated: Vec::new(),
-            },
-            RelationalAttemptOutcome::Inconclusive,
-            &context,
-        ).unwrap();
-        model.record_dependency_conditioned_prediction_evaluation(
-            "deploy",
-            DependencyConditionedPredictionAssessment::Unknown {
-                satisfied: Vec::new(),
-                missing: Vec::new(),
-                violated: Vec::new(),
-            },
-            RelationalAttemptOutcome::Inconclusive,
-            &other_context,
-        ).unwrap();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                DependencyConditionedPredictionAssessment::Applicable {
+                    predicted_outcome: RelationalPredictedOutcome::Succeeded,
+                    dependencies: Vec::new(),
+                },
+                RelationalAttemptOutcome::Succeeded,
+                &context,
+            )
+            .unwrap();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                DependencyConditionedPredictionAssessment::Unknown {
+                    satisfied: Vec::new(),
+                    missing: Vec::new(),
+                    violated: Vec::new(),
+                },
+                RelationalAttemptOutcome::Inconclusive,
+                &context,
+            )
+            .unwrap();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                DependencyConditionedPredictionAssessment::Unknown {
+                    satisfied: Vec::new(),
+                    missing: Vec::new(),
+                    violated: Vec::new(),
+                },
+                RelationalAttemptOutcome::Inconclusive,
+                &other_context,
+            )
+            .unwrap();
 
         let policy = DependencyConditionUncertaintyPolicy {
             minimum_evaluations: 2,
@@ -10016,17 +10020,27 @@ mod tests {
         assert_eq!(report.applicable, 1);
         assert_eq!(report.unknown, 1);
         assert_eq!(report.uncertain_percent, 50);
-        assert_eq!(report.status, DependencyConditionUncertaintyStatus::WithinPolicy);
+        assert_eq!(
+            report.status,
+            DependencyConditionUncertaintyStatus::WithinPolicy
+        );
 
         let strict_policy = DependencyConditionUncertaintyPolicy {
             maximum_uncertain_percent: 49,
             ..policy
         };
-        let strict = model.dependency_condition_uncertainty_in_context(
-            "deploy", &context, strict_policy
+        let strict =
+            model.dependency_condition_uncertainty_in_context("deploy", &context, strict_policy);
+        assert_eq!(
+            strict.status,
+            DependencyConditionUncertaintyStatus::HighUncertainty
         );
-        assert_eq!(strict.status, DependencyConditionUncertaintyStatus::HighUncertainty);
-        assert_eq!(model.dependency_conditioned_prediction_evaluations_for("deploy").len(), 3);
+        assert_eq!(
+            model
+                .dependency_conditioned_prediction_evaluations_for("deploy")
+                .len(),
+            3
+        );
     }
 
     #[test]
@@ -10038,9 +10052,13 @@ mod tests {
             maximum_uncertain_percent: 25,
         };
         assert_eq!(
-            model.dependency_condition_uncertainty_in_context(
-                "deploy", &RelationalState::new(), policy
-            ).status,
+            model
+                .dependency_condition_uncertainty_in_context(
+                    "deploy",
+                    &RelationalState::new(),
+                    policy
+                )
+                .status,
             DependencyConditionUncertaintyStatus::NoHistory
         );
     }

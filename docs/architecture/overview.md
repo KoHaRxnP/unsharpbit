@@ -297,7 +297,8 @@ The API does not automatically infer when execution has occurred: the caller
 must pass the frozen pre-execution assessment and an outcome supplied by the
 executor. This prevents a post-action context from retroactively deciding
 whether the original prediction was applicable. The record is descriptive
-and does not prove causality or alter planning.
+and does not prove causality or alter planning. The stored context is a
+caller-supplied snapshot; the API does not authenticate its observation source.
 
 ## Historical prediction context applicability
 

@@ -315,3 +315,36 @@ perform feature selection, accept hypotheses, or activate them as prediction
 contracts. It does not change execution, trust, or planning. Any later
 validation path must remain prospective and preserve Unknown when a condition
 is not observed.
+
+## Accepting and prospectively validating dependency conjunctions
+
+A discovered typed dependency conjunction can be explicitly accepted with
+`accept_prediction_dependency_conjunction`. Acceptance re-derives the
+candidate from the current retained history and rejects stale or modified
+candidates. It creates a validation record with zero counters; discovery
+attempts are never replayed as validation evidence. Re-accepting the same
+candidate is idempotent and returns `false`.
+
+Validation runs only when a later relational attempt is paired with a typed
+attribute attempt for the same action. The relational pre-state must uniquely
+match the frozen context pattern with an injective entity binding. Every
+declared dependency is then checked against the paired pre-action snapshots:
+
+- an explicitly matching relation polarity or attribute value satisfies that
+  clause;
+- an explicitly different value records a violation;
+- an absent relation or attribute remains unknown;
+- mixed violation and unknown conditions are both retained, and the attempt
+  does not count as applicable.
+
+Only attempts where every dependency is explicitly satisfied contribute to
+the applicable and executor-outcome counters. The historical discovery
+attempts cannot contribute. `supported_outcome` requires a nonzero minimum
+applicable sample, no explicit violations in prospective validation, and
+unanimous decisive executor outcomes. Unknown and inconclusive evidence does
+not become a successful validation.
+
+This is still a review-stage empirical association, not causal proof. The
+accepted candidate is not yet used by prediction assessment, action ordering,
+trust gates, or planning. No learned condition is treated as observed unless
+it is explicitly present in the current pre-action snapshot.

@@ -1489,6 +1489,40 @@ pub struct DependencyConditionActionEvidence {
     pub evaluations_without_post_state: usize,
 }
 
+/// Caller-defined thresholds for an exact-context dependency uncertainty report.
+/// These thresholds describe evidence coverage only; they do not authorize actions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DependencyConditionUncertaintyPolicy {
+    pub minimum_evaluations: usize,
+    pub minimum_applicable: usize,
+    pub maximum_uncertain_percent: u8,
+}
+
+/// Evidence-coverage classification for one exact pre-execution context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DependencyConditionUncertaintyStatus {
+    InvalidPolicy,
+    NoHistory,
+    InsufficientApplicableEvidence,
+    HighUncertainty,
+    WithinPolicy,
+}
+
+/// Read-only uncertainty report scoped to an exact relational context.
+/// NotApplicable evaluations are excluded from the uncertainty denominator:
+/// they explicitly describe a different context, not missing evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DependencyConditionContextUncertainty {
+    pub evaluations: usize,
+    pub applicable: usize,
+    pub not_applicable: usize,
+    pub unknown: usize,
+    pub unusable_or_ambiguous: usize,
+    pub eligible_evaluations: usize,
+    pub uncertain_percent: u8,
+    pub status: DependencyConditionUncertaintyStatus,
+}
+
 /// Compare each clause from a frozen pre-execution assessment with a later
 /// relational/attribute snapshot. Missing post-action evidence remains Unknown.
 pub fn assess_dependency_conditions_after_execution(
@@ -4914,6 +4948,89 @@ impl RelationalTransitionModel {
             }
         }
         evidence
+    }
+
+    /// Assess evidence uncertainty for one exact pre-execution relational context.
+    ///
+    /// The result is a diagnostic only. It neither predicts action success nor
+    /// changes eligibility, ordering, trust, or world state. Structural similarity
+    /// is deliberately not used: only exact state equality is included.
+    pub fn dependency_condition_uncertainty_in_context(
+        &self,
+        action_name: &str,
+        context: &RelationalState,
+        policy: DependencyConditionUncertaintyPolicy,
+    ) -> DependencyConditionContextUncertainty {
+        let mut report = DependencyConditionContextUncertainty {
+            evaluations: 0,
+            applicable: 0,
+            not_applicable: 0,
+            unknown: 0,
+            unusable_or_ambiguous: 0,
+            eligible_evaluations: 0,
+            uncertain_percent: 0,
+            status: DependencyConditionUncertaintyStatus::NoHistory,
+        };
+
+        if policy.minimum_evaluations == 0
+            || policy.minimum_applicable == 0
+            || policy.maximum_uncertain_percent > 100
+        {
+            report.status = DependencyConditionUncertaintyStatus::InvalidPolicy;
+            return report;
+        }
+
+        for evaluation in self.dependency_conditioned_prediction_evaluations_for(action_name) {
+            if evaluation.context != *context {
+                continue;
+            }
+            report.evaluations += 1;
+            match evaluation.assessment {
+                DependencyConditionedPredictionAssessment::Applicable { .. } => {
+                    report.applicable += 1;
+                }
+                DependencyConditionedPredictionAssessment::NotApplicable { .. } => {
+                    report.not_applicable += 1;
+                }
+                DependencyConditionedPredictionAssessment::Unknown { .. } => {
+                    report.unknown += 1;
+                }
+                DependencyConditionedPredictionAssessment::NoUsableDependencyPattern
+                | DependencyConditionedPredictionAssessment::AmbiguousSourceBinding => {
+                    report.unusable_or_ambiguous += 1;
+                }
+            }
+        }
+
+        if report.evaluations == 0 {
+            report.status = DependencyConditionUncertaintyStatus::NoHistory;
+            return report;
+        }
+
+        report.eligible_evaluations = report
+            .applicable
+            .saturating_add(report.unknown)
+            .saturating_add(report.unusable_or_ambiguous);
+        if report.eligible_evaluations > 0 {
+            let uncertain = report
+                .unknown
+                .saturating_add(report.unusable_or_ambiguous);
+            report.uncertain_percent =
+                ((uncertain as u128 * 100) / report.eligible_evaluations as u128) as u8;
+        }
+
+        if report.evaluations < policy.minimum_evaluations
+            || report.applicable < policy.minimum_applicable
+        {
+            report.status = DependencyConditionUncertaintyStatus::InsufficientApplicableEvidence;
+        } else if report.eligible_evaluations == 0
+            || report.uncertain_percent > policy.maximum_uncertain_percent
+        {
+            report.status = DependencyConditionUncertaintyStatus::HighUncertainty;
+        } else {
+            report.status = DependencyConditionUncertaintyStatus::WithinPolicy;
+        }
+        report
     }
 
     /// Retrieve dependency-conditioned evaluations separately from ordinary
@@ -9849,6 +9966,83 @@ mod tests {
         assert_eq!(evidence.succeeded, 0);
         assert_eq!(evidence.violated_post_conditions, 1);
         assert_eq!(evidence.evaluations_without_post_state, 1);
+    }
+
+    #[test]
+    fn dependency_uncertainty_is_exact_context_scoped_and_advisory() {
+        let context = RelationalState::new();
+        let mut other_context = RelationalState::new();
+        other_context
+            .observe(observation("api", "connects", "db", RelationTruth::Holds))
+            .unwrap();
+        let mut model = RelationalTransitionModel::new();
+        model.record_dependency_conditioned_prediction_evaluation(
+            "deploy",
+            DependencyConditionedPredictionAssessment::Applicable {
+                predicted_outcome: RelationalPredictedOutcome::Succeeded,
+                dependencies: Vec::new(),
+            },
+            RelationalAttemptOutcome::Succeeded,
+            &context,
+        ).unwrap();
+        model.record_dependency_conditioned_prediction_evaluation(
+            "deploy",
+            DependencyConditionedPredictionAssessment::Unknown {
+                satisfied: Vec::new(),
+                missing: Vec::new(),
+                violated: Vec::new(),
+            },
+            RelationalAttemptOutcome::Inconclusive,
+            &context,
+        ).unwrap();
+        model.record_dependency_conditioned_prediction_evaluation(
+            "deploy",
+            DependencyConditionedPredictionAssessment::Unknown {
+                satisfied: Vec::new(),
+                missing: Vec::new(),
+                violated: Vec::new(),
+            },
+            RelationalAttemptOutcome::Inconclusive,
+            &other_context,
+        ).unwrap();
+
+        let policy = DependencyConditionUncertaintyPolicy {
+            minimum_evaluations: 2,
+            minimum_applicable: 1,
+            maximum_uncertain_percent: 50,
+        };
+        let report = model.dependency_condition_uncertainty_in_context("deploy", &context, policy);
+        assert_eq!(report.evaluations, 2);
+        assert_eq!(report.applicable, 1);
+        assert_eq!(report.unknown, 1);
+        assert_eq!(report.uncertain_percent, 50);
+        assert_eq!(report.status, DependencyConditionUncertaintyStatus::WithinPolicy);
+
+        let strict_policy = DependencyConditionUncertaintyPolicy {
+            maximum_uncertain_percent: 49,
+            ..policy
+        };
+        let strict = model.dependency_condition_uncertainty_in_context(
+            "deploy", &context, strict_policy
+        );
+        assert_eq!(strict.status, DependencyConditionUncertaintyStatus::HighUncertainty);
+        assert_eq!(model.dependency_conditioned_prediction_evaluations_for("deploy").len(), 3);
+    }
+
+    #[test]
+    fn dependency_uncertainty_distinguishes_no_history_and_insufficient_evidence() {
+        let model = RelationalTransitionModel::new();
+        let policy = DependencyConditionUncertaintyPolicy {
+            minimum_evaluations: 2,
+            minimum_applicable: 1,
+            maximum_uncertain_percent: 25,
+        };
+        assert_eq!(
+            model.dependency_condition_uncertainty_in_context(
+                "deploy", &RelationalState::new(), policy
+            ).status,
+            DependencyConditionUncertaintyStatus::NoHistory
+        );
     }
 
     #[test]

@@ -6946,9 +6946,8 @@ mod tests {
                 RelationTruth::DoesNotHold,
             ))
             .unwrap();
-        let RelationalPredictionContextApplicability::ChangedRequiresRevalidation {
-            difference,
-        } = assess_relational_prediction_context_applicability(&evaluation, &changed, 7)
+        let RelationalPredictionContextApplicability::ChangedRequiresRevalidation { difference } =
+            assess_relational_prediction_context_applicability(&evaluation, &changed, 7)
         else {
             panic!("changed context must require revalidation");
         };
@@ -6959,10 +6958,20 @@ mod tests {
     fn prediction_context_applicability_abstains_for_unknown_ambiguous_and_unbounded_contexts() {
         let mut source = RelationalState::new();
         source
-            .observe(observation("root", "connected", "left", RelationTruth::Holds))
+            .observe(observation(
+                "root",
+                "connected",
+                "left",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         source
-            .observe(observation("root", "connected", "right", RelationTruth::Holds))
+            .observe(observation(
+                "root",
+                "connected",
+                "right",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         let evaluation = RelationalPredictionEvaluation {
             predicted: Some(RelationalPredictedOutcome::Succeeded),
@@ -6973,10 +6982,20 @@ mod tests {
 
         let mut renamed_symmetric = RelationalState::new();
         renamed_symmetric
-            .observe(observation("origin", "connected", "first", RelationTruth::Holds))
+            .observe(observation(
+                "origin",
+                "connected",
+                "first",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         renamed_symmetric
-            .observe(observation("origin", "connected", "second", RelationTruth::Holds))
+            .observe(observation(
+                "origin",
+                "connected",
+                "second",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         assert_eq!(
             assess_relational_prediction_context_applicability(&evaluation, &renamed_symmetric, 7),

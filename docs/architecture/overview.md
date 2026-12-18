@@ -475,3 +475,10 @@ a Failed executor outcome does not imply that a dependency change caused the
 failure. This API is a convenience for inspection and reporting only: it
 does not calculate causal relationships, probabilities, or new trust scores,
 and it does not alter the underlying evaluation or history records.
+
+
+The per-action `dependency_condition_post_outcome_summaries` API returns
+these reports in evaluation order, including evaluations that have no recorded
+post-state snapshots yet. Such reports preserve the executor outcome and
+prediction verdict while showing an empty post-state history; missing history
+is not silently converted into an Unknown clause observation.

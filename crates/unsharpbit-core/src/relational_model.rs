@@ -2465,7 +2465,8 @@ impl RelationalTransitionModel {
             return Err(RelationalModelError::EmptyActionName);
         }
         let delta = RelationalDelta::between(&before, &after);
-        self.update_refinement_validations(&action_name, &before, outcome);\n        self.update_relational_change_pattern_validations(&action_name, &before, &after, outcome);
+        self.update_refinement_validations(&action_name, &before, outcome);
+        self.update_relational_change_pattern_validations(&action_name, &before, &after, outcome);
         let attempt = RelationalAttempt {
             action_name: action_name.clone(),
             before,

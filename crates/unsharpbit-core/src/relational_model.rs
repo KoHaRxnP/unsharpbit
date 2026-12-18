@@ -9212,11 +9212,13 @@ mod tests {
         let fact = RelationalFact::new(entity("svc"), relation("uses"), entity("db"));
         let attribute = AttributeType::new("status").unwrap();
         let mut after_attributes = EntityAttributeState::new();
-        after_attributes.observe_attribute(EntityAttributeObservation {
-            entity: entity("svc"),
-            attribute: attribute.clone(),
-            value: AttributeValue::text("offline"),
-        }).unwrap();
+        after_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("svc"),
+                attribute: attribute.clone(),
+                value: AttributeValue::text("offline"),
+            })
+            .unwrap();
         let evaluation = DependencyConditionedPredictionEvaluation {
             assessment: DependencyConditionedPredictionAssessment::Applicable {
                 predicted_outcome: RelationalPredictedOutcome::Succeeded,
@@ -9237,20 +9239,19 @@ mod tests {
             context: RelationalState::new(),
         };
         let mut after = RelationalState::new();
-        after.observe(RelationObservation {
-            fact,
-            truth: RelationTruth::DoesNotHold,
-        }).unwrap();
+        after
+            .observe(RelationObservation {
+                fact,
+                truth: RelationTruth::DoesNotHold,
+            })
+            .unwrap();
 
-        let result = assess_dependency_conditions_after_execution(
-            &evaluation,
-            &after,
-            &after_attributes,
-        );
+        let result =
+            assess_dependency_conditions_after_execution(&evaluation, &after, &after_attributes);
         assert_eq!(result.len(), 2);
-        assert!(result.iter().all(|item| {
-            item.status == DependencyConditionPostStatus::ExplicitlyViolated
-        }));
+        assert!(result
+            .iter()
+            .all(|item| { item.status == DependencyConditionPostStatus::ExplicitlyViolated }));
         assert_eq!(
             evaluation.verdict,
             Some(RelationalPredictionVerdict::Correct),

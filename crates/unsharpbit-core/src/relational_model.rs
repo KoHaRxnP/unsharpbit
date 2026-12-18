@@ -3810,18 +3810,17 @@ impl RelationalTransitionModel {
             ) {
                 let endpoints_bound = match &change_pattern {
                     RelationalChangePattern::BeganToHold(relation)
-                    | RelationalChangePattern::CeasedToHold(relation) => [
-                        &relation.subject,
-                        &relation.object,
-                    ]
-                    .iter()
-                    .all(|term| match term {
+                    | RelationalChangePattern::CeasedToHold(relation) => {
+                        [&relation.subject, &relation.object].iter().all(|term| {
+                            match term {
                         PatternTerm::Constant(_) => true,
                         PatternTerm::Variable(name) => context_pattern.relations.iter().any(|r| {
                             matches!(&r.subject, PatternTerm::Variable(v) if v == name)
                                 || matches!(&r.object, PatternTerm::Variable(v) if v == name)
                         }),
-                    }),
+                    }
+                        })
+                    }
                     RelationalChangePattern::NewlyObserved(_) => false,
                 };
                 if endpoints_bound && evidence.observed >= minimum_observations {

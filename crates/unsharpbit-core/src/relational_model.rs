@@ -10081,12 +10081,19 @@ mod tests {
             violated: Vec::new(),
         };
         let plan = plan_dependency_observations(&assessment);
-        assert_eq!(plan.status, DependencyObservationPlanStatus::ObservationRequired);
+        assert_eq!(
+            plan.status,
+            DependencyObservationPlanStatus::ObservationRequired
+        );
         assert_eq!(
             plan.requests,
             vec![
-                DependencyObservationRequest { dependency: relation_dependency },
-                DependencyObservationRequest { dependency: attribute_dependency },
+                DependencyObservationRequest {
+                    dependency: relation_dependency
+                },
+                DependencyObservationRequest {
+                    dependency: attribute_dependency
+                },
             ]
         );
         assert!(plan.satisfied.is_empty());
@@ -10108,13 +10115,12 @@ mod tests {
             fact: RelationalFact::new(entity("api"), relation("healthy"), entity("db")),
             expected: RelationTruth::Holds,
         };
-        let plan = plan_dependency_observations(
-            &DependencyConditionedPredictionAssessment::Unknown {
+        let plan =
+            plan_dependency_observations(&DependencyConditionedPredictionAssessment::Unknown {
                 satisfied: vec![satisfied.clone()],
                 missing: vec![missing.clone()],
                 violated: vec![violated.clone()],
-            },
-        );
+            });
         assert_eq!(
             plan.status,
             DependencyObservationPlanStatus::ObservationRequiredWithExplicitContradictions
@@ -10122,7 +10128,9 @@ mod tests {
         assert_eq!(plan.satisfied, vec![satisfied]);
         assert_eq!(
             plan.requests,
-            vec![DependencyObservationRequest { dependency: missing }]
+            vec![DependencyObservationRequest {
+                dependency: missing
+            }]
         );
         assert_eq!(plan.explicitly_violated, vec![violated]);
     }
@@ -10141,7 +10149,10 @@ mod tests {
         );
         assert!(plan.requests.is_empty());
         assert_eq!(plan.explicitly_violated, vec![violated]);
-        assert_eq!(plan.status, DependencyObservationPlanStatus::ExplicitContradiction);
+        assert_eq!(
+            plan.status,
+            DependencyObservationPlanStatus::ExplicitContradiction
+        );
     }
 
     #[test]

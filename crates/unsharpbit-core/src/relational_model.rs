@@ -1085,6 +1085,103 @@ pub enum DependencyConditionedPredictionAssessment {
     AmbiguousSourceBinding,
 }
 
+/// One exact condition that an observation provider may be asked to inspect.
+/// A request is not evidence that the provider can observe the condition.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyObservationRequest {
+    pub dependency: ResolvedPredictionDependency,
+}
+
+/// Classification of a read-only request plan derived from an applicability
+/// assessment. Explicit contradictions are never represented as missing data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DependencyObservationPlanStatus {
+    AlreadySatisfied,
+    ObservationRequired,
+    ObservationRequiredWithExplicitContradictions,
+    ExplicitContradiction,
+    NoUsableDependencyPattern,
+    AmbiguousSourceBinding,
+}
+
+/// Advisory observation requests for the missing clauses of one frozen
+/// dependency assessment. This does not query an observation source.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyObservationPlan {
+    pub requests: Vec<DependencyObservationRequest>,
+    pub satisfied: Vec<ResolvedPredictionDependency>,
+    pub explicitly_violated: Vec<ResolvedPredictionDependency>,
+    pub status: DependencyObservationPlanStatus,
+}
+
+/// Build explicit, read-only requests for missing dependency clauses.
+///
+/// Only Unknown.missing produces requests. Satisfied clauses are retained,
+/// while explicit contradictions remain separate and are never "resolved" by
+/// asking the same condition again. Unusable and ambiguous assessments abstain.
+pub fn plan_dependency_observations(
+    assessment: &DependencyConditionedPredictionAssessment,
+) -> DependencyObservationPlan {
+    let (satisfied, missing, explicitly_violated, status) = match assessment {
+        DependencyConditionedPredictionAssessment::Applicable { dependencies, .. } => (
+            dependencies.clone(),
+            Vec::new(),
+            Vec::new(),
+            DependencyObservationPlanStatus::AlreadySatisfied,
+        ),
+        DependencyConditionedPredictionAssessment::NotApplicable {
+            satisfied,
+            violated,
+        } => (
+            satisfied.clone(),
+            Vec::new(),
+            violated.clone(),
+            DependencyObservationPlanStatus::ExplicitContradiction,
+        ),
+        DependencyConditionedPredictionAssessment::Unknown {
+            satisfied,
+            missing,
+            violated,
+        } => (
+            satisfied.clone(),
+            missing.clone(),
+            violated.clone(),
+            if missing.is_empty() {
+                if violated.is_empty() {
+                    DependencyObservationPlanStatus::AlreadySatisfied
+                } else {
+                    DependencyObservationPlanStatus::ExplicitContradiction
+                }
+            } else if violated.is_empty() {
+                DependencyObservationPlanStatus::ObservationRequired
+            } else {
+                DependencyObservationPlanStatus::ObservationRequiredWithExplicitContradictions
+            },
+        ),
+        DependencyConditionedPredictionAssessment::NoUsableDependencyPattern => (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            DependencyObservationPlanStatus::NoUsableDependencyPattern,
+        ),
+        DependencyConditionedPredictionAssessment::AmbiguousSourceBinding => (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            DependencyObservationPlanStatus::AmbiguousSourceBinding,
+        ),
+    };
+    DependencyObservationPlan {
+        requests: missing
+            .into_iter()
+            .map(|dependency| DependencyObservationRequest { dependency })
+            .collect(),
+        satisfied,
+        explicitly_violated,
+        status,
+    }
+}
+
 /// Evaluate whether a learned prediction is applicable under an explicit
 /// typed dependency conjunction. This only filters applicability: it does not
 /// verify the prediction against an action result, establish causality, mutate
@@ -9968,6 +10065,106 @@ mod tests {
     }
 
     #[test]
+    fn dependency_observation_plan_requests_missing_relation_and_attribute() {
+        let relation_dependency = ResolvedPredictionDependency::Relation {
+            fact: RelationalFact::new(entity("service"), relation("uses"), entity("database")),
+            expected: RelationTruth::Holds,
+        };
+        let attribute_dependency = ResolvedPredictionDependency::Attribute {
+            entity: entity("service"),
+            attribute: AttributeType::new("status").unwrap(),
+            expected: AttributeValue::text("ready"),
+        };
+        let assessment = DependencyConditionedPredictionAssessment::Unknown {
+            satisfied: Vec::new(),
+            missing: vec![relation_dependency.clone(), attribute_dependency.clone()],
+            violated: Vec::new(),
+        };
+        let plan = plan_dependency_observations(&assessment);
+        assert_eq!(plan.status, DependencyObservationPlanStatus::ObservationRequired);
+        assert_eq!(
+            plan.requests,
+            vec![
+                DependencyObservationRequest { dependency: relation_dependency },
+                DependencyObservationRequest { dependency: attribute_dependency },
+            ]
+        );
+        assert!(plan.satisfied.is_empty());
+        assert!(plan.explicitly_violated.is_empty());
+    }
+
+    #[test]
+    fn dependency_observation_plan_keeps_satisfied_missing_and_violated_separate() {
+        let satisfied = ResolvedPredictionDependency::Relation {
+            fact: RelationalFact::new(entity("api"), relation("connects"), entity("db")),
+            expected: RelationTruth::Holds,
+        };
+        let missing = ResolvedPredictionDependency::Attribute {
+            entity: entity("api"),
+            attribute: AttributeType::new("version").unwrap(),
+            expected: AttributeValue::Integer(2),
+        };
+        let violated = ResolvedPredictionDependency::Relation {
+            fact: RelationalFact::new(entity("api"), relation("healthy"), entity("db")),
+            expected: RelationTruth::Holds,
+        };
+        let plan = plan_dependency_observations(
+            &DependencyConditionedPredictionAssessment::Unknown {
+                satisfied: vec![satisfied.clone()],
+                missing: vec![missing.clone()],
+                violated: vec![violated.clone()],
+            },
+        );
+        assert_eq!(
+            plan.status,
+            DependencyObservationPlanStatus::ObservationRequiredWithExplicitContradictions
+        );
+        assert_eq!(plan.satisfied, vec![satisfied]);
+        assert_eq!(
+            plan.requests,
+            vec![DependencyObservationRequest { dependency: missing }]
+        );
+        assert_eq!(plan.explicitly_violated, vec![violated]);
+    }
+
+    #[test]
+    fn dependency_observation_plan_does_not_request_rechecking_explicit_contradictions() {
+        let violated = ResolvedPredictionDependency::Relation {
+            fact: RelationalFact::new(entity("api"), relation("connects"), entity("db")),
+            expected: RelationTruth::Holds,
+        };
+        let plan = plan_dependency_observations(
+            &DependencyConditionedPredictionAssessment::NotApplicable {
+                satisfied: Vec::new(),
+                violated: vec![violated.clone()],
+            },
+        );
+        assert!(plan.requests.is_empty());
+        assert_eq!(plan.explicitly_violated, vec![violated]);
+        assert_eq!(plan.status, DependencyObservationPlanStatus::ExplicitContradiction);
+    }
+
+    #[test]
+    fn dependency_observation_plan_abstains_for_unusable_or_ambiguous_assessments() {
+        for (assessment, expected) in [
+            (
+                DependencyConditionedPredictionAssessment::NoUsableDependencyPattern,
+                DependencyObservationPlanStatus::NoUsableDependencyPattern,
+            ),
+            (
+                DependencyConditionedPredictionAssessment::AmbiguousSourceBinding,
+                DependencyObservationPlanStatus::AmbiguousSourceBinding,
+            ),
+        ] {
+            let plan = plan_dependency_observations(&assessment);
+            assert!(plan.requests.is_empty());
+            assert!(plan.satisfied.is_empty());
+            assert!(plan.explicitly_violated.is_empty());
+            assert_eq!(plan.status, expected);
+        }
+    }
+
+    #[test]
     fn dependency_uncertainty_is_exact_context_scoped_and_advisory() {
         let context = RelationalState::new();
         let mut other_context = RelationalState::new();
@@ -10061,6 +10258,45 @@ mod tests {
                 )
                 .status,
             DependencyConditionUncertaintyStatus::NoHistory
+        );
+
+        let mut populated = RelationalTransitionModel::new();
+        populated
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                DependencyConditionedPredictionAssessment::Unknown {
+                    satisfied: Vec::new(),
+                    missing: Vec::new(),
+                    violated: Vec::new(),
+                },
+                RelationalAttemptOutcome::Inconclusive,
+                &RelationalState::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            populated
+                .dependency_condition_uncertainty_in_context(
+                    "deploy",
+                    &RelationalState::new(),
+                    policy
+                )
+                .status,
+            DependencyConditionUncertaintyStatus::InsufficientApplicableEvidence
+        );
+
+        let invalid = DependencyConditionUncertaintyPolicy {
+            minimum_evaluations: 0,
+            ..policy
+        };
+        assert_eq!(
+            populated
+                .dependency_condition_uncertainty_in_context(
+                    "deploy",
+                    &RelationalState::new(),
+                    invalid
+                )
+                .status,
+            DependencyConditionUncertaintyStatus::InvalidPolicy
         );
     }
 

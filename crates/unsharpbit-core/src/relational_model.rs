@@ -1492,6 +1492,40 @@ pub struct DiscoveredPredictionDependencyConjunction {
     pub evidence: PredictionDependencyConjunctionEvidence,
 }
 
+/// Prospective validation counters for an explicitly accepted dependency conjunction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PredictionDependencyConjunctionValidation {
+    pub candidate: DiscoveredPredictionDependencyConjunction,
+    pub validation_attempts: u64,
+    pub validation_applicable: u64,
+    pub validation_violated: u64,
+    pub validation_unknown: u64,
+    pub validation_succeeded: u64,
+    pub validation_failed: u64,
+    pub validation_inconclusive: u64,
+}
+
+impl PredictionDependencyConjunctionValidation {
+    /// Return a unanimous executor outcome only after enough future attempts
+    /// satisfied every declared dependency and no explicit violation occurred.
+    pub fn supported_outcome(
+        &self,
+        minimum_applicable: u64,
+    ) -> Option<RelationalPredictedOutcome> {
+        if minimum_applicable == 0
+            || self.validation_applicable < minimum_applicable
+            || self.validation_violated > 0
+        {
+            return None;
+        }
+        match (self.validation_succeeded, self.validation_failed) {
+            (successes, 0) if successes > 0 => Some(RelationalPredictedOutcome::Succeeded),
+            (0, failures) if failures > 0 => Some(RelationalPredictedOutcome::Failed),
+            _ => None,
+        }
+    }
+}
+
 /// A relational change hypothesis derived from repeated historical attempts.
 /// Discovery is descriptive only and does not establish causality.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2496,6 +2530,7 @@ pub struct RelationalTransitionModel {
     attribute_prediction_evaluations: BTreeMap<String, Vec<EntityAttributePredictionEvaluation>>,
     attribute_refinement_validations: BTreeMap<String, Vec<EntityAttributeRefinementValidation>>,
     relational_change_pattern_validations: BTreeMap<String, Vec<RelationalChangePatternValidation>>,
+    dependency_conjunction_validations: BTreeMap<String, Vec<PredictionDependencyConjunctionValidation>>,
 }
 
 impl RelationalTransitionModel {
@@ -2528,6 +2563,97 @@ impl RelationalTransitionModel {
         Ok(())
     }
 
+    fn update_dependency_conjunction_validations(
+        &mut self,
+        action_name: &str,
+        relational_before: &RelationalState,
+        attribute_before: &EntityAttributeState,
+        outcome: RelationalAttemptOutcome,
+    ) {
+        let Some(validations) = self.dependency_conjunction_validations.get_mut(action_name) else {
+            return;
+        };
+        for validation in validations {
+            let matches = match_pattern(relational_before, &validation.candidate.context_pattern, 2);
+            if matches.len() != 1 {
+                continue;
+            }
+            let bindings = &matches[0].bindings;
+            let distinct: BTreeSet<_> = bindings.values().cloned().collect();
+            if distinct.len() != bindings.len() {
+                continue;
+            }
+            validation.validation_attempts =
+                validation.validation_attempts.saturating_add(1);
+            let mut violated = false;
+            let mut unknown = false;
+            for dependency in &validation.candidate.dependencies {
+                match dependency {
+                    PredictionDependency::Relation { relation, expected } => {
+                        let resolve = |term: &PatternTerm| match term {
+                            PatternTerm::Variable(name) => bindings.get(name).cloned(),
+                            PatternTerm::Constant(entity) => Some(entity.clone()),
+                        };
+                        let (Some(subject), Some(object)) =
+                            (resolve(&relation.subject), resolve(&relation.object))
+                        else {
+                            unknown = true;
+                            continue;
+                        };
+                        let fact = RelationalFact::new(subject, relation.relation.clone(), object);
+                        match relational_before.truth_of(&fact) {
+                            Some(actual) if actual == *expected => {}
+                            Some(_) => violated = true,
+                            None => unknown = true,
+                        }
+                    }
+                    PredictionDependency::Attribute {
+                        entity,
+                        attribute,
+                        expected,
+                    } => {
+                        let resolved = match entity {
+                            PatternTerm::Variable(name) => bindings.get(name),
+                            PatternTerm::Constant(id) => Some(id),
+                        };
+                        match resolved.and_then(|id| attribute_before.value_of(id, attribute)) {
+                            Some(actual) if actual == expected => {}
+                            Some(_) => violated = true,
+                            None => unknown = true,
+                        }
+                    }
+                }
+            }
+            if violated {
+                validation.validation_violated =
+                    validation.validation_violated.saturating_add(1);
+            }
+            if unknown {
+                validation.validation_unknown =
+                    validation.validation_unknown.saturating_add(1);
+            }
+            if violated || unknown {
+                continue;
+            }
+            validation.validation_applicable =
+                validation.validation_applicable.saturating_add(1);
+            match outcome {
+                RelationalAttemptOutcome::Succeeded => {
+                    validation.validation_succeeded =
+                        validation.validation_succeeded.saturating_add(1)
+                }
+                RelationalAttemptOutcome::Failed => {
+                    validation.validation_failed =
+                        validation.validation_failed.saturating_add(1)
+                }
+                RelationalAttemptOutcome::Inconclusive => {
+                    validation.validation_inconclusive =
+                        validation.validation_inconclusive.saturating_add(1)
+                }
+            }
+        }
+    }
+
     pub fn record_attribute_attempt(
         &mut self,
         action_name: impl Into<String>,
@@ -2549,6 +2675,12 @@ impl RelationalTransitionModel {
             })
             .flatten();
         if let Some(relational_before) = relational_before.as_ref() {
+            self.update_dependency_conjunction_validations(
+                &action_name,
+                relational_before,
+                &before,
+                outcome,
+            );
             let delta = EntityAttributeDelta::between(&before, &after);
             if let Some(validations) = self.attribute_pattern_validations.get_mut(&action_name) {
                 for validation in validations {
@@ -3934,6 +4066,57 @@ impl RelationalTransitionModel {
             });
         }
         candidates
+    }
+
+    /// Accept a freshly rediscovered dependency conjunction for prospective
+    /// validation. Historical discovery evidence is not imported into counters.
+    /// Caller-edited or stale candidates are rejected.
+    pub fn accept_prediction_dependency_conjunction(
+        &mut self,
+        candidate: &DiscoveredPredictionDependencyConjunction,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Result<bool, RelationalModelError> {
+        if candidate.action_name.trim().is_empty() || candidate.dependencies.len() < 2 {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        let current = self.discover_prediction_dependency_conjunctions(
+            &candidate.action_name,
+            candidate.evidence.attempts,
+            max_entities,
+            max_relations,
+        );
+        if !current.contains(candidate) {
+            return Ok(false);
+        }
+        let validations = self
+            .dependency_conjunction_validations
+            .entry(candidate.action_name.clone())
+            .or_default();
+        if validations.iter().any(|entry| entry.candidate == *candidate) {
+            return Ok(false);
+        }
+        validations.push(PredictionDependencyConjunctionValidation {
+            candidate: candidate.clone(),
+            validation_attempts: 0,
+            validation_applicable: 0,
+            validation_violated: 0,
+            validation_unknown: 0,
+            validation_succeeded: 0,
+            validation_failed: 0,
+            validation_inconclusive: 0,
+        });
+        Ok(true)
+    }
+
+    pub fn prediction_dependency_conjunction_validations_for(
+        &self,
+        action_name: &str,
+    ) -> &[PredictionDependencyConjunctionValidation] {
+        self.dependency_conjunction_validations
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     /// Discover entity-independent relational-change hypotheses from retained
@@ -8055,6 +8238,76 @@ mod tests {
         assert_eq!(candidate.evidence.failed, 1);
         assert_eq!(candidate.dependencies.len(), 3);
         assert_eq!(candidate.evidence.supported_outcome(2), None);
+    }
+
+    #[test]
+    fn accepted_dependency_conjunctions_validate_only_future_paired_attempts() {
+        let mut model = RelationalTransitionModel::new();
+        for _ in 0..2 {
+            let mut before = RelationalState::new();
+            before.observe(observation("api", "uses", "db", RelationTruth::Holds)).unwrap();
+            before.observe(observation("db", "reachable", "network", RelationTruth::Holds)).unwrap();
+            model.record_attempt(
+                "deploy",
+                before,
+                RelationalState::new(),
+                RelationalAttemptOutcome::Succeeded,
+            ).unwrap();
+            let mut attrs = EntityAttributeState::new();
+            attrs.observe_attribute(EntityAttributeObservation {
+                entity: entity("api"),
+                attribute: AttributeType::new("replicas").unwrap(),
+                value: AttributeValue::Integer(3),
+            }).unwrap();
+            model.record_attribute_attempt(
+                "deploy",
+                attrs.clone(),
+                attrs,
+                RelationalAttemptOutcome::Succeeded,
+            ).unwrap();
+        }
+        let candidate = model
+            .discover_prediction_dependency_conjunctions("deploy", 2, 7, 16)
+            .into_iter()
+            .next()
+            .expect("candidate");
+        assert!(model.accept_prediction_dependency_conjunction(&candidate, 7, 16).unwrap());
+        assert_eq!(
+            model.prediction_dependency_conjunction_validations_for("deploy")[0].validation_attempts,
+            0
+        );
+        assert!(!model.accept_prediction_dependency_conjunction(&candidate, 7, 16).unwrap());
+
+        let mut future_relations = RelationalState::new();
+        future_relations.observe(observation("service-x", "uses", "database-y", RelationTruth::Holds)).unwrap();
+        future_relations.observe(observation("database-y", "reachable", "network-z", RelationTruth::Holds)).unwrap();
+        model.record_attempt(
+            "deploy",
+            future_relations,
+            RelationalState::new(),
+            RelationalAttemptOutcome::Succeeded,
+        ).unwrap();
+        let mut future_attrs = EntityAttributeState::new();
+        future_attrs.observe_attribute(EntityAttributeObservation {
+            entity: entity("service-x"),
+            attribute: AttributeType::new("replicas").unwrap(),
+            value: AttributeValue::Integer(3),
+        }).unwrap();
+        model.record_attribute_attempt(
+            "deploy",
+            future_attrs.clone(),
+            future_attrs,
+            RelationalAttemptOutcome::Succeeded,
+        ).unwrap();
+
+        let validation = &model.prediction_dependency_conjunction_validations_for("deploy")[0];
+        assert_eq!(validation.validation_attempts, 1);
+        assert_eq!(validation.validation_applicable, 1);
+        assert_eq!(validation.validation_succeeded, 1);
+        assert_eq!(
+            validation.supported_outcome(1),
+            Some(RelationalPredictedOutcome::Succeeded)
+        );
     }
 
     fn typed_dependency_conjunction_preserves_each_clause_verdict() {

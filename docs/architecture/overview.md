@@ -458,6 +458,30 @@ caused them. Snapshot completeness and provenance remain the responsibility
 of the caller.
 
 
+## Exact-context dependency uncertainty diagnostics
+
+`dependency_condition_uncertainty_in_context` reports the evidence coverage
+for one action in one exact pre-execution relational state. It does not transfer
+history through structural similarity or entity renaming. The caller supplies
+three explicit policy thresholds: minimum matching evaluations, minimum
+Applicable evaluations, and maximum percentage of uncertain eligible
+evaluations.
+
+Unknown and unusable/ambiguous assessments contribute to the uncertainty
+numerator. Applicable assessments contribute to the eligible denominator.
+NotApplicable assessments are reported separately and excluded because they
+explicitly describe a different context rather than missing evidence. The
+result distinguishes no history, insufficient applicable evidence, high
+uncertainty, and evidence within the caller's thresholds. Invalid thresholds
+are reported rather than silently normalized.
+
+This is an evidence-coverage diagnostic, not a calibrated probability of
+failure, causal explanation, or authorization to execute. It does not modify
+prediction trust, action ordering, action eligibility, or world state. In
+particular, a WithinPolicy result means only that the supplied coverage
+thresholds were met for the exact context; it does not establish that an
+action is safe or likely to succeed.
+
 ## Action-level dependency evidence report
 
 `dependency_condition_action_evidence` provides a read-only aggregate for one

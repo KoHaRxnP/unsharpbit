@@ -246,7 +246,10 @@ source relational snapshot. The target snapshot is then checked without
 renaming or guessing entity identities. A known opposite value is a violation;
 an absent relation or attribute remains unknown. If any condition is missing,
 the overall result is Unknown even when another condition is explicitly
-violated, and the violation is retained in the result.
+violated. The result preserves all three per-clause groups: satisfied, missing,
+and explicitly violated. An incomplete conjunction therefore does not hide
+clauses that already passed, and a violated conjunction does not discard its
+satisfied clauses.
 
 The dependency vector has AND semantics. Integer attributes currently support
 exact equality only: no numeric ranges, arithmetic, inferred defaults, or

@@ -9547,6 +9547,14 @@ mod tests {
             ]
         );
         assert_eq!(
+            summary.clauses[0].transitions.unknown_to_violated,
+            1
+        );
+        assert_eq!(
+            summary.clauses[0].transitions.preserved_to_unknown,
+            1
+        );
+        assert_eq!(
             model.dependency_conditioned_prediction_evaluations_for("deploy")[0].verdict,
             Some(RelationalPredictionVerdict::Correct)
         );

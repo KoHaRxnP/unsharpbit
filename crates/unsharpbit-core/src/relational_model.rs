@@ -1663,6 +1663,63 @@ pub fn compare_relational_contexts(
     }
 }
 
+/// Conservative relationship between a stored prediction's source context and a target context.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RelationalPredictionContextApplicability {
+    /// The target is exactly the snapshot against which the prediction was evaluated.
+    SameExactContext,
+    /// The graphs match under a unique entity renaming. This is reference-only:
+    /// it does not transfer prediction trust or establish behavioral equivalence.
+    EquivalentStructureReferenceOnly {
+        entity_mapping: BTreeMap<EntityId, EntityId>,
+    },
+    /// The snapshots differ. The prediction must be reassessed; no dependency
+    /// model currently proves that the differences are irrelevant.
+    ChangedRequiresRevalidation {
+        difference: RelationalDelta,
+    },
+    Ambiguous,
+    BudgetExceeded,
+    /// Context-free historical evaluations cannot establish applicability.
+    NoSourceContext,
+}
+
+/// Classify whether a historical evaluation's source context matches a target.
+///
+/// This is diagnostic only. It never reuses the prediction, transfers trust,
+/// or changes planning. Even a structurally equivalent context is explicitly
+/// marked reference-only because graph isomorphism does not establish shared
+/// hidden conditions or action behavior. Any changed context requires
+/// revalidation until a sound dependency/precondition model exists.
+pub fn assess_relational_prediction_context_applicability(
+    evaluation: &RelationalPredictionEvaluation,
+    target: &RelationalState,
+    max_entities: usize,
+) -> RelationalPredictionContextApplicability {
+    let Some(source) = evaluation.context.as_ref() else {
+        return RelationalPredictionContextApplicability::NoSourceContext;
+    };
+    match compare_relational_contexts(source, target, max_entities) {
+        RelationalContextComparison::Exact => {
+            RelationalPredictionContextApplicability::SameExactContext
+        }
+        RelationalContextComparison::StructurallyEquivalent { entity_mapping } => {
+            RelationalPredictionContextApplicability::EquivalentStructureReferenceOnly {
+                entity_mapping,
+            }
+        }
+        RelationalContextComparison::Changed { difference } => {
+            RelationalPredictionContextApplicability::ChangedRequiresRevalidation { difference }
+        }
+        RelationalContextComparison::Ambiguous => {
+            RelationalPredictionContextApplicability::Ambiguous
+        }
+        RelationalContextComparison::BudgetExceeded => {
+            RelationalPredictionContextApplicability::BudgetExceeded
+        }
+    }
+}
+
 /// Compare two complete partial-observation snapshots modulo a bijective
 /// renaming of entity IDs. Every known positive/negative relation, explicitly
 /// observed entity, and typed attribute must correspond exactly. Unknown facts
@@ -6848,6 +6905,95 @@ mod tests {
         assert_eq!(
             model.prediction_trust_in_context_for("deploy", &context, 4, 1),
             RelationalPredictionTrust::Reliable
+        );
+    }
+
+    #[test]
+    fn prediction_context_applicability_never_transfers_across_changed_or_renamed_contexts() {
+        let mut source = RelationalState::new();
+        source
+            .observe(observation("api-a", "uses", "db-a", RelationTruth::Holds))
+            .unwrap();
+        let evaluation = RelationalPredictionEvaluation {
+            predicted: Some(RelationalPredictedOutcome::Succeeded),
+            observed: RelationalAttemptOutcome::Succeeded,
+            verdict: Some(RelationalPredictionVerdict::Correct),
+            context: Some(source.clone()),
+        };
+        assert_eq!(
+            assess_relational_prediction_context_applicability(&evaluation, &source, 7),
+            RelationalPredictionContextApplicability::SameExactContext
+        );
+
+        let mut renamed = RelationalState::new();
+        renamed
+            .observe(observation("api-b", "uses", "db-b", RelationTruth::Holds))
+            .unwrap();
+        let RelationalPredictionContextApplicability::EquivalentStructureReferenceOnly {
+            entity_mapping,
+        } = assess_relational_prediction_context_applicability(&evaluation, &renamed, 7)
+        else {
+            panic!("renamed context must remain reference-only");
+        };
+        assert_eq!(entity_mapping[&entity("api-a")], entity("api-b"));
+
+        let mut changed = RelationalState::new();
+        changed
+            .observe(observation(
+                "api-a",
+                "uses",
+                "db-a",
+                RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
+        let RelationalPredictionContextApplicability::ChangedRequiresRevalidation {
+            difference,
+        } = assess_relational_prediction_context_applicability(&evaluation, &changed, 7)
+        else {
+            panic!("changed context must require revalidation");
+        };
+        assert_eq!(difference.changes.len(), 1);
+    }
+
+    #[test]
+    fn prediction_context_applicability_abstains_for_unknown_ambiguous_and_unbounded_contexts() {
+        let mut source = RelationalState::new();
+        source
+            .observe(observation("root", "connected", "left", RelationTruth::Holds))
+            .unwrap();
+        source
+            .observe(observation("root", "connected", "right", RelationTruth::Holds))
+            .unwrap();
+        let evaluation = RelationalPredictionEvaluation {
+            predicted: Some(RelationalPredictedOutcome::Succeeded),
+            observed: RelationalAttemptOutcome::Succeeded,
+            verdict: Some(RelationalPredictionVerdict::Correct),
+            context: Some(source.clone()),
+        };
+
+        let mut renamed_symmetric = RelationalState::new();
+        renamed_symmetric
+            .observe(observation("origin", "connected", "first", RelationTruth::Holds))
+            .unwrap();
+        renamed_symmetric
+            .observe(observation("origin", "connected", "second", RelationTruth::Holds))
+            .unwrap();
+        assert_eq!(
+            assess_relational_prediction_context_applicability(&evaluation, &renamed_symmetric, 7),
+            RelationalPredictionContextApplicability::Ambiguous
+        );
+        assert_eq!(
+            assess_relational_prediction_context_applicability(&evaluation, &source, 1),
+            RelationalPredictionContextApplicability::BudgetExceeded
+        );
+
+        let context_free = RelationalPredictionEvaluation {
+            context: None,
+            ..evaluation
+        };
+        assert_eq!(
+            assess_relational_prediction_context_applicability(&context_free, &source, 7),
+            RelationalPredictionContextApplicability::NoSourceContext
         );
     }
 

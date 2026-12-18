@@ -2608,7 +2608,8 @@ pub struct EntityAttributePredictionPerformance {
 pub struct RelationalTransitionModel {
     attempts: BTreeMap<String, Vec<RelationalAttempt>>,
     prediction_evaluations: BTreeMap<String, Vec<RelationalPredictionEvaluation>>,
-    dependency_conditioned_prediction_evaluations: BTreeMap<String, Vec<DependencyConditionedPredictionEvaluation>>,
+    dependency_conditioned_prediction_evaluations:
+        BTreeMap<String, Vec<DependencyConditionedPredictionEvaluation>>,
     prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
     prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
@@ -9119,14 +9120,17 @@ mod tests {
     fn dependency_conditioned_prediction_outcomes_are_recorded_separately() {
         let source = {
             let mut state = RelationalState::new();
-            state.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+            state
+                .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+                .unwrap();
             state
         };
         let pattern = RelationalPattern::new([PatternRelation::new(
             PatternTerm::variable("service").unwrap(),
             relation("uses"),
             PatternTerm::variable("database").unwrap(),
-        )]).unwrap();
+        )])
+        .unwrap();
         let dependency = PredictionDependency::Relation {
             relation: pattern.relations[0].clone(),
             expected: RelationTruth::Holds,
@@ -9144,45 +9148,76 @@ mod tests {
             decisive_attempts: 4,
         };
         let mut applicable_target = RelationalState::new();
-        applicable_target.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+        applicable_target
+            .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+            .unwrap();
         let applicable = assess_dependency_conditioned_prediction(
-            &assessment, &source, &applicable_target, &EntityAttributeState::new(),
+            &assessment,
+            &source,
+            &applicable_target,
+            &EntityAttributeState::new(),
             std::slice::from_ref(&dependency),
         );
         let mut violated_target = RelationalState::new();
-        violated_target.observe(observation("svc", "uses", "db", RelationTruth::DoesNotHold)).unwrap();
+        violated_target
+            .observe(observation("svc", "uses", "db", RelationTruth::DoesNotHold))
+            .unwrap();
         let not_applicable = assess_dependency_conditioned_prediction(
-            &assessment, &source, &violated_target, &EntityAttributeState::new(),
+            &assessment,
+            &source,
+            &violated_target,
+            &EntityAttributeState::new(),
             std::slice::from_ref(&dependency),
         );
         let unknown = assess_dependency_conditioned_prediction(
-            &assessment, &source, &RelationalState::new(), &EntityAttributeState::new(),
+            &assessment,
+            &source,
+            &RelationalState::new(),
+            &EntityAttributeState::new(),
             std::slice::from_ref(&dependency),
         );
 
         let mut model = RelationalTransitionModel::new();
         assert_eq!(
-            model.record_dependency_conditioned_prediction_evaluation(
-                "deploy", applicable, RelationalAttemptOutcome::Succeeded, &applicable_target
-            ).unwrap(),
+            model
+                .record_dependency_conditioned_prediction_evaluation(
+                    "deploy",
+                    applicable,
+                    RelationalAttemptOutcome::Succeeded,
+                    &applicable_target
+                )
+                .unwrap(),
             Some(RelationalPredictionVerdict::Correct)
         );
         assert_eq!(
-            model.record_dependency_conditioned_prediction_evaluation(
-                "deploy", not_applicable, RelationalAttemptOutcome::Failed, &violated_target
-            ).unwrap(),
+            model
+                .record_dependency_conditioned_prediction_evaluation(
+                    "deploy",
+                    not_applicable,
+                    RelationalAttemptOutcome::Failed,
+                    &violated_target
+                )
+                .unwrap(),
             None
         );
         assert_eq!(
-            model.record_dependency_conditioned_prediction_evaluation(
-                "deploy", unknown, RelationalAttemptOutcome::Succeeded, &RelationalState::new()
-            ).unwrap(),
+            model
+                .record_dependency_conditioned_prediction_evaluation(
+                    "deploy",
+                    unknown,
+                    RelationalAttemptOutcome::Succeeded,
+                    &RelationalState::new()
+                )
+                .unwrap(),
             None
         );
 
         let evaluations = model.dependency_conditioned_prediction_evaluations_for("deploy");
         assert_eq!(evaluations.len(), 3);
-        assert_eq!(evaluations[0].verdict, Some(RelationalPredictionVerdict::Correct));
+        assert_eq!(
+            evaluations[0].verdict,
+            Some(RelationalPredictionVerdict::Correct)
+        );
         assert!(matches!(
             evaluations[1].assessment,
             DependencyConditionedPredictionAssessment::NotApplicable { .. }
@@ -9191,44 +9226,65 @@ mod tests {
             evaluations[2].assessment,
             DependencyConditionedPredictionAssessment::Unknown { .. }
         ));
-        assert_eq!(model.prediction_performance_for("deploy"), RelationalPredictionPerformance::default());
+        assert_eq!(
+            model.prediction_performance_for("deploy"),
+            RelationalPredictionPerformance::default()
+        );
     }
 
     #[test]
     fn dependency_conditioned_prediction_records_incorrect_outcomes_only_when_applicable() {
         let source = {
             let mut state = RelationalState::new();
-            state.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+            state
+                .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+                .unwrap();
             state
         };
         let pattern = RelationalPattern::new([PatternRelation::new(
             PatternTerm::variable("service").unwrap(),
             relation("uses"),
             PatternTerm::variable("database").unwrap(),
-        )]).unwrap();
+        )])
+        .unwrap();
         let assessment = RelationalOutcomeAssessment {
             status: RelationalPredictionStatus::Predicted,
             prediction: Some(RelationalPredictedOutcome::Succeeded),
             matching_patterns: vec![RelationalPatternEvidence {
-                pattern: pattern.clone(), attempts: 3, succeeded: 3, failed: 0, inconclusive: 0,
+                pattern: pattern.clone(),
+                attempts: 3,
+                succeeded: 3,
+                failed: 0,
+                inconclusive: 0,
             }],
             decisive_attempts: 3,
         };
         let dependency = PredictionDependency::Relation {
-            relation: pattern.relations[0].clone(), expected: RelationTruth::Holds,
+            relation: pattern.relations[0].clone(),
+            expected: RelationTruth::Holds,
         };
         let mut target = RelationalState::new();
-        target.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+        target
+            .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+            .unwrap();
         let conditioned = assess_dependency_conditioned_prediction(
-            &assessment, &source, &target, &EntityAttributeState::new(), &[dependency],
+            &assessment,
+            &source,
+            &target,
+            &EntityAttributeState::new(),
+            &[dependency],
         );
         let mut model = RelationalTransitionModel::new();
         assert_eq!(
-            model.record_dependency_conditioned_prediction_evaluation(
-                "deploy", conditioned, RelationalAttemptOutcome::Failed, &target
-            ).unwrap(),
+            model
+                .record_dependency_conditioned_prediction_evaluation(
+                    "deploy",
+                    conditioned,
+                    RelationalAttemptOutcome::Failed,
+                    &target
+                )
+                .unwrap(),
             Some(RelationalPredictionVerdict::Incorrect)
         );
     }
-
 }

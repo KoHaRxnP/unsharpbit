@@ -456,3 +456,22 @@ trust. It is still descriptive evidence. In particular, a sequence of
 condition changes does not establish that the action or any intervening event
 caused them. Snapshot completeness and provenance remain the responsibility
 of the caller.
+
+
+## Dependency post-state and executor-outcome summary
+
+`dependency_condition_post_outcome_summary` provides a read-only view joining
+one dependency-conditioned evaluation's executor-supplied outcome and frozen
+prediction verdict with that evaluation's append-only post-state summary. It
+returns no result for an unknown evaluation index. The post-state summary
+retains exact clause identity, Unknown observations, ordered status sequences,
+and adjacent transition counts.
+
+The executor outcome/verdict and later dependency observations remain
+independent evidence fields. For example, a Correct prediction verdict can
+coexist with a dependency that is explicitly violated in a later snapshot;
+the later observation does not retroactively revise the verdict. Likewise,
+a Failed executor outcome does not imply that a dependency change caused the
+failure. This API is a convenience for inspection and reporting only: it
+does not calculate causal relationships, probabilities, or new trust scores,
+and it does not alter the underlying evaluation or history records.

@@ -403,7 +403,8 @@ violated, or unknown, together with the actual post-action observation (when
 present). This also works for clauses that were missing or violated in the
 original applicability assessment, without changing that original assessment.
 
-The comparison is descriptive only. A condition becoming false after an
+The comparison is a read-only report and does not write back into the
+original evaluation record. A condition becoming false after an
 action does not establish that the action caused the change; a missing
 observation does not mean the condition became false. Most importantly, this
 post-action comparison never revises the pre-execution applicability decision

@@ -4902,7 +4902,8 @@ impl RelationalTransitionModel {
                 }
             }
 
-            let summary = self.dependency_condition_post_history_summary(action_name, evaluation_index);
+            let summary =
+                self.dependency_condition_post_history_summary(action_name, evaluation_index);
             if summary.snapshot_count == 0 {
                 evidence.evaluations_without_post_state += 1;
             }
@@ -9805,30 +9806,41 @@ mod tests {
             expected: RelationTruth::Holds,
         };
         let mut model = RelationalTransitionModel::new();
-        model.record_dependency_conditioned_prediction_evaluation(
-            "deploy",
-            DependencyConditionedPredictionAssessment::Applicable {
-                predicted_outcome: RelationalPredictedOutcome::Succeeded,
-                dependencies: vec![dependency],
-            },
-            RelationalAttemptOutcome::Failed,
-            &RelationalState::new(),
-        ).unwrap();
-        model.record_dependency_conditioned_prediction_evaluation(
-            "deploy",
-            DependencyConditionedPredictionAssessment::Unknown {
-                satisfied: Vec::new(),
-                missing: Vec::new(),
-                violated: Vec::new(),
-            },
-            RelationalAttemptOutcome::Succeeded,
-            &RelationalState::new(),
-        ).unwrap();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                DependencyConditionedPredictionAssessment::Applicable {
+                    predicted_outcome: RelationalPredictedOutcome::Succeeded,
+                    dependencies: vec![dependency],
+                },
+                RelationalAttemptOutcome::Failed,
+                &RelationalState::new(),
+            )
+            .unwrap();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                DependencyConditionedPredictionAssessment::Unknown {
+                    satisfied: Vec::new(),
+                    missing: Vec::new(),
+                    violated: Vec::new(),
+                },
+                RelationalAttemptOutcome::Succeeded,
+                &RelationalState::new(),
+            )
+            .unwrap();
         let mut after = RelationalState::new();
-        after.observe(observation("svc", "uses", "db", RelationTruth::DoesNotHold)).unwrap();
-        model.record_dependency_condition_post_observation(
-            "deploy", 0, after, EntityAttributeState::new()
-        ).unwrap();
+        after
+            .observe(observation("svc", "uses", "db", RelationTruth::DoesNotHold))
+            .unwrap();
+        model
+            .record_dependency_condition_post_observation(
+                "deploy",
+                0,
+                after,
+                EntityAttributeState::new(),
+            )
+            .unwrap();
 
         let evidence = model.dependency_condition_action_evidence("deploy");
         assert_eq!(evidence.evaluations, 2);

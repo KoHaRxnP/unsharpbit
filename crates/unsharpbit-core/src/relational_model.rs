@@ -1448,6 +1448,7 @@ pub struct DependencyConditionPostTransitions {
 pub struct DependencyConditionPostClauseSummary {
     pub dependency: ResolvedPredictionDependency,
     pub counts: DependencyConditionPostCounts,
+    pub transitions: DependencyConditionPostTransitions,
     pub statuses: Vec<DependencyConditionPostStatus>,
 }
 
@@ -1457,6 +1458,16 @@ pub struct DependencyConditionPostHistorySummary {
     pub evaluation_index: usize,
     pub snapshot_count: usize,
     pub clauses: Vec<DependencyConditionPostClauseSummary>,
+}
+
+/// One read-only view joining an executor-supplied outcome with its separately
+/// recorded post-state history. This is temporal association, not causation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyConditionPostOutcomeSummary {
+    pub evaluation_index: usize,
+    pub observed: RelationalAttemptOutcome,
+    pub verdict: Option<RelationalPredictionVerdict>,
+    pub post_state: DependencyConditionPostHistorySummary,
 }
 
 /// Compare each clause from a frozen pre-execution assessment with a later
@@ -4734,6 +4745,7 @@ impl RelationalTransitionModel {
                         summary.clauses.push(DependencyConditionPostClauseSummary {
                             dependency: clause.dependency.clone(),
                             counts: DependencyConditionPostCounts::default(),
+                            transitions: DependencyConditionPostTransitions::default(),
                             statuses: Vec::new(),
                         });
                         summary.clauses.len() - 1
@@ -4791,6 +4803,27 @@ impl RelationalTransitionModel {
             }
         }
         summary
+    }
+
+    /// Join one evaluation's recorded executor outcome/verdict with its
+    /// append-only post-state summary. The two evidence streams remain distinct.
+    pub fn dependency_condition_post_outcome_summary(
+        &self,
+        action_name: &str,
+        evaluation_index: usize,
+    ) -> Option<DependencyConditionPostOutcomeSummary> {
+        let evaluation = self
+            .dependency_conditioned_prediction_evaluations_for(action_name)
+            .get(evaluation_index)?;
+        Some(DependencyConditionPostOutcomeSummary {
+            evaluation_index,
+            observed: evaluation.observed,
+            verdict: evaluation.verdict,
+            post_state: self.dependency_condition_post_history_summary(
+                action_name,
+                evaluation_index,
+            ),
+        })
     }
 
     /// Retrieve dependency-conditioned evaluations separately from ordinary

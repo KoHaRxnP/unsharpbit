@@ -1470,6 +1470,25 @@ pub struct DependencyConditionPostOutcomeSummary {
     pub post_state: DependencyConditionPostHistorySummary,
 }
 
+/// Read-only action-level evidence summary for dependency-conditioned evaluations.
+/// Outcome counts include only evaluations whose dependencies were Applicable.
+/// Post-state counts are separate clause observations and are not causal evidence.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DependencyConditionActionEvidence {
+    pub evaluations: usize,
+    pub applicable: usize,
+    pub not_applicable: usize,
+    pub unknown: usize,
+    pub unusable_or_ambiguous: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub inconclusive: usize,
+    pub preserved_post_conditions: usize,
+    pub violated_post_conditions: usize,
+    pub unknown_post_conditions: usize,
+    pub evaluations_without_post_state: usize,
+}
+
 /// Compare each clause from a frozen pre-execution assessment with a later
 /// relational/attribute snapshot. Missing post-action evidence remains Unknown.
 pub fn assess_dependency_conditions_after_execution(
@@ -4843,6 +4862,57 @@ impl RelationalTransitionModel {
                 },
             )
             .collect()
+    }
+
+    /// Aggregate dependency-conditioned evidence for one action without changing
+    /// action eligibility, prediction trust, or planner behavior.
+    ///
+    /// Executor outcomes are counted only for Applicable assessments. Later
+    /// dependency observations are counted independently across recorded clauses.
+    /// This is an advisory evidence report, not a risk score or causal explanation.
+    pub fn dependency_condition_action_evidence(
+        &self,
+        action_name: &str,
+    ) -> DependencyConditionActionEvidence {
+        let evaluations = self.dependency_conditioned_prediction_evaluations_for(action_name);
+        let mut evidence = DependencyConditionActionEvidence {
+            evaluations: evaluations.len(),
+            ..DependencyConditionActionEvidence::default()
+        };
+
+        for (evaluation_index, evaluation) in evaluations.iter().enumerate() {
+            match &evaluation.assessment {
+                DependencyConditionedPredictionAssessment::Applicable { .. } => {
+                    evidence.applicable += 1;
+                    match evaluation.observed {
+                        RelationalAttemptOutcome::Succeeded => evidence.succeeded += 1,
+                        RelationalAttemptOutcome::Failed => evidence.failed += 1,
+                        RelationalAttemptOutcome::Inconclusive => evidence.inconclusive += 1,
+                    }
+                }
+                DependencyConditionedPredictionAssessment::NotApplicable { .. } => {
+                    evidence.not_applicable += 1;
+                }
+                DependencyConditionedPredictionAssessment::Unknown { .. } => {
+                    evidence.unknown += 1;
+                }
+                DependencyConditionedPredictionAssessment::NoUsableDependencyPattern
+                | DependencyConditionedPredictionAssessment::AmbiguousSourceBinding => {
+                    evidence.unusable_or_ambiguous += 1;
+                }
+            }
+
+            let summary = self.dependency_condition_post_history_summary(action_name, evaluation_index);
+            if summary.snapshot_count == 0 {
+                evidence.evaluations_without_post_state += 1;
+            }
+            for clause in summary.clauses {
+                evidence.preserved_post_conditions += clause.counts.preserved;
+                evidence.violated_post_conditions += clause.counts.explicitly_violated;
+                evidence.unknown_post_conditions += clause.counts.unknown;
+            }
+        }
+        evidence
     }
 
     /// Retrieve dependency-conditioned evaluations separately from ordinary
@@ -9728,6 +9798,48 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn dependency_condition_action_evidence_keeps_outcomes_and_post_states_separate() {
+        let dependency = ResolvedPredictionDependency::Relation {
+            fact: fact("svc", "uses", "db"),
+            expected: RelationTruth::Holds,
+        };
+        let mut model = RelationalTransitionModel::new();
+        model.record_dependency_conditioned_prediction_evaluation(
+            "deploy",
+            DependencyConditionedPredictionAssessment::Applicable {
+                predicted_outcome: RelationalPredictedOutcome::Succeeded,
+                dependencies: vec![dependency],
+            },
+            RelationalAttemptOutcome::Failed,
+            &RelationalState::new(),
+        ).unwrap();
+        model.record_dependency_conditioned_prediction_evaluation(
+            "deploy",
+            DependencyConditionedPredictionAssessment::Unknown {
+                satisfied: Vec::new(),
+                missing: Vec::new(),
+                violated: Vec::new(),
+            },
+            RelationalAttemptOutcome::Succeeded,
+            &RelationalState::new(),
+        ).unwrap();
+        let mut after = RelationalState::new();
+        after.observe(observation("svc", "uses", "db", RelationTruth::DoesNotHold)).unwrap();
+        model.record_dependency_condition_post_observation(
+            "deploy", 0, after, EntityAttributeState::new()
+        ).unwrap();
+
+        let evidence = model.dependency_condition_action_evidence("deploy");
+        assert_eq!(evidence.evaluations, 2);
+        assert_eq!(evidence.applicable, 1);
+        assert_eq!(evidence.unknown, 1);
+        assert_eq!(evidence.failed, 1);
+        assert_eq!(evidence.succeeded, 0);
+        assert_eq!(evidence.violated_post_conditions, 1);
+        assert_eq!(evidence.evaluations_without_post_state, 1);
+    }
+
     fn dependency_condition_post_history_rejects_unknown_evaluation_index() {
         let mut model = RelationalTransitionModel::new();
         assert_eq!(

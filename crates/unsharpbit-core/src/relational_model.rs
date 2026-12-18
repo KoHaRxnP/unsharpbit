@@ -9615,6 +9615,61 @@ mod tests {
     }
 
     #[test]
+    fn dependency_condition_post_outcome_summary_keeps_executor_and_snapshot_evidence_separate() {
+        let fact = fact("svc", "uses", "db");
+        let mut model = RelationalTransitionModel::new();
+        assert_eq!(
+            model
+                .record_dependency_conditioned_prediction_evaluation(
+                    "deploy",
+                    DependencyConditionedPredictionAssessment::Applicable {
+                        predicted_outcome: RelationalPredictedOutcome::Succeeded,
+                        dependencies: vec![ResolvedPredictionDependency::Relation {
+                            fact: fact.clone(),
+                            expected: RelationTruth::Holds,
+                        }],
+                    },
+                    RelationalAttemptOutcome::Failed,
+                    &RelationalState::new(),
+                )
+                .unwrap(),
+            Some(RelationalPredictionVerdict::Incorrect)
+        );
+
+        let mut after = RelationalState::new();
+        after
+            .observe(RelationObservation {
+                fact,
+                truth: RelationTruth::DoesNotHold,
+            })
+            .unwrap();
+        model
+            .record_dependency_condition_post_observation(
+                "deploy",
+                0,
+                after,
+                EntityAttributeState::new(),
+            )
+            .unwrap();
+
+        let summary = model
+            .dependency_condition_post_outcome_summary("deploy", 0)
+            .unwrap();
+        assert_eq!(summary.evaluation_index, 0);
+        assert_eq!(summary.observed, RelationalAttemptOutcome::Failed);
+        assert_eq!(summary.verdict, Some(RelationalPredictionVerdict::Incorrect));
+        assert_eq!(summary.post_state.snapshot_count, 1);
+        assert_eq!(summary.post_state.clauses.len(), 1);
+        assert_eq!(
+            summary.post_state.clauses[0].statuses,
+            vec![DependencyConditionPostStatus::ExplicitlyViolated]
+        );
+        assert!(model
+            .dependency_condition_post_outcome_summary("deploy", 1)
+            .is_none());
+    }
+
+    #[test]
     fn dependency_condition_post_history_rejects_unknown_evaluation_index() {
         let mut model = RelationalTransitionModel::new();
         assert_eq!(

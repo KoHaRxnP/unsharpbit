@@ -3702,6 +3702,36 @@ impl RelationalTransitionModel {
         candidates
     }
 
+    /// Explicitly accept a currently discoverable candidate into the
+    /// prospective-validation pipeline. The candidate is re-derived from
+    /// retained history before acceptance, so caller-edited evidence or stale
+    /// candidates are rejected. Acceptance starts fresh validation counters;
+    /// historical observations are not replayed as prospective validation.
+    pub fn accept_discovered_attribute_change_hypothesis(
+        &mut self,
+        candidate: &DiscoveredAttributeChangeHypothesis,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Result<bool, RelationalModelError> {
+        if candidate.evidence.observed == 0 {
+            return Ok(false);
+        }
+        let current = self.discover_attribute_change_hypotheses(
+            &candidate.action_name,
+            candidate.evidence.observed,
+            max_entities,
+            max_relations,
+        );
+        if !current.contains(candidate) {
+            return Ok(false);
+        }
+        self.retain_attribute_change_pattern_hypothesis(
+            candidate.action_name.clone(),
+            candidate.context_pattern.clone(),
+            candidate.change_pattern.clone(),
+        )
+    }
+
     /// Query prior outcome experience for a new state before executing an action.
     pub fn assess_outcome(
         &self,
@@ -7330,6 +7360,69 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    #[test]
+    fn discovered_attribute_hypothesis_requires_explicit_acceptance_and_starts_fresh_validation() {
+        let mut model = RelationalTransitionModel::new();
+        let relation = observation("api", "uses", "db", RelationTruth::Holds);
+        for _ in 0..2 {
+            let mut before_relational = RelationalState::new();
+            before_relational.observe(relation.clone()).unwrap();
+            let after_relational = before_relational.clone();
+            let mut before_attributes = EntityAttributeState::new();
+            before_attributes
+                .observe_attribute(EntityAttributeObservation {
+                    entity: entity("api"),
+                    attribute: AttributeType::new("replicas").unwrap(),
+                    value: AttributeValue::Integer(2),
+                })
+                .unwrap();
+            let mut after_attributes = EntityAttributeState::new();
+            after_attributes
+                .observe_attribute(EntityAttributeObservation {
+                    entity: entity("api"),
+                    attribute: AttributeType::new("replicas").unwrap(),
+                    value: AttributeValue::Integer(3),
+                })
+                .unwrap();
+            model
+                .record_attempt(
+                    "scale",
+                    before_relational,
+                    after_relational,
+                    RelationalAttemptOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record_attribute_attempt(
+                    "scale",
+                    before_attributes,
+                    after_attributes,
+                    RelationalAttemptOutcome::Succeeded,
+                )
+                .unwrap();
+        }
+
+        let candidate = model
+            .discover_attribute_change_hypotheses("scale", 2, 7, 16)
+            .into_iter()
+            .next()
+            .unwrap();
+        assert!(model.attribute_pattern_validations_for("scale").is_empty());
+        assert!(model
+            .accept_discovered_attribute_change_hypothesis(&candidate, 7, 16)
+            .unwrap());
+        let validations = model.attribute_pattern_validations_for("scale");
+        assert_eq!(validations.len(), 1);
+        assert_eq!(validations[0].validation_attempts, 0);
+
+        let mut edited = candidate.clone();
+        edited.evidence.observed = 1;
+        assert!(!model
+            .accept_discovered_attribute_change_hypothesis(&edited, 7, 16)
+            .unwrap());
+        assert_eq!(model.attribute_pattern_validations_for("scale").len(), 1);
     }
 
     #[test]

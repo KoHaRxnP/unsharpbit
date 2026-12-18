@@ -194,6 +194,14 @@ be paired one-to-one; if relational and attribute attempt counts differ, the
 discovery operation abstains. Ambiguous context embeddings and non-injective
 entity bindings are excluded.
 
+`accept_discovered_attribute_change_hypothesis` is the explicit transition
+from discovery to prospective validation. It re-derives candidates from the
+current retained histories and requires an exact match, rejecting stale or
+caller-modified candidate evidence. On acceptance it delegates to the existing
+hypothesis-retention API, which initializes validation counters at zero.
+Historical attempts are not replayed as validation, and acceptance alone does
+not make the hypothesis predictive or affect planning.
+
 Repeated temporal association is not evidence of causality. In particular,
 the recorded action outcome is reported separately from whether the attribute
 change was observed; neither establishes that the action caused the change.

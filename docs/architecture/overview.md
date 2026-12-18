@@ -411,3 +411,28 @@ post-action comparison never revises the pre-execution applicability decision
 or the prediction's already-recorded correctness verdict. The two temporal
 questions remain separate: whether the prediction's conditions held before
 execution, and what was observed about those conditions afterward.
+
+
+## Append-only dependency post-state history
+
+`record_dependency_condition_post_observation` appends a later relational and
+typed-attribute snapshot for an existing dependency-conditioned prediction
+evaluation. Each record stores the zero-based evaluation index, the complete
+caller-supplied partial snapshots, and the per-clause comparison generated from
+the original frozen assessment. The model rejects an index that does not
+identify an existing evaluation.
+
+Multiple observations may be appended for the same evaluation. They remain
+separate and ordered by recording time; a later observation never overwrites
+an earlier one. This supports longitudinal inspection of whether a declared
+condition remains observed, becomes explicitly violated, or becomes unknown
+across successive snapshots. The stored sequence is append order, not a
+trusted wall-clock or globally synchronized timeline.
+
+This history is isolated from prediction scoring: recording a post-state
+snapshot never changes the original applicability assessment, executor
+outcome, correctness verdict, ordinary prediction performance, or planner
+trust. It is still descriptive evidence. In particular, a sequence of
+condition changes does not establish that the action or any intervening event
+caused them. Snapshot completeness and provenance remain the responsibility
+of the caller.

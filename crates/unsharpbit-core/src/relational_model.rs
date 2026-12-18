@@ -8932,19 +8932,22 @@ mod tests {
         assert!(model.attribute_refinement_validations("start").is_empty());
         let _ = target;
     }
- 
+
     #[test]
     fn dependency_conditioned_prediction_separates_applicability_from_outcome() {
         let source = {
             let mut state = RelationalState::new();
-            state.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+            state
+                .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+                .unwrap();
             state
         };
         let pattern = RelationalPattern::new([PatternRelation::new(
             PatternTerm::variable("service").unwrap(),
             relation("uses"),
             PatternTerm::variable("database").unwrap(),
-        )]).unwrap();
+        )])
+        .unwrap();
         let assessment = RelationalOutcomeAssessment {
             status: RelationalPredictionStatus::Predicted,
             prediction: Some(RelationalPredictedOutcome::Succeeded),
@@ -8964,10 +8967,16 @@ mod tests {
         let empty_attributes = EntityAttributeState::new();
 
         let mut satisfied = RelationalState::new();
-        satisfied.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+        satisfied
+            .observe(observation("svc", "uses", "db", RelationTruth::Holds))
+            .unwrap();
         assert!(matches!(
             assess_dependency_conditioned_prediction(
-                &assessment, &source, &satisfied, &empty_attributes, std::slice::from_ref(&dependency)
+                &assessment,
+                &source,
+                &satisfied,
+                &empty_attributes,
+                std::slice::from_ref(&dependency)
             ),
             DependencyConditionedPredictionAssessment::Applicable {
                 predicted_outcome: RelationalPredictedOutcome::Succeeded,
@@ -8976,10 +8985,16 @@ mod tests {
         ));
 
         let mut violated = RelationalState::new();
-        violated.observe(observation("svc", "uses", "db", RelationTruth::DoesNotHold)).unwrap();
+        violated
+            .observe(observation("svc", "uses", "db", RelationTruth::DoesNotHold))
+            .unwrap();
         assert!(matches!(
             assess_dependency_conditioned_prediction(
-                &assessment, &source, &violated, &empty_attributes, std::slice::from_ref(&dependency)
+                &assessment,
+                &source,
+                &violated,
+                &empty_attributes,
+                std::slice::from_ref(&dependency)
             ),
             DependencyConditionedPredictionAssessment::NotApplicable { .. }
         ));
@@ -8987,7 +9002,11 @@ mod tests {
         let unknown = RelationalState::new();
         assert!(matches!(
             assess_dependency_conditioned_prediction(
-                &assessment, &source, &unknown, &empty_attributes, std::slice::from_ref(&dependency)
+                &assessment,
+                &source,
+                &unknown,
+                &empty_attributes,
+                std::slice::from_ref(&dependency)
             ),
             DependencyConditionedPredictionAssessment::Unknown { .. }
         ));
@@ -8996,7 +9015,11 @@ mod tests {
         second_assessment.prediction = Some(RelationalPredictedOutcome::Failed);
         assert!(matches!(
             assess_dependency_conditioned_prediction(
-                &second_assessment, &source, &satisfied, &empty_attributes, &[dependency]
+                &second_assessment,
+                &source,
+                &satisfied,
+                &empty_attributes,
+                &[dependency]
             ),
             DependencyConditionedPredictionAssessment::Applicable {
                 predicted_outcome: RelationalPredictedOutcome::Failed,
@@ -9024,5 +9047,4 @@ mod tests {
             DependencyConditionedPredictionAssessment::NoUsableDependencyPattern
         );
     }
-
 }

@@ -1517,6 +1517,28 @@ pub struct DependencyConditionPostHistoryRecord {
     pub clauses: Vec<DependencyConditionPostEvaluation>,
 }
 
+/// Classification of a fresh observation against a frozen Unknown assessment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DependencyConditionReassessmentStatus {
+    NoConditions,
+    AllSatisfied,
+    StillUnknown,
+    ExplicitContradiction,
+    Mixed,
+}
+
+/// Append-only reassessment of one earlier dependency applicability judgment.
+/// The original evaluation remains unchanged; this record contains only the
+/// newly supplied snapshot and its clause-by-clause comparison.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyConditionReassessmentRecord {
+    pub evaluation_index: usize,
+    pub observed_relational: RelationalState,
+    pub observed_attributes: EntityAttributeState,
+    pub clauses: Vec<DependencyConditionPostEvaluation>,
+    pub status: DependencyConditionReassessmentStatus,
+}
+
 /// Aggregate counts for one exact dependency clause across recorded post-state snapshots.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DependencyConditionPostCounts {
@@ -1793,6 +1815,7 @@ pub enum RelationalModelError {
     ConflictingAttributeObservation,
     NonMonotonicSnapshotSequence,
     InvalidDependencyConditionedEvaluationIndex,
+    DependencyReassessmentRequiresUnknownAssessment,
 }
 
 /// An attribute change explicitly visible across two partial snapshots.
@@ -2914,6 +2937,7 @@ pub struct RelationalTransitionModel {
     dependency_conditioned_prediction_evaluations:
         BTreeMap<String, Vec<DependencyConditionedPredictionEvaluation>>,
     dependency_condition_post_history: BTreeMap<String, Vec<DependencyConditionPostHistoryRecord>>,
+    dependency_condition_reassessments: BTreeMap<String, Vec<DependencyConditionReassessmentRecord>>,
     prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
     prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
@@ -4854,6 +4878,85 @@ impl RelationalTransitionModel {
                 clauses,
             });
         Ok(())
+    }
+
+    /// Append a fresh observation-based reassessment of a prior Unknown judgment.
+    ///
+    /// The source evaluation must be Unknown. Every original clause is checked
+    /// against the supplied fresh partial snapshots; omitted values remain
+    /// Unknown. The source evaluation is never rewritten.
+    pub fn record_dependency_condition_reassessment(
+        &mut self,
+        action_name: &str,
+        evaluation_index: usize,
+        observed_relational: RelationalState,
+        observed_attributes: EntityAttributeState,
+    ) -> Result<DependencyConditionReassessmentStatus, RelationalModelError> {
+        if action_name.trim().is_empty() {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        let evaluation = self
+            .dependency_conditioned_prediction_evaluations_for(action_name)
+            .get(evaluation_index)
+            .ok_or(RelationalModelError::InvalidDependencyConditionedEvaluationIndex)?;
+        if !matches!(
+            evaluation.assessment,
+            DependencyConditionedPredictionAssessment::Unknown { .. }
+        ) {
+            return Err(RelationalModelError::DependencyReassessmentRequiresUnknownAssessment);
+        }
+        let clauses = assess_dependency_conditions_after_execution(
+            evaluation,
+            &observed_relational,
+            &observed_attributes,
+        );
+        let preserved = clauses
+            .iter()
+            .filter(|clause| clause.status == DependencyConditionPostStatus::Preserved)
+            .count();
+        let violated = clauses
+            .iter()
+            .filter(|clause| clause.status == DependencyConditionPostStatus::ExplicitlyViolated)
+            .count();
+        let unknown = clauses
+            .iter()
+            .filter(|clause| clause.status == DependencyConditionPostStatus::Unknown)
+            .count();
+        let status = if clauses.is_empty() {
+            DependencyConditionReassessmentStatus::NoConditions
+        } else if violated > 0 && unknown > 0 {
+            DependencyConditionReassessmentStatus::Mixed
+        } else if violated > 0 {
+            DependencyConditionReassessmentStatus::ExplicitContradiction
+        } else if unknown > 0 {
+            DependencyConditionReassessmentStatus::StillUnknown
+        } else if preserved == clauses.len() {
+            DependencyConditionReassessmentStatus::AllSatisfied
+        } else {
+            DependencyConditionReassessmentStatus::StillUnknown
+        };
+        self.dependency_condition_reassessments
+            .entry(action_name.to_owned())
+            .or_default()
+            .push(DependencyConditionReassessmentRecord {
+                evaluation_index,
+                observed_relational,
+                observed_attributes,
+                clauses,
+                status,
+            });
+        Ok(status)
+    }
+
+    /// Return fresh reassessments in append order without modifying original judgments.
+    pub fn dependency_condition_reassessments_for(
+        &self,
+        action_name: &str,
+    ) -> &[DependencyConditionReassessmentRecord] {
+        self.dependency_condition_reassessments
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     /// Return append-only post-execution observations in recording order.
@@ -10308,6 +10411,150 @@ mod tests {
                 )
                 .status,
             DependencyConditionUncertaintyStatus::InvalidPolicy
+        );
+    }
+
+    #[test]
+    fn dependency_reassessment_appends_fresh_observations_without_rewriting_unknown() {
+        let missing_relation = ResolvedPredictionDependency::Relation {
+            fact: RelationalFact::new(entity("api"), relation("connects"), entity("db")),
+            expected: RelationTruth::Holds,
+        };
+        let missing_attribute = ResolvedPredictionDependency::Attribute {
+            entity: entity("api"),
+            attribute: AttributeType::new("status").unwrap(),
+            expected: AttributeValue::text("ready"),
+        };
+        let original = DependencyConditionedPredictionAssessment::Unknown {
+            satisfied: Vec::new(),
+            missing: vec![missing_relation.clone(), missing_attribute.clone()],
+            violated: Vec::new(),
+        };
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                original.clone(),
+                RelationalAttemptOutcome::Inconclusive,
+                &RelationalState::new(),
+            )
+            .unwrap();
+
+        let mut first_relational = RelationalState::new();
+        first_relational
+            .observe(RelationObservation {
+                fact: match &missing_relation {
+                    ResolvedPredictionDependency::Relation { fact, .. } => fact.clone(),
+                    _ => unreachable!(),
+                },
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
+        assert_eq!(
+            model
+                .record_dependency_condition_reassessment(
+                    "deploy",
+                    0,
+                    first_relational,
+                    EntityAttributeState::new(),
+                )
+                .unwrap(),
+            DependencyConditionReassessmentStatus::StillUnknown
+        );
+        assert_eq!(
+            model.dependency_condition_reassessments_for("deploy")[0].clauses[0].status,
+            DependencyConditionPostStatus::Preserved
+        );
+        assert_eq!(
+            model.dependency_condition_reassessments_for("deploy")[0].clauses[1].status,
+            DependencyConditionPostStatus::Unknown
+        );
+        assert_eq!(
+            model.dependency_conditioned_prediction_evaluations_for("deploy")[0].assessment,
+            original
+        );
+
+        let mut second_relational = RelationalState::new();
+        second_relational
+            .observe(RelationObservation {
+                fact: match &missing_relation {
+                    ResolvedPredictionDependency::Relation { fact, .. } => fact.clone(),
+                    _ => unreachable!(),
+                },
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
+        let mut second_attributes = EntityAttributeState::new();
+        second_attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("api"),
+                attribute: AttributeType::new("status").unwrap(),
+                value: AttributeValue::text("ready"),
+            })
+            .unwrap();
+        assert_eq!(
+            model
+                .record_dependency_condition_reassessment(
+                    "deploy",
+                    0,
+                    second_relational,
+                    second_attributes,
+                )
+                .unwrap(),
+            DependencyConditionReassessmentStatus::AllSatisfied
+        );
+        assert_eq!(model.dependency_condition_reassessments_for("deploy").len(), 2);
+        assert_eq!(
+            model.dependency_conditioned_prediction_evaluations_for("deploy")[0].assessment,
+            original
+        );
+    }
+
+    #[test]
+    fn dependency_reassessment_keeps_explicit_contradictions_distinct_from_unknown() {
+        let relation_dependency = ResolvedPredictionDependency::Relation {
+            fact: RelationalFact::new(entity("api"), relation("connects"), entity("db")),
+            expected: RelationTruth::Holds,
+        };
+        let attribute_dependency = ResolvedPredictionDependency::Attribute {
+            entity: entity("api"),
+            attribute: AttributeType::new("status").unwrap(),
+            expected: AttributeValue::text("ready"),
+        };
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                DependencyConditionedPredictionAssessment::Unknown {
+                    satisfied: Vec::new(),
+                    missing: vec![relation_dependency.clone(), attribute_dependency],
+                    violated: Vec::new(),
+                },
+                RelationalAttemptOutcome::Inconclusive,
+                &RelationalState::new(),
+            )
+            .unwrap();
+        let mut observed = RelationalState::new();
+        let fact = match relation_dependency {
+            ResolvedPredictionDependency::Relation { fact, .. } => fact,
+            _ => unreachable!(),
+        };
+        observed
+            .observe(RelationObservation {
+                fact,
+                truth: RelationTruth::DoesNotHold,
+            })
+            .unwrap();
+        assert_eq!(
+            model
+                .record_dependency_condition_reassessment(
+                    "deploy",
+                    0,
+                    observed,
+                    EntityAttributeState::new(),
+                )
+                .unwrap(),
+            DependencyConditionReassessmentStatus::Mixed
         );
     }
 

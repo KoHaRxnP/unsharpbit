@@ -1448,6 +1448,44 @@ pub struct DiscoveredAttributeChangeHypothesis {
     pub evidence: EntityAttributeChangePatternEvidence,
 }
 
+/// A relational change hypothesis derived from repeated historical attempts.
+/// Discovery is descriptive only and does not establish causality.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiscoveredRelationalChangeHypothesis {
+    pub action_name: String,
+    pub context_pattern: RelationalPattern,
+    pub change_pattern: RelationalChangePattern,
+    pub evidence: RelationalChangeEvidence,
+}
+
+/// Prospective validation of a frozen relational change hypothesis.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationalChangePatternValidation {
+    pub action_name: String,
+    pub context_pattern: RelationalPattern,
+    pub change_pattern: RelationalChangePattern,
+    pub validation_attempts: u64,
+    pub validation_observed: u64,
+    pub validation_contradicted: u64,
+    pub validation_unknown: u64,
+    pub validation_succeeded: u64,
+    pub validation_failed: u64,
+    pub validation_inconclusive: u64,
+}
+
+impl RelationalChangePatternValidation {
+    pub fn supported_outcome(&self, minimum_observations: u64) -> Option<RelationalPredictedOutcome> {
+        if self.validation_observed < minimum_observations || self.validation_contradicted > 0 {
+            return None;
+        }
+        match (self.validation_succeeded, self.validation_failed) {
+            (successes, 0) if successes > 0 => Some(RelationalPredictedOutcome::Succeeded),
+            (0, failures) if failures > 0 => Some(RelationalPredictedOutcome::Failed),
+            _ => None,
+        }
+    }
+}
+
 /// Exact difference between two partial typed-attribute states.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityAttributeDelta {
@@ -2427,7 +2465,7 @@ impl RelationalTransitionModel {
             return Err(RelationalModelError::EmptyActionName);
         }
         let delta = RelationalDelta::between(&before, &after);
-        self.update_refinement_validations(&action_name, &before, outcome);
+        self.update_refinement_validations(&action_name, &before, outcome);\n        self.update_relational_change_pattern_validations(&action_name, &before, &after, outcome);
         let attempt = RelationalAttempt {
             action_name: action_name.clone(),
             before,
@@ -3730,6 +3768,163 @@ impl RelationalTransitionModel {
             candidate.context_pattern.clone(),
             candidate.change_pattern.clone(),
         )
+    }
+
+    /// Discover entity-independent relational-change hypotheses from retained
+    /// attempts. Only changes whose endpoints are bound by a unique pre-action
+    /// context are eligible; anonymous newly-observed endpoints are excluded
+    /// until a dedicated prospective identity-free matcher exists.
+    pub fn discover_relational_change_hypotheses(
+        &self,
+        action_name: &str,
+        minimum_observations: u64,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Vec<DiscoveredRelationalChangeHypothesis> {
+        if minimum_observations == 0 {
+            return Vec::new();
+        }
+        let mut contexts: BTreeMap<Vec<PatternRelation>, RelationalState> = BTreeMap::new();
+        for attempt in self.attempts_for(action_name) {
+            if let Some(pattern) = canonical_pattern(&attempt.before, max_entities, max_relations) {
+                contexts.entry(pattern.relations).or_insert_with(|| attempt.before.clone());
+            }
+        }
+        let mut candidates = Vec::new();
+        for (relations, representative) in contexts {
+            let context_pattern = RelationalPattern { relations };
+            for (change_pattern, evidence) in self.change_pattern_evidence_in_matching_contexts(
+                action_name, &representative, max_entities, max_relations,
+            ) {
+                let endpoints_bound = match &change_pattern {
+                    RelationalChangePattern::BeganToHold(relation)
+                    | RelationalChangePattern::CeasedToHold(relation) => {
+                        [&relation.subject, &relation.object].iter().all(|term| match term {
+                            PatternTerm::Constant(_) => true,
+                            PatternTerm::Variable(name) => context_pattern.relations.iter().any(|r| {
+                                matches!(&r.subject, PatternTerm::Variable(v) if v == name)
+                                    || matches!(&r.object, PatternTerm::Variable(v) if v == name)
+                            }),
+                        })
+                    }
+                    RelationalChangePattern::NewlyObserved(_) => false,
+                };
+                if endpoints_bound && evidence.observed >= minimum_observations {
+                    candidates.push(DiscoveredRelationalChangeHypothesis {
+                        action_name: action_name.to_owned(),
+                        context_pattern: context_pattern.clone(),
+                        change_pattern,
+                        evidence,
+                    });
+                }
+            }
+        }
+        candidates.sort_by(|a, b| a.context_pattern.relations.cmp(&b.context_pattern.relations)
+            .then_with(|| a.change_pattern.cmp(&b.change_pattern)));
+        candidates
+    }
+
+    /// Explicitly accept a currently reproducible relational-change candidate.
+    /// Validation starts empty; discovery history is never replayed.
+    pub fn accept_discovered_relational_change_hypothesis(
+        &mut self,
+        candidate: &DiscoveredRelationalChangeHypothesis,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Result<bool, RelationalModelError> {
+        if candidate.evidence.observed == 0 {
+            return Ok(false);
+        }
+        let current = self.discover_relational_change_hypotheses(
+            &candidate.action_name, candidate.evidence.observed, max_entities, max_relations,
+        );
+        if !current.contains(candidate) {
+            return Ok(false);
+        }
+        let validations = self.relational_change_pattern_validations
+            .entry(candidate.action_name.clone()).or_default();
+        if validations.iter().any(|v| v.context_pattern == candidate.context_pattern
+            && v.change_pattern == candidate.change_pattern) {
+            return Ok(false);
+        }
+        validations.push(RelationalChangePatternValidation {
+            action_name: candidate.action_name.clone(),
+            context_pattern: candidate.context_pattern.clone(),
+            change_pattern: candidate.change_pattern.clone(),
+            validation_attempts: 0,
+            validation_observed: 0,
+            validation_contradicted: 0,
+            validation_unknown: 0,
+            validation_succeeded: 0,
+            validation_failed: 0,
+            validation_inconclusive: 0,
+        });
+        Ok(true)
+    }
+
+    pub fn relational_change_pattern_validations_for(
+        &self, action_name: &str,
+    ) -> &[RelationalChangePatternValidation] {
+        self.relational_change_pattern_validations.get(action_name).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    fn update_relational_change_pattern_validations(
+        &mut self,
+        action_name: &str,
+        before: &RelationalState,
+        after: &RelationalState,
+        outcome: RelationalAttemptOutcome,
+    ) {
+        let Some(validations) = self.relational_change_pattern_validations.get_mut(action_name) else {
+            return;
+        };
+        for validation in validations {
+            let matches = match_pattern(before, &validation.context_pattern, 2);
+            if matches.len() != 1 {
+                continue;
+            }
+            let bindings = &matches[0].bindings;
+            let relation = match &validation.change_pattern {
+                RelationalChangePattern::BeganToHold(pattern)
+                | RelationalChangePattern::CeasedToHold(pattern) => {
+                    let resolve = |term: &PatternTerm| match term {
+                        PatternTerm::Variable(name) => bindings.get(name).cloned(),
+                        PatternTerm::Constant(entity) => Some(entity.clone()),
+                    };
+                    let (Some(subject), Some(object)) = (resolve(&pattern.subject), resolve(&pattern.object)) else {
+                        continue;
+                    };
+                    RelationalFact::new(subject, pattern.relation.clone(), object)
+                }
+                RelationalChangePattern::NewlyObserved(_) => continue,
+            };
+            let expected = match validation.change_pattern {
+                RelationalChangePattern::BeganToHold(_) => RelationTruth::Holds,
+                RelationalChangePattern::CeasedToHold(_) => RelationTruth::DoesNotHold,
+                RelationalChangePattern::NewlyObserved(_) => continue,
+            };
+            let prior_expected = match expected {
+                RelationTruth::Holds => RelationTruth::DoesNotHold,
+                RelationTruth::DoesNotHold => RelationTruth::Holds,
+            };
+            validation.validation_attempts = validation.validation_attempts.saturating_add(1);
+            if before.truth_of(&relation) != Some(prior_expected) {
+                validation.validation_unknown = validation.validation_unknown.saturating_add(1);
+                continue;
+            }
+            match after.truth_of(&relation) {
+                Some(actual) if actual == expected => {
+                    validation.validation_observed = validation.validation_observed.saturating_add(1);
+                    match outcome {
+                        RelationalAttemptOutcome::Succeeded => validation.validation_succeeded = validation.validation_succeeded.saturating_add(1),
+                        RelationalAttemptOutcome::Failed => validation.validation_failed = validation.validation_failed.saturating_add(1),
+                        RelationalAttemptOutcome::Inconclusive => validation.validation_inconclusive = validation.validation_inconclusive.saturating_add(1),
+                    }
+                }
+                Some(_) => validation.validation_contradicted = validation.validation_contradicted.saturating_add(1),
+                None => validation.validation_unknown = validation.validation_unknown.saturating_add(1),
+            }
+        }
     }
 
     /// Query prior outcome experience for a new state before executing an action.
@@ -7300,6 +7495,36 @@ mod tests {
             assess_prediction_dependencies(&assessment, &source, &unknown),
             RelationalPredictionDependencyAssessment::Unknown { .. }
         ));
+    }
+
+    #[test]
+    fn relational_change_hypotheses_are_discovered_and_prospectively_validated() {
+        let mut model = RelationalTransitionModel::new();
+        for (service, database) in [("api-a", "db-a"), ("api-b", "db-b")] {
+            let mut before = RelationalState::new();
+            before.observe(observation(service, "uses", database, RelationTruth::Holds)).unwrap();
+            before.observe(observation(service, "ready", database, RelationTruth::Holds)).unwrap();
+            let mut after = before.clone();
+            after.observe(observation(service, "ready", database, RelationTruth::DoesNotHold)).unwrap();
+            model.record_attempt("deploy", before, after, RelationalAttemptOutcome::Succeeded).unwrap();
+        }
+        let candidates = model.discover_relational_change_hypotheses("deploy", 2, 7, 16);
+        let candidate = candidates.iter().find(|c| matches!(c.change_pattern, RelationalChangePattern::CeasedToHold(_))).unwrap().clone();
+        assert_eq!(candidate.evidence.observed, 2);
+        assert!(model.relational_change_pattern_validations_for("deploy").is_empty());
+        assert!(model.accept_discovered_relational_change_hypothesis(&candidate, 7, 16).unwrap());
+        assert_eq!(model.relational_change_pattern_validations_for("deploy")[0].validation_attempts, 0);
+
+        let mut before = RelationalState::new();
+        before.observe(observation("api-c", "uses", "db-c", RelationTruth::Holds)).unwrap();
+        before.observe(observation("api-c", "ready", "db-c", RelationTruth::Holds)).unwrap();
+        let mut after = before.clone();
+        after.observe(observation("api-c", "ready", "db-c", RelationTruth::DoesNotHold)).unwrap();
+        model.record_attempt("deploy", before, after, RelationalAttemptOutcome::Succeeded).unwrap();
+        let validation = &model.relational_change_pattern_validations_for("deploy")[0];
+        assert_eq!(validation.validation_attempts, 1);
+        assert_eq!(validation.validation_observed, 1);
+        assert_eq!(validation.supported_outcome(1), Some(RelationalPredictedOutcome::Succeeded));
     }
 
     #[test]

@@ -276,6 +276,29 @@ prediction is accurate. It does not mutate evidence or world state, transfer
 trust, reorder actions, or affect planning. Prediction correctness still
 requires an independent post-execution observation and evaluation.
 
+## Prospective evaluation of dependency-conditioned predictions
+
+A dependency-conditioned assessment can be frozen before execution and later
+submitted to `record_dependency_conditioned_prediction_evaluation` with the
+executor's observed outcome and the exact pre-execution context. The resulting
+record retains the original applicability assessment, the observed outcome,
+an optional correctness verdict, and the context in which applicability was
+checked.
+
+Only an `Applicable` assessment has a predicted outcome eligible for scoring.
+A decisive executor result then produces Correct or Incorrect. An inconclusive
+executor result remains unscored. `NotApplicable`, `Unknown`, and unusable or
+ambiguous dependency patterns are retained as abstentions; in particular,
+violated preconditions are not counted as incorrect predictions.
+
+These evaluations are stored separately from ordinary relational prediction
+evaluations and do not change ordinary performance windows or trust gates.
+The API does not automatically infer when execution has occurred: the caller
+must pass the frozen pre-execution assessment and an outcome supplied by the
+executor. This prevents a post-action context from retroactively deciding
+whether the original prediction was applicable. The record is descriptive
+and does not prove causality or alter planning.
+
 ## Historical prediction context applicability
 
 `assess_relational_prediction_context_applicability` classifies a stored

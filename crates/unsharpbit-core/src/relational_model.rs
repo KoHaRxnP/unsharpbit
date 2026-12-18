@@ -1059,6 +1059,84 @@ pub fn assess_typed_prediction_dependencies(
     }
 }
 
+/// Result of applying a typed dependency conjunction as an applicability
+/// filter to an already-computed relational prediction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DependencyConditionedPredictionAssessment {
+    /// All declared conditions are explicitly satisfied; the learned outcome
+    /// remains a prediction, not an observation.
+    Applicable {
+        predicted_outcome: RelationalPredictedOutcome,
+        dependencies: Vec<ResolvedPredictionDependency>,
+    },
+    /// At least one condition is explicitly contradicted. This is not a
+    /// prediction failure; the prediction is outside its declared context.
+    NotApplicable {
+        satisfied: Vec<ResolvedPredictionDependency>,
+        violated: Vec<ResolvedPredictionDependency>,
+    },
+    /// At least one required condition is unobserved. No verdict is made.
+    Unknown {
+        satisfied: Vec<ResolvedPredictionDependency>,
+        missing: Vec<ResolvedPredictionDependency>,
+        violated: Vec<ResolvedPredictionDependency>,
+    },
+    NoUsableDependencyPattern,
+    AmbiguousSourceBinding,
+}
+
+/// Evaluate whether a learned prediction is applicable under an explicit
+/// typed dependency conjunction. This only filters applicability: it does not
+/// verify the prediction against an action result, establish causality, mutate
+/// evidence, or influence planning.
+pub fn assess_dependency_conditioned_prediction(
+    assessment: &RelationalOutcomeAssessment,
+    source: &RelationalState,
+    target: &RelationalState,
+    target_attributes: &EntityAttributeState,
+    dependencies: &[PredictionDependency],
+) -> DependencyConditionedPredictionAssessment {
+    let Some(predicted_outcome) = assessment.prediction else {
+        return DependencyConditionedPredictionAssessment::NoUsableDependencyPattern;
+    };
+    match assess_typed_prediction_dependencies(
+        assessment,
+        source,
+        target,
+        target_attributes,
+        dependencies,
+    ) {
+        TypedPredictionDependencyAssessment::Satisfied { dependencies } => {
+            DependencyConditionedPredictionAssessment::Applicable {
+                predicted_outcome,
+                dependencies,
+            }
+        }
+        TypedPredictionDependencyAssessment::Violated {
+            satisfied,
+            violated,
+        } => DependencyConditionedPredictionAssessment::NotApplicable {
+            satisfied,
+            violated,
+        },
+        TypedPredictionDependencyAssessment::Unknown {
+            satisfied,
+            missing,
+            violated,
+        } => DependencyConditionedPredictionAssessment::Unknown {
+            satisfied,
+            missing,
+            violated,
+        },
+        TypedPredictionDependencyAssessment::NoUsableDependencyPattern => {
+            DependencyConditionedPredictionAssessment::NoUsableDependencyPattern
+        }
+        TypedPredictionDependencyAssessment::AmbiguousSourceBinding => {
+            DependencyConditionedPredictionAssessment::AmbiguousSourceBinding
+        }
+    }
+}
+
 /// Check the explicit positive relation dependencies used by a prediction.
 ///
 /// The assessment must come from the source snapshot. Dependencies are the

@@ -6958,7 +6958,12 @@ mod tests {
     fn prediction_context_applicability_treats_coverage_loss_as_revalidation() {
         let mut source = RelationalState::new();
         source
-            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .observe(observation(
+                "service",
+                "uses",
+                "database",
+                RelationTruth::Holds,
+            ))
             .unwrap();
         let evaluation = RelationalPredictionEvaluation {
             predicted: Some(RelationalPredictedOutcome::Succeeded),
@@ -6968,9 +6973,8 @@ mod tests {
         };
 
         let target = RelationalState::new();
-        let RelationalPredictionContextApplicability::ChangedRequiresRevalidation {
-            difference,
-        } = assess_relational_prediction_context_applicability(&evaluation, &target, 7)
+        let RelationalPredictionContextApplicability::ChangedRequiresRevalidation { difference } =
+            assess_relational_prediction_context_applicability(&evaluation, &target, 7)
         else {
             panic!("coverage loss must not preserve historical applicability");
         };

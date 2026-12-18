@@ -925,7 +925,7 @@ pub enum RelationalPredictionDependencyAssessment {
 
 /// A declared condition required by a prediction. Dependency lists are
 /// conjunctions; integer attributes currently support exact equality only.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum PredictionDependency {
     Relation {
         relation: PatternRelation,
@@ -1455,6 +1455,46 @@ pub struct DiscoveredAttributeChangeHypothesis {
     pub context_pattern: RelationalPattern,
     pub change_pattern: EntityAttributeChangePattern,
     pub evidence: EntityAttributeChangePatternEvidence,
+}
+
+/// Evidence for a conjunction of explicitly co-observed pre-action conditions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PredictionDependencyConjunctionEvidence {
+    pub attempts: u64,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub inconclusive: u64,
+}
+
+impl PredictionDependencyConjunctionEvidence {
+    /// Return an outcome only when enough decisive observations agree.
+    /// This is predictive association, not evidence of causation.
+    pub fn supported_outcome(
+        &self,
+        minimum_decisive: u64,
+    ) -> Option<RelationalPredictedOutcome> {
+        if minimum_decisive == 0
+            || self.succeeded.saturating_add(self.failed) < minimum_decisive
+        {
+            return None;
+        }
+        match (self.succeeded, self.failed) {
+            (successes, 0) if successes > 0 => Some(RelationalPredictedOutcome::Succeeded),
+            (0, failures) if failures > 0 => Some(RelationalPredictedOutcome::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// Review-only conjunction of typed conditions shared by a bounded group of
+/// action pre-states. Discovery does not imply that these conditions caused
+/// the recorded outcomes or activate them as a prediction contract.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiscoveredPredictionDependencyConjunction {
+    pub action_name: String,
+    pub context_pattern: RelationalPattern,
+    pub dependencies: Vec<PredictionDependency>,
+    pub evidence: PredictionDependencyConjunctionEvidence,
 }
 
 /// A relational change hypothesis derived from repeated historical attempts.
@@ -3784,6 +3824,116 @@ impl RelationalTransitionModel {
             candidate.context_pattern.clone(),
             candidate.change_pattern.clone(),
         )
+    }
+
+    /// Discover conjunctions of typed pre-action conditions that were
+    /// explicitly present across every attempt in a bounded structural
+    /// context. Only conditions shared by all paired attempts are retained.
+    /// The result is descriptive: it neither establishes causality nor
+    /// changes prediction, trust, or planning behavior.
+    pub fn discover_prediction_dependency_conjunctions(
+        &self,
+        action_name: &str,
+        minimum_attempts: u64,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Vec<DiscoveredPredictionDependencyConjunction> {
+        let relational = self.attempts_for(action_name);
+        let attributes = self.attribute_attempts_for(action_name);
+        if minimum_attempts == 0 || relational.len() != attributes.len() {
+            return Vec::new();
+        }
+
+        let mut groups: BTreeMap<
+            Vec<PatternRelation>,
+            (BTreeSet<PredictionDependency>, PredictionDependencyConjunctionEvidence, bool),
+        > = BTreeMap::new();
+
+        for (relational_attempt, attribute_attempt) in relational.iter().zip(attributes) {
+            let Some(pattern) =
+                canonical_pattern(&relational_attempt.before, max_entities, max_relations)
+            else {
+                continue;
+            };
+            let matches = match_pattern(&relational_attempt.before, &pattern, 2);
+            if matches.len() != 1 {
+                continue;
+            }
+            let bindings = &matches[0].bindings;
+            let distinct: BTreeSet<_> = bindings.values().cloned().collect();
+            if distinct.len() != bindings.len() {
+                continue;
+            }
+            let variable_for: BTreeMap<_, _> = bindings
+                .iter()
+                .map(|(name, entity)| (entity.clone(), name.clone()))
+                .collect();
+
+            let mut observed = BTreeSet::new();
+            for (fact, truth) in relational_attempt.before.known_relations() {
+                let (Some(subject), Some(object)) =
+                    (variable_for.get(&fact.subject), variable_for.get(&fact.object))
+                else {
+                    continue;
+                };
+                observed.insert(PredictionDependency::Relation {
+                    relation: PatternRelation::new(
+                        PatternTerm::Variable(subject.clone()),
+                        fact.relation.clone(),
+                        PatternTerm::Variable(object.clone()),
+                    ),
+                    expected: truth,
+                });
+            }
+            for (entity, attribute, value) in attribute_attempt.before.known_attributes() {
+                let Some(variable) = variable_for.get(entity) else {
+                    continue;
+                };
+                observed.insert(PredictionDependency::Attribute {
+                    entity: PatternTerm::Variable(variable.clone()),
+                    attribute: attribute.clone(),
+                    expected: value.clone(),
+                });
+            }
+
+            let entry = groups.entry(pattern.relations).or_insert_with(|| {
+                (
+                    observed.clone(),
+                    PredictionDependencyConjunctionEvidence::default(),
+                    true,
+                )
+            });
+            if !entry.2 {
+                entry.0 = entry.0.intersection(&observed).cloned().collect();
+            }
+            entry.2 = false;
+            entry.1.attempts = entry.1.attempts.saturating_add(1);
+            match relational_attempt.outcome {
+                RelationalAttemptOutcome::Succeeded => {
+                    entry.1.succeeded = entry.1.succeeded.saturating_add(1)
+                }
+                RelationalAttemptOutcome::Failed => {
+                    entry.1.failed = entry.1.failed.saturating_add(1)
+                }
+                RelationalAttemptOutcome::Inconclusive => {
+                    entry.1.inconclusive = entry.1.inconclusive.saturating_add(1)
+                }
+            }
+        }
+
+        let mut candidates = Vec::new();
+        for (relations, (dependencies, evidence, _)) in groups {
+            if evidence.attempts < minimum_attempts || dependencies.len() < 2 {
+                continue;
+            }
+            candidates.push(DiscoveredPredictionDependencyConjunction {
+                action_name: action_name.to_owned(),
+                context_pattern: RelationalPattern { relations },
+                dependencies: dependencies.into_iter().collect(),
+                evidence,
+            });
+        }
+        candidates
     }
 
     /// Discover entity-independent relational-change hypotheses from retained
@@ -7833,6 +7983,67 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn dependency_conjunction_discovery_keeps_only_conditions_shared_by_all_attempts() {
+        let mut model = RelationalTransitionModel::new();
+        for index in 0..3 {
+            let mut before = RelationalState::new();
+            before.observe(observation("api", "uses", "db", RelationTruth::Holds)).unwrap();
+            before.observe(observation(
+                "db",
+                "reachable",
+                "network",
+                RelationTruth::Holds,
+            )).unwrap();
+            let mut after = before.clone();
+            after.observe(observation("api", "ready", "db", RelationTruth::Holds)).unwrap();
+            model.record_attempt(
+                "deploy",
+                before,
+                after,
+                if index == 2 {
+                    RelationalAttemptOutcome::Failed
+                } else {
+                    RelationalAttemptOutcome::Succeeded
+                },
+            ).unwrap();
+
+            let mut attribute_before = EntityAttributeState::new();
+            attribute_before.observe_attribute(EntityAttributeObservation {
+                entity: entity("api"),
+                attribute: AttributeType::new("replicas").unwrap(),
+                value: AttributeValue::Integer(3),
+            }).unwrap();
+            if index != 1 {
+                attribute_before.observe_attribute(EntityAttributeObservation {
+                    entity: entity("db"),
+                    attribute: AttributeType::new("healthy").unwrap(),
+                    value: AttributeValue::Boolean(true),
+                }).unwrap();
+            }
+            model.record_attribute_attempt(
+                "deploy",
+                attribute_before.clone(),
+                attribute_before,
+                if index == 2 {
+                    RelationalAttemptOutcome::Failed
+                } else {
+                    RelationalAttemptOutcome::Succeeded
+                },
+            ).unwrap();
+        }
+
+        let candidates =
+            model.discover_prediction_dependency_conjunctions("deploy", 3, 7, 16);
+        assert_eq!(candidates.len(), 1);
+        let candidate = &candidates[0];
+        assert_eq!(candidate.evidence.attempts, 3);
+        assert_eq!(candidate.evidence.succeeded, 2);
+        assert_eq!(candidate.evidence.failed, 1);
+        assert_eq!(candidate.dependencies.len(), 3);
+        assert_eq!(candidate.evidence.supported_outcome(2), None);
+    }
+
     fn typed_dependency_conjunction_preserves_each_clause_verdict() {
         let pattern = RelationalPattern::new([PatternRelation::new(
             PatternTerm::variable("service").unwrap(),

@@ -1474,6 +1474,8 @@ pub struct RelationalChangePatternValidation {
 }
 
 impl RelationalChangePatternValidation {
+    /// Report a stable executor outcome only after enough prospective
+    /// observations and with no explicit relation-change contradictions.
     pub fn supported_outcome(
         &self,
         minimum_observations: u64,

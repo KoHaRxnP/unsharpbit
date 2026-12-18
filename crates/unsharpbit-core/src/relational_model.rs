@@ -7562,7 +7562,10 @@ mod tests {
                     RelationTruth::Holds,
                 ))
                 .unwrap();
-            let mut after = before.clone();
+            let mut after = RelationalState::new();
+            after
+                .observe(observation(service, "uses", database, RelationTruth::Holds))
+                .unwrap();
             after
                 .observe(observation(
                     service,
@@ -7600,7 +7603,10 @@ mod tests {
         before
             .observe(observation("api-c", "ready", "db-c", RelationTruth::Holds))
             .unwrap();
-        let mut after = before.clone();
+        let mut after = RelationalState::new();
+        after
+            .observe(observation("api-c", "uses", "db-c", RelationTruth::Holds))
+            .unwrap();
         after
             .observe(observation(
                 "api-c",

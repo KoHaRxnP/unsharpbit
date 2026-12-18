@@ -897,6 +897,103 @@ pub struct RelationalOutcomeAssessment {
     pub decisive_attempts: u64,
 }
 
+/// Whether the explicit relational dependencies of a learned prediction remain
+/// satisfied in a later snapshot. This is a dependency check, not a trust score.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RelationalPredictionDependencyAssessment {
+    /// Every relation in the selected learned context pattern is still explicitly
+    /// known to hold. Other context changes are reported but do not invalidate
+    /// these declared dependencies.
+    Applicable {
+        dependencies: Vec<RelationalFact>,
+        unrelated_difference: RelationalDelta,
+    },
+    /// At least one declared dependency is explicitly known not to hold.
+    NotApplicable {
+        violated_dependencies: Vec<RelationalFact>,
+    },
+    /// At least one declared dependency is absent from the target snapshot.
+    Unknown {
+        missing_dependencies: Vec<RelationalFact>,
+        violated_dependencies: Vec<RelationalFact>,
+    },
+    /// The assessment did not identify exactly one usable dependency pattern.
+    NoUsableDependencyPattern,
+    /// The dependency pattern has multiple embeddings in the source snapshot.
+    AmbiguousSourceBinding,
+}
+
+/// Check the explicit positive relation dependencies used by a prediction.
+///
+/// The assessment must come from the source snapshot. Dependencies are the
+/// selected matching pattern's relations, not a causal explanation. Additional
+/// changes outside that pattern do not invalidate it; explicit negative
+/// observations do. Missing observations remain Unknown. Entity identity is
+/// preserved exactly: this function does not transfer dependencies across
+/// renamed entities or structurally similar environments.
+pub fn assess_prediction_dependencies(
+    assessment: &RelationalOutcomeAssessment,
+    source: &RelationalState,
+    target: &RelationalState,
+) -> RelationalPredictionDependencyAssessment {
+    if assessment.status != RelationalPredictionStatus::Predicted
+        || assessment.prediction.is_none()
+        || assessment.matching_patterns.len() != 1
+    {
+        return RelationalPredictionDependencyAssessment::NoUsableDependencyPattern;
+    }
+    let pattern = &assessment.matching_patterns[0].pattern;
+    let source_matches = match_pattern(source, pattern, 2);
+    if source_matches.is_empty() {
+        return RelationalPredictionDependencyAssessment::NoUsableDependencyPattern;
+    }
+    if source_matches.len() != 1 {
+        return RelationalPredictionDependencyAssessment::AmbiguousSourceBinding;
+    }
+    let bindings = &source_matches[0].bindings;
+    let mut dependencies = Vec::with_capacity(pattern.relations.len());
+    let mut missing_dependencies = Vec::new();
+    let mut violated_dependencies = Vec::new();
+    for relation in &pattern.relations {
+        let resolve = |term: &PatternTerm| match term {
+            PatternTerm::Variable(name) => bindings.get(name).cloned(),
+            PatternTerm::Constant(entity) => Some(entity.clone()),
+        };
+        let (Some(subject), Some(object)) =
+            (resolve(&relation.subject), resolve(&relation.object))
+        else {
+            return RelationalPredictionDependencyAssessment::NoUsableDependencyPattern;
+        };
+        let fact = RelationalFact::new(subject, relation.relation.clone(), object);
+        match target.truth_of(&fact) {
+            Some(RelationTruth::Holds) => dependencies.push(fact),
+            Some(RelationTruth::DoesNotHold) => violated_dependencies.push(fact),
+            None => missing_dependencies.push(fact),
+        }
+    }
+    if !violated_dependencies.is_empty() {
+        if missing_dependencies.is_empty() {
+            return RelationalPredictionDependencyAssessment::NotApplicable {
+                violated_dependencies,
+            };
+        }
+        return RelationalPredictionDependencyAssessment::Unknown {
+            missing_dependencies,
+            violated_dependencies,
+        };
+    }
+    if !missing_dependencies.is_empty() {
+        return RelationalPredictionDependencyAssessment::Unknown {
+            missing_dependencies,
+            violated_dependencies,
+        };
+    }
+    RelationalPredictionDependencyAssessment::Applicable {
+        dependencies,
+        unrelated_difference: RelationalDelta::between(source, target),
+    }
+}
+
 /// A prospective outcome assessment together with the validated refinement,
 /// if one uniquely and sufficiently supports a more specific prediction.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -6906,6 +7003,84 @@ mod tests {
             model.prediction_trust_in_context_for("deploy", &context, 4, 1),
             RelationalPredictionTrust::Reliable
         );
+    }
+
+    #[test]
+    fn prediction_dependency_assessment_allows_explicitly_unrelated_changes() {
+        let pattern = RelationalPattern::new([PatternRelation::new(
+            PatternTerm::variable("service").unwrap(),
+            RelationType::new("uses").unwrap(),
+            PatternTerm::variable("database").unwrap(),
+        )])
+        .unwrap();
+        let mut source = RelationalState::new();
+        source
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let mut target = source.clone();
+        target
+            .observe(observation("api", "has_tag", "blue", RelationTruth::Holds))
+            .unwrap();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: vec![RelationalPatternEvidence {
+                pattern,
+                attempts: 5,
+                succeeded: 5,
+                failed: 0,
+                inconclusive: 0,
+            }],
+            decisive_attempts: 5,
+        };
+        let RelationalPredictionDependencyAssessment::Applicable {
+            dependencies,
+            unrelated_difference,
+        } = assess_prediction_dependencies(&assessment, &source, &target)
+        else {
+            panic!("unrelated additional knowledge must preserve explicit dependencies");
+        };
+        assert_eq!(dependencies.len(), 1);
+        assert_eq!(unrelated_difference.newly_observed.len(), 1);
+    }
+
+    #[test]
+    fn prediction_dependency_assessment_distinguishes_violation_from_unknown() {
+        let pattern = RelationalPattern::new([PatternRelation::new(
+            PatternTerm::variable("service").unwrap(),
+            RelationType::new("uses").unwrap(),
+            PatternTerm::variable("database").unwrap(),
+        )])
+        .unwrap();
+        let mut source = RelationalState::new();
+        source
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: vec![RelationalPatternEvidence {
+                pattern,
+                attempts: 5,
+                succeeded: 5,
+                failed: 0,
+                inconclusive: 0,
+            }],
+            decisive_attempts: 5,
+        };
+        let mut violated = RelationalState::new();
+        violated
+            .observe(observation("api", "uses", "db", RelationTruth::DoesNotHold))
+            .unwrap();
+        assert!(matches!(
+            assess_prediction_dependencies(&assessment, &source, &violated),
+            RelationalPredictionDependencyAssessment::NotApplicable { .. }
+        ));
+        let unknown = RelationalState::new();
+        assert!(matches!(
+            assess_prediction_dependencies(&assessment, &source, &unknown),
+            RelationalPredictionDependencyAssessment::Unknown { .. }
+        ));
     }
 
     #[test]

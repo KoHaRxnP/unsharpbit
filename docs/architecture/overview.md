@@ -176,6 +176,26 @@ world model. The result is advisory evidence for a higher-level revalidation
 policy. A broader dependency contract will require explicit negative
 preconditions, attribute dependencies, and validated semantics for each.
 
+## Typed prediction dependencies
+
+`assess_typed_prediction_dependencies` evaluates an explicit conjunction of
+relation and entity-attribute conditions. Relation conditions carry an expected
+polarity, so both explicitly holding and explicitly not-holding relations are
+supported. Attribute conditions compare the exact typed value (text, integer,
+or boolean) for an entity resolved from the source pattern.
+
+The dependency variables are bound against one unique match in the original
+source relational snapshot. The target snapshot is then checked without
+renaming or guessing entity identities. A known opposite value is a violation;
+an absent relation or attribute remains unknown. If any condition is missing,
+the overall result is Unknown even when another condition is explicitly
+violated, and the violation is retained in the result.
+
+The dependency vector has AND semantics. Integer attributes currently support
+exact equality only: no numeric ranges, arithmetic, inferred defaults, or
+automatic dependency discovery are implied. This is an applicability check,
+not a causal explanation, trust transfer, planner gate, or world-state update.
+
 ## Historical prediction context applicability
 
 `assess_relational_prediction_context_applicability` classifies a stored

@@ -4900,7 +4900,7 @@ impl RelationalTransitionModel {
             .get(evaluation_index)
             .ok_or(RelationalModelError::InvalidDependencyConditionedEvaluationIndex)?;
         if !matches!(
-            evaluation.assessment,
+            &evaluation.assessment,
             DependencyConditionedPredictionAssessment::Unknown { .. }
         ) {
             return Err(RelationalModelError::DependencyReassessmentRequiresUnknownAssessment);

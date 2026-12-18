@@ -1420,6 +1420,31 @@ pub struct DependencyConditionPostHistoryRecord {
     pub clauses: Vec<DependencyConditionPostEvaluation>,
 }
 
+/// Aggregate counts for one exact dependency clause across recorded post-state snapshots.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DependencyConditionPostCounts {
+    pub preserved: usize,
+    pub explicitly_violated: usize,
+    pub unknown: usize,
+}
+
+/// Ordered status history and descriptive counts for one exact dependency clause.
+/// Entity IDs and expected values are not canonicalized or merged.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyConditionPostClauseSummary {
+    pub dependency: ResolvedPredictionDependency,
+    pub counts: DependencyConditionPostCounts,
+    pub statuses: Vec<DependencyConditionPostStatus>,
+}
+
+/// Read-only summary for one action's dependency-conditioned evaluation.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DependencyConditionPostHistorySummary {
+    pub evaluation_index: usize,
+    pub snapshot_count: usize,
+    pub clauses: Vec<DependencyConditionPostClauseSummary>,
+}
+
 /// Compare each clause from a frozen pre-execution assessment with a later
 /// relational/attribute snapshot. Missing post-action evidence remains Unknown.
 pub fn assess_dependency_conditions_after_execution(
@@ -4665,6 +4690,52 @@ impl RelationalTransitionModel {
             .get(action_name)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Summarize one evaluation's append-only post-state history.
+    /// Clause identity is exact; statuses follow snapshot append order.
+    pub fn dependency_condition_post_history_summary(
+        &self,
+        action_name: &str,
+        evaluation_index: usize,
+    ) -> DependencyConditionPostHistorySummary {
+        let records: Vec<_> = self
+            .dependency_condition_post_history_for(action_name)
+            .iter()
+            .filter(|record| record.evaluation_index == evaluation_index)
+            .collect();
+        let mut summary = DependencyConditionPostHistorySummary {
+            evaluation_index,
+            snapshot_count: records.len(),
+            clauses: Vec::new(),
+        };
+
+        for record in records {
+            for clause in &record.clauses {
+                let index = summary
+                    .clauses
+                    .iter()
+                    .position(|item| item.dependency == clause.dependency)
+                    .unwrap_or_else(|| {
+                        summary.clauses.push(DependencyConditionPostClauseSummary {
+                            dependency: clause.dependency.clone(),
+                            counts: DependencyConditionPostCounts::default(),
+                            statuses: Vec::new(),
+                        });
+                        summary.clauses.len() - 1
+                    });
+                let item = &mut summary.clauses[index];
+                match clause.status {
+                    DependencyConditionPostStatus::Preserved => item.counts.preserved += 1,
+                    DependencyConditionPostStatus::ExplicitlyViolated => {
+                        item.counts.explicitly_violated += 1
+                    }
+                    DependencyConditionPostStatus::Unknown => item.counts.unknown += 1,
+                }
+                item.statuses.push(clause.status);
+            }
+        }
+        summary
     }
 
     /// Retrieve dependency-conditioned evaluations separately from ordinary

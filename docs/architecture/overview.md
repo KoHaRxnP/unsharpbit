@@ -413,6 +413,23 @@ questions remain separate: whether the prediction's conditions held before
 execution, and what was observed about those conditions afterward.
 
 
+## Summarizing dependency post-state history
+
+`dependency_condition_post_history_summary` produces a read-only summary for
+one action and one dependency-conditioned evaluation. It groups clauses only
+when their fully resolved dependency values are exactly equal, including
+entity IDs and typed expected values. Each clause summary reports the counts
+of Preserved, ExplicitlyViolated, and Unknown observations plus the complete
+status sequence in append order. The snapshot count includes every recorded
+snapshot for that evaluation, including snapshots where a particular clause
+was not present in the generated comparison.
+
+This is descriptive aggregation, not a probability estimate or a causal
+analysis. Unknown observations remain visible and are never folded into either
+preserved or violated counts. Different entity IDs or expected values are not
+merged, and the summary does not change the underlying append-only records,
+prediction verdicts, trust, or planner behavior.
+
 ## Append-only dependency post-state history
 
 `record_dependency_condition_post_observation` appends a later relational and

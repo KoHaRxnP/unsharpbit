@@ -458,6 +458,14 @@ caused them. Snapshot completeness and provenance remain the responsibility
 of the caller.
 
 
+## Reassessing dependency conditions from fresh observations
+
+`record_dependency_condition_reassessment` accepts a fresh relational and typed-attribute snapshot for an earlier `Unknown` dependency assessment. It compares every frozen clause against the new snapshot and appends a `DependencyConditionReassessmentRecord`; it never rewrites the original evaluation. Repeated observations therefore form a separate, ordered history linked by the original evaluation index.
+
+The result distinguishes `AllSatisfied`, `StillUnknown`, `ExplicitContradiction`, and `Mixed`. A missing attribute or relation remains unknown when omitted from a partial snapshot. An explicit opposite relation or different typed value is a contradiction, not uncertainty. When one clause becomes observed while another remains absent, the record preserves both outcomes independently.
+
+This is a clause-level reassessment, not a fresh prediction or a new execution verdict. The original prediction and executor outcome remain unchanged. The API does not infer values, contact observation providers, change planner eligibility, or convert applicability into proof of action success. A caller may use the new snapshot to run the broader prediction assessment again when it has the required source context and dependency pattern.
+
 ## Resolving dependency uncertainty with observation requests
 
 `plan_dependency_observations` turns the missing clauses in a frozen

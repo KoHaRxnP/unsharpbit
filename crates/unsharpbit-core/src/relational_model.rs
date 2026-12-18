@@ -7841,7 +7841,9 @@ mod tests {
         )])
         .unwrap();
         let mut source = RelationalState::new();
-        source.observe(observation("api", "uses", "db", RelationTruth::Holds)).unwrap();
+        source
+            .observe(observation("api", "uses", "db", RelationTruth::Holds))
+            .unwrap();
         let assessment = RelationalOutcomeAssessment {
             status: RelationalPredictionStatus::Predicted,
             prediction: Some(RelationalPredictedOutcome::Succeeded),
@@ -7855,14 +7857,30 @@ mod tests {
             decisive_attempts: 5,
         };
         let mut target = source.clone();
-        target.observe(observation("api", "blocked_by", "db", RelationTruth::DoesNotHold)).unwrap();
-        target.observe(observation("api", "serves", "db", RelationTruth::DoesNotHold)).unwrap();
+        target
+            .observe(observation(
+                "api",
+                "blocked_by",
+                "db",
+                RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
+        target
+            .observe(observation(
+                "api",
+                "serves",
+                "db",
+                RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
         let mut attributes = EntityAttributeState::new();
-        attributes.observe_attribute(EntityAttributeObservation {
-            entity: entity("api"),
-            attribute: AttributeType::new("replicas").unwrap(),
-            value: AttributeValue::Integer(3),
-        }).unwrap();
+        attributes
+            .observe_attribute(EntityAttributeObservation {
+                entity: entity("api"),
+                attribute: AttributeType::new("replicas").unwrap(),
+                value: AttributeValue::Integer(3),
+            })
+            .unwrap();
         let dependencies = vec![
             PredictionDependency::Relation {
                 relation: PatternRelation::new(
@@ -7897,7 +7915,14 @@ mod tests {
                 if satisfied.len() == 2 && missing.len() == 1 && violated.len() == 1
         ));
         let mut violated_target = target.clone();
-        violated_target.observe(observation("api", "blocked_by", "db", RelationTruth::DoesNotHold)).unwrap();
+        violated_target
+            .observe(observation(
+                "api",
+                "blocked_by",
+                "db",
+                RelationTruth::DoesNotHold,
+            ))
+            .unwrap();
         assert!(matches!(
             assess_typed_prediction_dependencies(&assessment, &source, &violated_target, &attributes, &dependencies[..3]),
             TypedPredictionDependencyAssessment::Violated { satisfied, violated }

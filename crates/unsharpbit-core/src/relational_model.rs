@@ -4481,6 +4481,7 @@ impl RelationalTransitionModel {
     /// prediction. Applicability is frozen from the pre-execution assessment:
     /// NotApplicable and Unknown are retained as abstentions, never scored as
     /// incorrect predictions. This record does not alter ordinary trust windows.
+    /// The context is caller-supplied and is not authenticated by this model.
     pub fn record_dependency_conditioned_prediction_evaluation(
         &mut self,
         action_name: &str,

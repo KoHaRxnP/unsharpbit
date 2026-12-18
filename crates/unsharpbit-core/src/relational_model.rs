@@ -9482,10 +9482,12 @@ mod tests {
         ] {
             let mut after = RelationalState::new();
             if let Some(truth) = truth {
-                after.observe(RelationObservation {
-                    fact: fact.clone(),
-                    truth,
-                }).unwrap();
+                after
+                    .observe(RelationObservation {
+                        fact: fact.clone(),
+                        truth,
+                    })
+                    .unwrap();
             }
             model
                 .record_dependency_condition_post_observation(

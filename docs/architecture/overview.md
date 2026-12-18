@@ -195,7 +195,7 @@ must be explicitly observed; then an explicitly expected post-action polarity
 confirms the pattern, the opposite polarity contradicts it, and missing
 post-action evidence remains unknown.
 
-A supported outcome requires enough prospective observations, no explicit
+Validation counters are updated only by attempts recorded after acceptance.\n\nA supported outcome requires enough prospective observations, no explicit
 contradictions, and unanimous decisive executor outcomes. This is still a
 validated predictive association, not proof that the action caused the
 relation change. Discovery and acceptance do not alter observations or planner

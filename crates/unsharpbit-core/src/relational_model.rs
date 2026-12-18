@@ -4748,15 +4748,42 @@ impl RelationalTransitionModel {
                 }
                 if let Some(previous) = item.statuses.last().copied() {
                     let count = match (previous, clause.status) {
-                        (DependencyConditionPostStatus::Preserved, DependencyConditionPostStatus::Preserved) => &mut item.transitions.preserved_to_preserved,
-                        (DependencyConditionPostStatus::Preserved, DependencyConditionPostStatus::ExplicitlyViolated) => &mut item.transitions.preserved_to_violated,
-                        (DependencyConditionPostStatus::Preserved, DependencyConditionPostStatus::Unknown) => &mut item.transitions.preserved_to_unknown,
-                        (DependencyConditionPostStatus::ExplicitlyViolated, DependencyConditionPostStatus::Preserved) => &mut item.transitions.violated_to_preserved,
-                        (DependencyConditionPostStatus::ExplicitlyViolated, DependencyConditionPostStatus::ExplicitlyViolated) => &mut item.transitions.violated_to_violated,
-                        (DependencyConditionPostStatus::ExplicitlyViolated, DependencyConditionPostStatus::Unknown) => &mut item.transitions.violated_to_unknown,
-                        (DependencyConditionPostStatus::Unknown, DependencyConditionPostStatus::Preserved) => &mut item.transitions.unknown_to_preserved,
-                        (DependencyConditionPostStatus::Unknown, DependencyConditionPostStatus::ExplicitlyViolated) => &mut item.transitions.unknown_to_violated,
-                        (DependencyConditionPostStatus::Unknown, DependencyConditionPostStatus::Unknown) => &mut item.transitions.unknown_to_unknown,
+                        (
+                            DependencyConditionPostStatus::Preserved,
+                            DependencyConditionPostStatus::Preserved,
+                        ) => &mut item.transitions.preserved_to_preserved,
+                        (
+                            DependencyConditionPostStatus::Preserved,
+                            DependencyConditionPostStatus::ExplicitlyViolated,
+                        ) => &mut item.transitions.preserved_to_violated,
+                        (
+                            DependencyConditionPostStatus::Preserved,
+                            DependencyConditionPostStatus::Unknown,
+                        ) => &mut item.transitions.preserved_to_unknown,
+                        (
+                            DependencyConditionPostStatus::ExplicitlyViolated,
+                            DependencyConditionPostStatus::Preserved,
+                        ) => &mut item.transitions.violated_to_preserved,
+                        (
+                            DependencyConditionPostStatus::ExplicitlyViolated,
+                            DependencyConditionPostStatus::ExplicitlyViolated,
+                        ) => &mut item.transitions.violated_to_violated,
+                        (
+                            DependencyConditionPostStatus::ExplicitlyViolated,
+                            DependencyConditionPostStatus::Unknown,
+                        ) => &mut item.transitions.violated_to_unknown,
+                        (
+                            DependencyConditionPostStatus::Unknown,
+                            DependencyConditionPostStatus::Preserved,
+                        ) => &mut item.transitions.unknown_to_preserved,
+                        (
+                            DependencyConditionPostStatus::Unknown,
+                            DependencyConditionPostStatus::ExplicitlyViolated,
+                        ) => &mut item.transitions.unknown_to_violated,
+                        (
+                            DependencyConditionPostStatus::Unknown,
+                            DependencyConditionPostStatus::Unknown,
+                        ) => &mut item.transitions.unknown_to_unknown,
                     };
                     *count += 1;
                 }
@@ -9546,14 +9573,8 @@ mod tests {
                 DependencyConditionPostStatus::ExplicitlyViolated,
             ]
         );
-        assert_eq!(
-            summary.clauses[0].transitions.unknown_to_violated,
-            1
-        );
-        assert_eq!(
-            summary.clauses[0].transitions.preserved_to_unknown,
-            1
-        );
+        assert_eq!(summary.clauses[0].transitions.unknown_to_violated, 1);
+        assert_eq!(summary.clauses[0].transitions.preserved_to_unknown, 1);
         assert_eq!(
             model.dependency_conditioned_prediction_evaluations_for("deploy")[0].verdict,
             Some(RelationalPredictionVerdict::Correct)

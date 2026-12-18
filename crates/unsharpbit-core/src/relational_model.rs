@@ -8163,7 +8163,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn dependency_conjunction_discovery_keeps_only_conditions_shared_by_all_attempts() {
         let mut model = RelationalTransitionModel::new();
         for index in 0..3 {
@@ -8347,6 +8346,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn typed_dependency_conjunction_preserves_each_clause_verdict() {
         let pattern = RelationalPattern::new([PatternRelation::new(
             PatternTerm::variable("service").unwrap(),

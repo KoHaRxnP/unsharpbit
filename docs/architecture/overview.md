@@ -155,6 +155,27 @@ that exact snapshot has its own prediction evaluations. This API currently
 compares complete known relation graphs only; it does not infer changes from
 omitted facts or attempt approximate/partial graph matching.
 
+## Explicit prediction dependency assessment
+
+`assess_prediction_dependencies` checks the single selected positive relational
+pattern that supported a prospective prediction. It resolves that pattern
+against the original source snapshot and then checks each concrete relation in
+the target snapshot:
+
+- explicitly holding dependencies remain applicable;
+- explicitly false dependencies make the prediction not applicable;
+- absent dependencies remain unknown, not false;
+- additional observations outside the selected pattern are reported as a
+  context delta but do not invalidate the declared dependencies.
+
+This is a narrow dependency check, not a causal explanation or a calibrated
+reliability estimate. It preserves exact entity IDs and does not transfer
+dependencies across renamed entities or similar graph structures. It also
+does not reuse a prediction, transfer trust, reorder actions, or mutate the
+world model. The result is advisory evidence for a higher-level revalidation
+policy. A broader dependency contract will require explicit negative
+preconditions, attribute dependencies, and validated semantics for each.
+
 ## Historical prediction context applicability
 
 `assess_relational_prediction_context_applicability` classifies a stored

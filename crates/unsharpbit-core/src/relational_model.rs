@@ -7031,7 +7031,7 @@ mod tests {
             RelationalPredictionContextApplicability::Ambiguous
         );
         assert_eq!(
-            assess_relational_prediction_context_applicability(&evaluation, &source, 1),
+            assess_relational_prediction_context_applicability(&evaluation, &renamed_symmetric, 1),
             RelationalPredictionContextApplicability::BudgetExceeded
         );
 

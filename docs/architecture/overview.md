@@ -420,7 +420,10 @@ one action and one dependency-conditioned evaluation. It groups clauses only
 when their fully resolved dependency values are exactly equal, including
 entity IDs and typed expected values. Each clause summary reports the counts
 of Preserved, ExplicitlyViolated, and Unknown observations plus the complete
-status sequence in append order. The snapshot count includes every recorded
+status sequence in append order. It also counts every adjacent status pair
+(for example, Unknown-to-Preserved or Preserved-to-ExplicitlyViolated), making
+re-observation and explicit changes distinguishable without collapsing the
+underlying sequence. The snapshot count includes every recorded
 snapshot for that evaluation, including snapshots where a particular clause
 was not present in the generated comparison.
 

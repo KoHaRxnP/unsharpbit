@@ -4985,7 +4985,7 @@ impl RelationalTransitionModel {
                 continue;
             }
             report.evaluations += 1;
-            match evaluation.assessment {
+            match &evaluation.assessment {
                 DependencyConditionedPredictionAssessment::Applicable { .. } => {
                     report.applicable += 1;
                 }
@@ -5022,7 +5022,9 @@ impl RelationalTransitionModel {
         {
             report.status = DependencyConditionUncertaintyStatus::InsufficientApplicableEvidence;
         } else if report.eligible_evaluations == 0
-            || report.uncertain_percent > policy.maximum_uncertain_percent
+            || (report.unknown.saturating_add(report.unusable_or_ambiguous) as u128 * 100)
+                > (policy.maximum_uncertain_percent as u128
+                    * report.eligible_evaluations as u128)
         {
             report.status = DependencyConditionUncertaintyStatus::HighUncertainty;
         } else {

@@ -4824,6 +4824,27 @@ impl RelationalTransitionModel {
         })
     }
 
+    /// Summarize every dependency-conditioned evaluation for one action in
+    /// original evaluation order, including evaluations with no post-state records.
+    pub fn dependency_condition_post_outcome_summaries(
+        &self,
+        action_name: &str,
+    ) -> Vec<DependencyConditionPostOutcomeSummary> {
+        self.dependency_conditioned_prediction_evaluations_for(action_name)
+            .iter()
+            .enumerate()
+            .map(|(evaluation_index, evaluation)| DependencyConditionPostOutcomeSummary {
+                evaluation_index,
+                observed: evaluation.observed,
+                verdict: evaluation.verdict,
+                post_state: self.dependency_condition_post_history_summary(
+                    action_name,
+                    evaluation_index,
+                ),
+            })
+            .collect()
+    }
+
     /// Retrieve dependency-conditioned evaluations separately from ordinary
     /// prediction evaluations and trust statistics.
     pub fn dependency_conditioned_prediction_evaluations_for(
@@ -9668,6 +9689,39 @@ mod tests {
         assert!(model
             .dependency_condition_post_outcome_summary("deploy", 1)
             .is_none());
+    }
+
+    #[test]
+    fn dependency_condition_post_outcome_summaries_include_evaluations_without_history() {
+        let mut model = RelationalTransitionModel::new();
+        let assessment = DependencyConditionedPredictionAssessment::NoUsableDependencyPattern;
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                assessment.clone(),
+                RelationalAttemptOutcome::Inconclusive,
+                &RelationalState::new(),
+            )
+            .unwrap();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                assessment,
+                RelationalAttemptOutcome::Succeeded,
+                &RelationalState::new(),
+            )
+            .unwrap();
+
+        let summaries = model.dependency_condition_post_outcome_summaries("deploy");
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].evaluation_index, 0);
+        assert_eq!(summaries[0].observed, RelationalAttemptOutcome::Inconclusive);
+        assert_eq!(summaries[0].verdict, None);
+        assert_eq!(summaries[0].post_state.snapshot_count, 0);
+        assert_eq!(summaries[1].evaluation_index, 1);
+        assert_eq!(summaries[1].observed, RelationalAttemptOutcome::Succeeded);
+        assert_eq!(summaries[1].verdict, None);
+        assert_eq!(summaries[1].post_state.snapshot_count, 0);
     }
 
     #[test]

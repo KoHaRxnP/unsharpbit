@@ -6955,6 +6955,31 @@ mod tests {
     }
 
     #[test]
+    fn prediction_context_applicability_treats_coverage_loss_as_revalidation() {
+        let mut source = RelationalState::new();
+        source
+            .observe(observation("service", "uses", "database", RelationTruth::Holds))
+            .unwrap();
+        let evaluation = RelationalPredictionEvaluation {
+            predicted: Some(RelationalPredictedOutcome::Succeeded),
+            observed: RelationalAttemptOutcome::Succeeded,
+            verdict: Some(RelationalPredictionVerdict::Correct),
+            context: Some(source),
+        };
+
+        let target = RelationalState::new();
+        let RelationalPredictionContextApplicability::ChangedRequiresRevalidation {
+            difference,
+        } = assess_relational_prediction_context_applicability(&evaluation, &target, 7)
+        else {
+            panic!("coverage loss must not preserve historical applicability");
+        };
+        assert!(difference.changes.is_empty());
+        assert_eq!(difference.no_longer_observed.len(), 1);
+        assert!(difference.newly_observed.is_empty());
+    }
+
+    #[test]
     fn prediction_context_applicability_abstains_for_unknown_ambiguous_and_unbounded_contexts() {
         let mut source = RelationalState::new();
         source

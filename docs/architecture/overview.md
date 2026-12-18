@@ -176,6 +176,31 @@ world model. The result is advisory evidence for a higher-level revalidation
 policy. A broader dependency contract will require explicit negative
 preconditions, attribute dependencies, and validated semantics for each.
 
+## Discovering relational-change hypotheses
+
+`discover_relational_change_hypotheses` groups retained action attempts by
+bounded canonical pre-action relational context and aggregates
+entity-independent `BeganToHold` / `CeasedToHold` patterns. A candidate is
+returned only when the requested number of explicit changes was observed.
+Changes whose endpoints cannot be uniquely bound to the context are excluded;
+anonymous endpoints from `NewlyObserved` coverage changes are not yet
+prospectively validated by this path.
+
+Candidates are review artifacts. Explicit acceptance through
+`accept_discovered_relational_change_hypothesis` re-derives the candidate from
+current history, rejects stale or modified evidence, and starts fresh
+validation counters. Only subsequent attempts can contribute to validation.
+For each uniquely matching pre-action context, the expected prior polarity
+must be explicitly observed; then an explicitly expected post-action polarity
+confirms the pattern, the opposite polarity contradicts it, and missing
+post-action evidence remains unknown.
+
+A supported outcome requires enough prospective observations, no explicit
+contradictions, and unanimous decisive executor outcomes. This is still a
+validated predictive association, not proof that the action caused the
+relation change. Discovery and acceptance do not alter observations or planner
+behavior; integration into prediction policy remains a separate decision.
+
 ## Discovering attribute-change hypotheses
 
 `discover_attribute_change_hypotheses` scans paired relational and typed

@@ -392,3 +392,21 @@ This is still a review-stage empirical association, not causal proof. The
 accepted candidate is not yet used by prediction assessment, action ordering,
 trust gates, or planning. No learned condition is treated as observed unless
 it is explicitly present in the current pre-action snapshot.
+
+
+## Post-execution dependency condition observations
+
+`assess_dependency_conditions_after_execution` compares the individual clauses
+from a frozen dependency-conditioned evaluation with a later relational and
+typed-attribute snapshot. Each clause is reported as preserved, explicitly
+violated, or unknown, together with the actual post-action observation (when
+present). This also works for clauses that were missing or violated in the
+original applicability assessment, without changing that original assessment.
+
+The comparison is descriptive only. A condition becoming false after an
+action does not establish that the action caused the change; a missing
+observation does not mean the condition became false. Most importantly, this
+post-action comparison never revises the pre-execution applicability decision
+or the prediction's already-recorded correctness verdict. The two temporal
+questions remain separate: whether the prediction's conditions held before
+execution, and what was observed about those conditions afterward.

@@ -458,6 +458,29 @@ caused them. Snapshot completeness and provenance remain the responsibility
 of the caller.
 
 
+## Resolving dependency uncertainty with observation requests
+
+`plan_dependency_observations` turns the missing clauses in a frozen
+`DependencyConditionedPredictionAssessment::Unknown` into explicit,
+read-only `DependencyObservationRequest` values. Relation requests preserve
+the exact relation and expected polarity; attribute requests preserve the
+exact entity, attribute, and typed expected value. Already-satisfied clauses
+and explicitly violated clauses remain separate in the plan.
+
+Only missing clauses generate requests. An explicit contradiction is not
+relabelled as uncertainty and is not treated as something that can be fixed by
+repeating the same observation request. If an assessment contains both missing
+and violated clauses, the plan reports both and requests only the missing
+ones. `NotApplicable` produces no observation requests, while unusable or
+ambiguous assessments abstain without inventing dependencies.
+
+A request is a question for a possible observation provider, not an
+observation, a guarantee that the provider can answer, or permission to
+execute an action. This API does not call providers, infer missing values,
+change the frozen assessment, update uncertainty statistics, or influence
+planning and action eligibility. The caller must obtain a fresh, explicit
+observation and run the applicability assessment again.
+
 ## Exact-context dependency uncertainty diagnostics
 
 `dependency_condition_uncertainty_in_context` reports the evidence coverage

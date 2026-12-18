@@ -1469,13 +1469,8 @@ pub struct PredictionDependencyConjunctionEvidence {
 impl PredictionDependencyConjunctionEvidence {
     /// Return an outcome only when enough decisive observations agree.
     /// This is predictive association, not evidence of causation.
-    pub fn supported_outcome(
-        &self,
-        minimum_decisive: u64,
-    ) -> Option<RelationalPredictedOutcome> {
-        if minimum_decisive == 0
-            || self.succeeded.saturating_add(self.failed) < minimum_decisive
-        {
+    pub fn supported_outcome(&self, minimum_decisive: u64) -> Option<RelationalPredictedOutcome> {
+        if minimum_decisive == 0 || self.succeeded.saturating_add(self.failed) < minimum_decisive {
             return None;
         }
         match (self.succeeded, self.failed) {
@@ -3846,7 +3841,11 @@ impl RelationalTransitionModel {
 
         let mut groups: BTreeMap<
             Vec<PatternRelation>,
-            (BTreeSet<PredictionDependency>, PredictionDependencyConjunctionEvidence, bool),
+            (
+                BTreeSet<PredictionDependency>,
+                PredictionDependencyConjunctionEvidence,
+                bool,
+            ),
         > = BTreeMap::new();
 
         for (relational_attempt, attribute_attempt) in relational.iter().zip(attributes) {
@@ -3871,9 +3870,10 @@ impl RelationalTransitionModel {
 
             let mut observed = BTreeSet::new();
             for (fact, truth) in relational_attempt.before.known_relations() {
-                let (Some(subject), Some(object)) =
-                    (variable_for.get(&fact.subject), variable_for.get(&fact.object))
-                else {
+                let (Some(subject), Some(object)) = (
+                    variable_for.get(&fact.subject),
+                    variable_for.get(&fact.object),
+                ) else {
                     continue;
                 };
                 observed.insert(PredictionDependency::Relation {
@@ -7988,53 +7988,66 @@ mod tests {
         let mut model = RelationalTransitionModel::new();
         for index in 0..3 {
             let mut before = RelationalState::new();
-            before.observe(observation("api", "uses", "db", RelationTruth::Holds)).unwrap();
-            before.observe(observation(
-                "db",
-                "reachable",
-                "network",
-                RelationTruth::Holds,
-            )).unwrap();
+            before
+                .observe(observation("api", "uses", "db", RelationTruth::Holds))
+                .unwrap();
+            before
+                .observe(observation(
+                    "db",
+                    "reachable",
+                    "network",
+                    RelationTruth::Holds,
+                ))
+                .unwrap();
             let mut after = before.clone();
-            after.observe(observation("api", "ready", "db", RelationTruth::Holds)).unwrap();
-            model.record_attempt(
-                "deploy",
-                before,
-                after,
-                if index == 2 {
-                    RelationalAttemptOutcome::Failed
-                } else {
-                    RelationalAttemptOutcome::Succeeded
-                },
-            ).unwrap();
+            after
+                .observe(observation("api", "ready", "db", RelationTruth::Holds))
+                .unwrap();
+            model
+                .record_attempt(
+                    "deploy",
+                    before,
+                    after,
+                    if index == 2 {
+                        RelationalAttemptOutcome::Failed
+                    } else {
+                        RelationalAttemptOutcome::Succeeded
+                    },
+                )
+                .unwrap();
 
             let mut attribute_before = EntityAttributeState::new();
-            attribute_before.observe_attribute(EntityAttributeObservation {
-                entity: entity("api"),
-                attribute: AttributeType::new("replicas").unwrap(),
-                value: AttributeValue::Integer(3),
-            }).unwrap();
+            attribute_before
+                .observe_attribute(EntityAttributeObservation {
+                    entity: entity("api"),
+                    attribute: AttributeType::new("replicas").unwrap(),
+                    value: AttributeValue::Integer(3),
+                })
+                .unwrap();
             if index != 1 {
-                attribute_before.observe_attribute(EntityAttributeObservation {
-                    entity: entity("db"),
-                    attribute: AttributeType::new("healthy").unwrap(),
-                    value: AttributeValue::Boolean(true),
-                }).unwrap();
+                attribute_before
+                    .observe_attribute(EntityAttributeObservation {
+                        entity: entity("db"),
+                        attribute: AttributeType::new("healthy").unwrap(),
+                        value: AttributeValue::Boolean(true),
+                    })
+                    .unwrap();
             }
-            model.record_attribute_attempt(
-                "deploy",
-                attribute_before.clone(),
-                attribute_before,
-                if index == 2 {
-                    RelationalAttemptOutcome::Failed
-                } else {
-                    RelationalAttemptOutcome::Succeeded
-                },
-            ).unwrap();
+            model
+                .record_attribute_attempt(
+                    "deploy",
+                    attribute_before.clone(),
+                    attribute_before,
+                    if index == 2 {
+                        RelationalAttemptOutcome::Failed
+                    } else {
+                        RelationalAttemptOutcome::Succeeded
+                    },
+                )
+                .unwrap();
         }
 
-        let candidates =
-            model.discover_prediction_dependency_conjunctions("deploy", 3, 7, 16);
+        let candidates = model.discover_prediction_dependency_conjunctions("deploy", 3, 7, 16);
         assert_eq!(candidates.len(), 1);
         let candidate = &candidates[0];
         assert_eq!(candidate.evidence.attempts, 3);

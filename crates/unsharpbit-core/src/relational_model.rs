@@ -3842,9 +3842,8 @@ impl RelationalTransitionModel {
         let mut groups: BTreeMap<
             Vec<PatternRelation>,
             (
-                BTreeSet<PredictionDependency>,
+                Option<BTreeSet<PredictionDependency>>,
                 PredictionDependencyConjunctionEvidence,
-                bool,
             ),
         > = BTreeMap::new();
 
@@ -3898,15 +3897,13 @@ impl RelationalTransitionModel {
 
             let entry = groups.entry(pattern.relations).or_insert_with(|| {
                 (
-                    observed.clone(),
+                    Some(observed.clone()),
                     PredictionDependencyConjunctionEvidence::default(),
-                    true,
                 )
             });
-            if !entry.2 {
-                entry.0 = entry.0.intersection(&observed).cloned().collect();
+            if let Some(common) = entry.0.as_mut() {
+                *common = common.intersection(&observed).cloned().collect();
             }
-            entry.2 = false;
             entry.1.attempts = entry.1.attempts.saturating_add(1);
             match relational_attempt.outcome {
                 RelationalAttemptOutcome::Succeeded => {
@@ -3922,7 +3919,10 @@ impl RelationalTransitionModel {
         }
 
         let mut candidates = Vec::new();
-        for (relations, (dependencies, evidence, _)) in groups {
+        for (relations, (dependencies, evidence)) in groups {
+            let Some(dependencies) = dependencies else {
+                continue;
+            };
             if evidence.attempts < minimum_attempts || dependencies.len() < 2 {
                 continue;
             }

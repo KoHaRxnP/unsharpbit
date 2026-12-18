@@ -8932,4 +8932,97 @@ mod tests {
         assert!(model.attribute_refinement_validations("start").is_empty());
         let _ = target;
     }
+ 
+    #[test]
+    fn dependency_conditioned_prediction_separates_applicability_from_outcome() {
+        let source = {
+            let mut state = RelationalState::new();
+            state.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+            state
+        };
+        let pattern = RelationalPattern::new([PatternRelation::new(
+            PatternTerm::variable("service").unwrap(),
+            relation("uses"),
+            PatternTerm::variable("database").unwrap(),
+        )]).unwrap();
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::Predicted,
+            prediction: Some(RelationalPredictedOutcome::Succeeded),
+            matching_patterns: vec![RelationalPatternEvidence {
+                pattern: pattern.clone(),
+                attempts: 4,
+                succeeded: 4,
+                failed: 0,
+                inconclusive: 0,
+            }],
+            decisive_attempts: 4,
+        };
+        let dependency = PredictionDependency::Relation {
+            relation: pattern.relations[0].clone(),
+            expected: RelationTruth::Holds,
+        };
+        let empty_attributes = EntityAttributeState::new();
+
+        let mut satisfied = RelationalState::new();
+        satisfied.observe(observation("svc", "uses", "db", RelationTruth::Holds)).unwrap();
+        assert!(matches!(
+            assess_dependency_conditioned_prediction(
+                &assessment, &source, &satisfied, &empty_attributes, std::slice::from_ref(&dependency)
+            ),
+            DependencyConditionedPredictionAssessment::Applicable {
+                predicted_outcome: RelationalPredictedOutcome::Succeeded,
+                ..
+            }
+        ));
+
+        let mut violated = RelationalState::new();
+        violated.observe(observation("svc", "uses", "db", RelationTruth::DoesNotHold)).unwrap();
+        assert!(matches!(
+            assess_dependency_conditioned_prediction(
+                &assessment, &source, &violated, &empty_attributes, std::slice::from_ref(&dependency)
+            ),
+            DependencyConditionedPredictionAssessment::NotApplicable { .. }
+        ));
+
+        let unknown = RelationalState::new();
+        assert!(matches!(
+            assess_dependency_conditioned_prediction(
+                &assessment, &source, &unknown, &empty_attributes, std::slice::from_ref(&dependency)
+            ),
+            DependencyConditionedPredictionAssessment::Unknown { .. }
+        ));
+
+        let mut second_assessment = assessment.clone();
+        second_assessment.prediction = Some(RelationalPredictedOutcome::Failed);
+        assert!(matches!(
+            assess_dependency_conditioned_prediction(
+                &second_assessment, &source, &satisfied, &empty_attributes, &[dependency]
+            ),
+            DependencyConditionedPredictionAssessment::Applicable {
+                predicted_outcome: RelationalPredictedOutcome::Failed,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn dependency_conditioned_prediction_abstains_without_usable_pattern() {
+        let assessment = RelationalOutcomeAssessment {
+            status: RelationalPredictionStatus::InsufficientDecisiveEvidence,
+            prediction: None,
+            matching_patterns: Vec::new(),
+            decisive_attempts: 0,
+        };
+        assert_eq!(
+            assess_dependency_conditioned_prediction(
+                &assessment,
+                &RelationalState::new(),
+                &RelationalState::new(),
+                &EntityAttributeState::new(),
+                &[],
+            ),
+            DependencyConditionedPredictionAssessment::NoUsableDependencyPattern
+        );
+    }
+
 }

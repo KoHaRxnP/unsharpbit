@@ -2446,6 +2446,7 @@ pub struct RelationalTransitionModel {
     attribute_pattern_validations: BTreeMap<String, Vec<EntityAttributePatternValidation>>,
     attribute_prediction_evaluations: BTreeMap<String, Vec<EntityAttributePredictionEvaluation>>,
     attribute_refinement_validations: BTreeMap<String, Vec<EntityAttributeRefinementValidation>>,
+    relational_change_pattern_validations: BTreeMap<String, Vec<RelationalChangePatternValidation>>,
 }
 
 impl RelationalTransitionModel {

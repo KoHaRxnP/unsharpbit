@@ -2937,7 +2937,8 @@ pub struct RelationalTransitionModel {
     dependency_conditioned_prediction_evaluations:
         BTreeMap<String, Vec<DependencyConditionedPredictionEvaluation>>,
     dependency_condition_post_history: BTreeMap<String, Vec<DependencyConditionPostHistoryRecord>>,
-    dependency_condition_reassessments: BTreeMap<String, Vec<DependencyConditionReassessmentRecord>>,
+    dependency_condition_reassessments:
+        BTreeMap<String, Vec<DependencyConditionReassessmentRecord>>,
     prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
     prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
@@ -10503,7 +10504,10 @@ mod tests {
                 .unwrap(),
             DependencyConditionReassessmentStatus::AllSatisfied
         );
-        assert_eq!(model.dependency_condition_reassessments_for("deploy").len(), 2);
+        assert_eq!(
+            model.dependency_condition_reassessments_for("deploy").len(),
+            2
+        );
         assert_eq!(
             model.dependency_conditioned_prediction_evaluations_for("deploy")[0].assessment,
             original

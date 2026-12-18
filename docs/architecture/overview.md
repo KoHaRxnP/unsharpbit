@@ -256,6 +256,26 @@ exact equality only: no numeric ranges, arithmetic, inferred defaults, or
 automatic dependency discovery are implied. This is an applicability check,
 not a causal explanation, trust transfer, planner gate, or world-state update.
 
+## Dependency-conditioned prediction assessment
+
+`assess_dependency_conditioned_prediction` combines an existing predicted
+relational outcome with an explicit typed dependency conjunction. It returns
+the predicted success/failure outcome only when every declared relation or
+attribute condition is explicitly satisfied.
+
+An explicit dependency mismatch yields NotApplicable, not a failed
+prediction. A missing condition yields Unknown, including when another clause
+is already violated; satisfied, missing, and violated clauses remain
+inspectable. A missing or ambiguous source pattern abstains. The assessment
+does not compare the predicted outcome with an executed action result: it
+answers only whether the prediction's declared context is currently
+applicable.
+
+This is an applicability filter, not causal evidence or proof that the
+prediction is accurate. It does not mutate evidence or world state, transfer
+trust, reorder actions, or affect planning. Prediction correctness still
+requires an independent post-execution observation and evaluation.
+
 ## Historical prediction context applicability
 
 `assess_relational_prediction_context_applicability` classifies a stored

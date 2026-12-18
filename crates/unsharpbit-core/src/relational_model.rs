@@ -1384,6 +1384,96 @@ pub struct DependencyConditionedPredictionEvaluation {
     pub context: RelationalState,
 }
 
+/// How one frozen dependency condition appears in a later observation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DependencyConditionPostStatus {
+    Preserved,
+    ExplicitlyViolated,
+    Unknown,
+}
+
+/// Explicitly observed post-execution value for one dependency clause.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DependencyConditionPostObservation {
+    Relation(Option<RelationTruth>),
+    Attribute(Option<AttributeValue>),
+}
+
+/// Descriptive comparison of frozen pre-execution dependencies with a later
+/// snapshot. This does not revise applicability or the prediction verdict.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyConditionPostEvaluation {
+    pub dependency: ResolvedPredictionDependency,
+    pub status: DependencyConditionPostStatus,
+    pub observation: DependencyConditionPostObservation,
+}
+
+/// Compare each clause from a frozen pre-execution assessment with a later
+/// relational/attribute snapshot. Missing post-action evidence remains Unknown.
+pub fn assess_dependency_conditions_after_execution(
+    evaluation: &DependencyConditionedPredictionEvaluation,
+    after: &RelationalState,
+    after_attributes: &EntityAttributeState,
+) -> Vec<DependencyConditionPostEvaluation> {
+    let dependencies = match &evaluation.assessment {
+        DependencyConditionedPredictionAssessment::Applicable { dependencies, .. } => {
+            dependencies.clone()
+        }
+        DependencyConditionedPredictionAssessment::NotApplicable {
+            satisfied,
+            violated,
+        } => satisfied.iter().chain(violated).cloned().collect(),
+        DependencyConditionedPredictionAssessment::Unknown {
+            satisfied,
+            missing,
+            violated,
+        } => satisfied
+            .iter()
+            .chain(missing)
+            .chain(violated)
+            .cloned()
+            .collect(),
+        DependencyConditionedPredictionAssessment::NoUsableDependencyPattern
+        | DependencyConditionedPredictionAssessment::AmbiguousSourceBinding => Vec::new(),
+    };
+
+    dependencies
+        .into_iter()
+        .map(|dependency| match &dependency {
+            ResolvedPredictionDependency::Relation { fact, expected } => {
+                let actual = after.truth_of(fact);
+                let status = match actual {
+                    Some(value) if value == *expected => DependencyConditionPostStatus::Preserved,
+                    Some(_) => DependencyConditionPostStatus::ExplicitlyViolated,
+                    None => DependencyConditionPostStatus::Unknown,
+                };
+                DependencyConditionPostEvaluation {
+                    dependency,
+                    status,
+                    observation: DependencyConditionPostObservation::Relation(actual),
+                }
+            }
+            ResolvedPredictionDependency::Attribute {
+                entity,
+                attribute,
+                expected,
+            } => {
+                let actual = after_attributes.value_of(entity, attribute).cloned();
+                let status = match &actual {
+                    Some(value) if value == expected => DependencyConditionPostStatus::Preserved,
+                    Some(_) => DependencyConditionPostStatus::ExplicitlyViolated,
+                    None => DependencyConditionPostStatus::Unknown,
+                };
+                DependencyConditionPostEvaluation {
+                    dependency,
+                    status,
+                    observation: DependencyConditionPostObservation::Attribute(actual),
+                }
+            }
+        })
+        .collect()
+}
+
 /// Immutable evaluation tied to a prediction made before execution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelationalPredictionEvaluation {
@@ -9115,6 +9205,81 @@ mod tests {
             ),
             DependencyConditionedPredictionAssessment::NoUsableDependencyPattern
         );
+    }
+
+    #[test]
+    fn post_execution_dependency_assessment_is_descriptive_and_preserves_verdict() {
+        let fact = RelationalFact::new(entity("svc"), relation("uses"), entity("db"));
+        let attribute = attribute("status");
+        let mut after_attributes = EntityAttributeState::new();
+        after_attributes.observe_attribute(EntityAttributeObservation {
+            entity: entity("svc"),
+            attribute: attribute.clone(),
+            value: AttributeValue::text("offline"),
+        }).unwrap();
+        let evaluation = DependencyConditionedPredictionEvaluation {
+            assessment: DependencyConditionedPredictionAssessment::Applicable {
+                predicted_outcome: RelationalPredictedOutcome::Succeeded,
+                dependencies: vec![
+                    ResolvedPredictionDependency::Relation {
+                        fact: fact.clone(),
+                        expected: RelationTruth::Holds,
+                    },
+                    ResolvedPredictionDependency::Attribute {
+                        entity: entity("svc"),
+                        attribute,
+                        expected: AttributeValue::text("online"),
+                    },
+                ],
+            },
+            observed: RelationalAttemptOutcome::Succeeded,
+            verdict: Some(RelationalPredictionVerdict::Correct),
+            context: RelationalState::new(),
+        };
+        let mut after = RelationalState::new();
+        after.observe(RelationObservation {
+            fact,
+            truth: RelationTruth::DoesNotHold,
+        }).unwrap();
+
+        let result = assess_dependency_conditions_after_execution(
+            &evaluation,
+            &after,
+            &after_attributes,
+        );
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().all(|item| {
+            item.status == DependencyConditionPostStatus::ExplicitlyViolated
+        }));
+        assert_eq!(
+            evaluation.verdict,
+            Some(RelationalPredictionVerdict::Correct),
+            "post-action dependency changes must not rewrite the frozen prediction verdict"
+        );
+    }
+
+    #[test]
+    fn post_execution_missing_dependency_observation_remains_unknown() {
+        let evaluation = DependencyConditionedPredictionEvaluation {
+            assessment: DependencyConditionedPredictionAssessment::Unknown {
+                satisfied: Vec::new(),
+                missing: vec![ResolvedPredictionDependency::Relation {
+                    fact: RelationalFact::new(entity("svc"), relation("uses"), entity("db")),
+                    expected: RelationTruth::Holds,
+                }],
+                violated: Vec::new(),
+            },
+            observed: RelationalAttemptOutcome::Inconclusive,
+            verdict: None,
+            context: RelationalState::new(),
+        };
+        let result = assess_dependency_conditions_after_execution(
+            &evaluation,
+            &RelationalState::new(),
+            &EntityAttributeState::new(),
+        );
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].status, DependencyConditionPostStatus::Unknown);
     }
 
     #[test]

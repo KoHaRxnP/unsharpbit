@@ -1438,6 +1438,17 @@ pub struct EntityAttributeChangePatternEvidence {
     pub inconclusive: u64,
 }
 
+/// A data-derived attribute-change hypothesis candidate. It is a review
+/// artifact only and is never retained or activated automatically.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiscoveredAttributeChangeHypothesis {
+    pub action_name: String,
+    pub context_pattern: RelationalPattern,
+    pub change_pattern: EntityAttributeChangePattern,
+    pub evidence: EntityAttributeChangePatternEvidence,
+}
+
+
 /// Exact difference between two partial typed-attribute states.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityAttributeDelta {
@@ -3637,6 +3648,55 @@ impl RelationalTransitionModel {
             .into_values()
             .filter(|evidence| evidence.attempts >= minimum_support)
             .collect()
+    }
+
+    /// Discover candidate attribute-change hypotheses from paired relational
+    /// and attribute attempt histories. Candidates require repeated observations
+    /// and are returned for review; this method does not retain, validate, or
+    /// activate them. Evidence is descriptive temporal association only.
+    pub fn discover_attribute_change_hypotheses(
+        &self,
+        action_name: &str,
+        minimum_observations: u64,
+        max_entities: usize,
+        max_relations: usize,
+    ) -> Vec<DiscoveredAttributeChangeHypothesis> {
+        let relational = self.attempts_for(action_name);
+        let attributes = self.attribute_attempts_for(action_name);
+        if relational.len() != attributes.len() || minimum_observations == 0 {
+            return Vec::new();
+        }
+        let mut contexts: BTreeMap<Vec<PatternRelation>, RelationalState> = BTreeMap::new();
+        for attempt in relational {
+            if let Some(pattern) = canonical_pattern(&attempt.before, max_entities, max_relations) {
+                contexts.entry(pattern.relations).or_insert_with(|| attempt.before.clone());
+            }
+        }
+        let mut candidates = Vec::new();
+        for (relations, representative) in contexts {
+            let context_pattern = RelationalPattern { relations };
+            let evidence = self.attribute_change_pattern_evidence_in_matching_contexts(
+                action_name,
+                &representative,
+                max_entities,
+                max_relations,
+            );
+            for (change_pattern, change_evidence) in evidence {
+                if change_evidence.observed >= minimum_observations {
+                    candidates.push(DiscoveredAttributeChangeHypothesis {
+                        action_name: action_name.to_owned(),
+                        context_pattern: context_pattern.clone(),
+                        change_pattern,
+                        evidence: change_evidence,
+                    });
+                }
+            }
+        }
+        candidates.sort_by(|left, right| {
+            left.context_pattern.relations.cmp(&right.context_pattern.relations)
+                .then_with(|| left.change_pattern.cmp(&right.change_pattern))
+        });
+        candidates
     }
 
     /// Query prior outcome experience for a new state before executing an action.
@@ -7207,6 +7267,44 @@ mod tests {
             assess_prediction_dependencies(&assessment, &source, &unknown),
             RelationalPredictionDependencyAssessment::Unknown { .. }
         ));
+    }
+
+    #[test]
+    fn discovered_attribute_hypotheses_are_review_only_and_require_repeated_observations() {
+        let mut model = RelationalTransitionModel::new();
+        let relation = observation("api", "uses", "db", RelationTruth::Holds);
+        for _ in 0..2 {
+            let mut before_relational = RelationalState::new();
+            before_relational.observe(relation.clone()).unwrap();
+            let mut after_relational = before_relational.clone();
+            after_relational.observe(observation("api", "healthy", "true", RelationTruth::Holds)).unwrap();
+
+            let mut before_attributes = EntityAttributeState::new();
+            before_attributes.observe_attribute(EntityAttributeObservation {
+                entity: entity("api"),
+                attribute: AttributeType::new("replicas").unwrap(),
+                value: AttributeValue::Integer(2),
+            }).unwrap();
+            let mut after_attributes = EntityAttributeState::new();
+            after_attributes.observe_attribute(EntityAttributeObservation {
+                entity: entity("api"),
+                attribute: AttributeType::new("replicas").unwrap(),
+                value: AttributeValue::Integer(3),
+            }).unwrap();
+
+            model.record_attempt("scale", before_relational, after_relational, RelationalAttemptOutcome::Succeeded).unwrap();
+            model.record_attribute_attempt("scale", before_attributes, after_attributes, RelationalAttemptOutcome::Succeeded).unwrap();
+        }
+
+        let candidates = model.discover_attribute_change_hypotheses("scale", 2, 7, 16);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].evidence.observed, 2);
+        assert_eq!(candidates[0].evidence.attempts, 2);
+        assert!(model.attribute_pattern_validations_for("scale").is_empty());
+        assert_eq!(
+            model.discover_attribute_change_hypotheses("scale", 3, 7, 16).len(),
+            0
+        );
     }
 
     #[test]

@@ -1373,6 +1373,17 @@ pub struct RelationalContextReferenceReport {
     pub budget_exceeded_contexts: u64,
 }
 
+/// Prospective result for a prediction whose dependency applicability was
+/// assessed before execution. Non-applicable and unknown conditions abstain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyConditionedPredictionEvaluation {
+    pub assessment: DependencyConditionedPredictionAssessment,
+    pub observed: RelationalAttemptOutcome,
+    pub verdict: Option<RelationalPredictionVerdict>,
+    /// Exact context in which dependency applicability was assessed.
+    pub context: RelationalState,
+}
+
 /// Immutable evaluation tied to a prediction made before execution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelationalPredictionEvaluation {
@@ -2597,6 +2608,7 @@ pub struct EntityAttributePredictionPerformance {
 pub struct RelationalTransitionModel {
     attempts: BTreeMap<String, Vec<RelationalAttempt>>,
     prediction_evaluations: BTreeMap<String, Vec<RelationalPredictionEvaluation>>,
+    dependency_conditioned_prediction_evaluations: BTreeMap<String, Vec<DependencyConditionedPredictionEvaluation>>,
     prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
     prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
@@ -4462,6 +4474,61 @@ impl RelationalTransitionModel {
             outcome,
             applied_refinement: None,
         }
+    }
+
+    /// Record the post-execution verdict for a dependency-conditioned
+    /// prediction. Applicability is frozen from the pre-execution assessment:
+    /// NotApplicable and Unknown are retained as abstentions, never scored as
+    /// incorrect predictions. This record does not alter ordinary trust windows.
+    pub fn record_dependency_conditioned_prediction_evaluation(
+        &mut self,
+        action_name: &str,
+        assessment: DependencyConditionedPredictionAssessment,
+        observed: RelationalAttemptOutcome,
+        context: &RelationalState,
+    ) -> Result<Option<RelationalPredictionVerdict>, RelationalModelError> {
+        if action_name.trim().is_empty() {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        let predicted = match &assessment {
+            DependencyConditionedPredictionAssessment::Applicable {
+                predicted_outcome, ..
+            } => Some(*predicted_outcome),
+            _ => None,
+        };
+        let verdict = match (predicted, observed) {
+            (Some(RelationalPredictedOutcome::Succeeded), RelationalAttemptOutcome::Succeeded)
+            | (Some(RelationalPredictedOutcome::Failed), RelationalAttemptOutcome::Failed) => {
+                Some(RelationalPredictionVerdict::Correct)
+            }
+            (Some(_), RelationalAttemptOutcome::Succeeded)
+            | (Some(_), RelationalAttemptOutcome::Failed) => {
+                Some(RelationalPredictionVerdict::Incorrect)
+            }
+            (_, RelationalAttemptOutcome::Inconclusive) | (None, _) => None,
+        };
+        self.dependency_conditioned_prediction_evaluations
+            .entry(action_name.to_owned())
+            .or_default()
+            .push(DependencyConditionedPredictionEvaluation {
+                assessment,
+                observed,
+                verdict,
+                context: context.clone(),
+            });
+        Ok(verdict)
+    }
+
+    /// Retrieve dependency-conditioned evaluations separately from ordinary
+    /// prediction evaluations and trust statistics.
+    pub fn dependency_conditioned_prediction_evaluations_for(
+        &self,
+        action_name: &str,
+    ) -> &[DependencyConditionedPredictionEvaluation] {
+        self.dependency_conditioned_prediction_evaluations
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     /// Score a prediction captured before execution without associating it with a context.

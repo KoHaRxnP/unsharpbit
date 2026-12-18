@@ -1412,6 +1412,7 @@ pub struct DependencyConditionPostEvaluation {
 /// evaluation by its zero-based index within that action's evaluation history.
 /// Repeated records for one evaluation represent later observations over time.
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// The record preserves each caller-provided partial snapshot as-is.
 pub struct DependencyConditionPostHistoryRecord {
     pub evaluation_index: usize,
     pub after: RelationalState,

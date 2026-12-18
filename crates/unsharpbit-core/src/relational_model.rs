@@ -1448,7 +1448,6 @@ pub struct DiscoveredAttributeChangeHypothesis {
     pub evidence: EntityAttributeChangePatternEvidence,
 }
 
-
 /// Exact difference between two partial typed-attribute states.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityAttributeDelta {
@@ -3669,7 +3668,9 @@ impl RelationalTransitionModel {
         let mut contexts: BTreeMap<Vec<PatternRelation>, RelationalState> = BTreeMap::new();
         for attempt in relational {
             if let Some(pattern) = canonical_pattern(&attempt.before, max_entities, max_relations) {
-                contexts.entry(pattern.relations).or_insert_with(|| attempt.before.clone());
+                contexts
+                    .entry(pattern.relations)
+                    .or_insert_with(|| attempt.before.clone());
             }
         }
         let mut candidates = Vec::new();
@@ -3693,7 +3694,9 @@ impl RelationalTransitionModel {
             }
         }
         candidates.sort_by(|left, right| {
-            left.context_pattern.relations.cmp(&right.context_pattern.relations)
+            left.context_pattern
+                .relations
+                .cmp(&right.context_pattern.relations)
                 .then_with(|| left.change_pattern.cmp(&right.change_pattern))
         });
         candidates
@@ -7277,23 +7280,43 @@ mod tests {
             let mut before_relational = RelationalState::new();
             before_relational.observe(relation.clone()).unwrap();
             let mut after_relational = before_relational.clone();
-            after_relational.observe(observation("api", "healthy", "true", RelationTruth::Holds)).unwrap();
+            after_relational
+                .observe(observation("api", "healthy", "true", RelationTruth::Holds))
+                .unwrap();
 
             let mut before_attributes = EntityAttributeState::new();
-            before_attributes.observe_attribute(EntityAttributeObservation {
-                entity: entity("api"),
-                attribute: AttributeType::new("replicas").unwrap(),
-                value: AttributeValue::Integer(2),
-            }).unwrap();
+            before_attributes
+                .observe_attribute(EntityAttributeObservation {
+                    entity: entity("api"),
+                    attribute: AttributeType::new("replicas").unwrap(),
+                    value: AttributeValue::Integer(2),
+                })
+                .unwrap();
             let mut after_attributes = EntityAttributeState::new();
-            after_attributes.observe_attribute(EntityAttributeObservation {
-                entity: entity("api"),
-                attribute: AttributeType::new("replicas").unwrap(),
-                value: AttributeValue::Integer(3),
-            }).unwrap();
+            after_attributes
+                .observe_attribute(EntityAttributeObservation {
+                    entity: entity("api"),
+                    attribute: AttributeType::new("replicas").unwrap(),
+                    value: AttributeValue::Integer(3),
+                })
+                .unwrap();
 
-            model.record_attempt("scale", before_relational, after_relational, RelationalAttemptOutcome::Succeeded).unwrap();
-            model.record_attribute_attempt("scale", before_attributes, after_attributes, RelationalAttemptOutcome::Succeeded).unwrap();
+            model
+                .record_attempt(
+                    "scale",
+                    before_relational,
+                    after_relational,
+                    RelationalAttemptOutcome::Succeeded,
+                )
+                .unwrap();
+            model
+                .record_attribute_attempt(
+                    "scale",
+                    before_attributes,
+                    after_attributes,
+                    RelationalAttemptOutcome::Succeeded,
+                )
+                .unwrap();
         }
 
         let candidates = model.discover_attribute_change_hypotheses("scale", 2, 7, 16);
@@ -7302,7 +7325,9 @@ mod tests {
         assert_eq!(candidates[0].evidence.attempts, 2);
         assert!(model.attribute_pattern_validations_for("scale").is_empty());
         assert_eq!(
-            model.discover_attribute_change_hypotheses("scale", 3, 7, 16).len(),
+            model
+                .discover_attribute_change_hypotheses("scale", 3, 7, 16)
+                .len(),
             0
         );
     }

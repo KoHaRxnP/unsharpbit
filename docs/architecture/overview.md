@@ -176,6 +176,28 @@ world model. The result is advisory evidence for a higher-level revalidation
 policy. A broader dependency contract will require explicit negative
 preconditions, attribute dependencies, and validated semantics for each.
 
+## Discovering attribute-change hypotheses
+
+`discover_attribute_change_hypotheses` scans paired relational and typed
+attribute attempt histories. It groups attempts by bounded canonical
+pre-action relational context, then aggregates attribute changes only across
+uniquely mapped instances of that context. A candidate is returned only after
+the requested number of explicit observations has been reached.
+
+The returned `DiscoveredAttributeChangeHypothesis` contains the context
+pattern, the entity-independent attribute-change pattern, and descriptive
+attempt/observed/succeeded/failed/inconclusive counts. It is a review artifact:
+discovery does not retain the hypothesis, create validation counters, predict
+future outcomes, or influence planning. Callers must explicitly review and
+submit a candidate to the existing prospective-validation path. Histories must
+be paired one-to-one; if relational and attribute attempt counts differ, the
+discovery operation abstains. Ambiguous context embeddings and non-injective
+entity bindings are excluded.
+
+Repeated temporal association is not evidence of causality. In particular,
+the recorded action outcome is reported separately from whether the attribute
+change was observed; neither establishes that the action caused the change.
+
 ## Typed prediction dependencies
 
 `assess_typed_prediction_dependencies` evaluates an explicit conjunction of

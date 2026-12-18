@@ -9210,7 +9210,7 @@ mod tests {
     #[test]
     fn post_execution_dependency_assessment_is_descriptive_and_preserves_verdict() {
         let fact = RelationalFact::new(entity("svc"), relation("uses"), entity("db"));
-        let attribute = attribute("status");
+        let attribute = AttributeType::new("status").unwrap();
         let mut after_attributes = EntityAttributeState::new();
         after_attributes.observe_attribute(EntityAttributeObservation {
             entity: entity("svc"),

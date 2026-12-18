@@ -2712,8 +2712,7 @@ pub struct RelationalTransitionModel {
     prediction_evaluations: BTreeMap<String, Vec<RelationalPredictionEvaluation>>,
     dependency_conditioned_prediction_evaluations:
         BTreeMap<String, Vec<DependencyConditionedPredictionEvaluation>>,
-    dependency_condition_post_history:
-        BTreeMap<String, Vec<DependencyConditionPostHistoryRecord>>,
+    dependency_condition_post_history: BTreeMap<String, Vec<DependencyConditionPostHistoryRecord>>,
     prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
     prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
@@ -9370,7 +9369,10 @@ mod tests {
         let history = model.dependency_condition_post_history_for("deploy");
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].evaluation_index, 0);
-        assert_eq!(history[0].clauses[0].status, DependencyConditionPostStatus::Preserved);
+        assert_eq!(
+            history[0].clauses[0].status,
+            DependencyConditionPostStatus::Preserved
+        );
         assert_eq!(history[1].evaluation_index, 0);
         assert_eq!(
             history[1].clauses[0].status,
@@ -9394,7 +9396,9 @@ mod tests {
             ),
             Err(RelationalModelError::InvalidDependencyConditionedEvaluationIndex)
         );
-        assert!(model.dependency_condition_post_history_for("deploy").is_empty());
+        assert!(model
+            .dependency_condition_post_history_for("deploy")
+            .is_empty());
     }
 
     #[test]

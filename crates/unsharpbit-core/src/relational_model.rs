@@ -4819,10 +4819,8 @@ impl RelationalTransitionModel {
             evaluation_index,
             observed: evaluation.observed,
             verdict: evaluation.verdict,
-            post_state: self.dependency_condition_post_history_summary(
-                action_name,
-                evaluation_index,
-            ),
+            post_state: self
+                .dependency_condition_post_history_summary(action_name, evaluation_index),
         })
     }
 
@@ -9657,7 +9655,10 @@ mod tests {
             .unwrap();
         assert_eq!(summary.evaluation_index, 0);
         assert_eq!(summary.observed, RelationalAttemptOutcome::Failed);
-        assert_eq!(summary.verdict, Some(RelationalPredictionVerdict::Incorrect));
+        assert_eq!(
+            summary.verdict,
+            Some(RelationalPredictionVerdict::Incorrect)
+        );
         assert_eq!(summary.post_state.snapshot_count, 1);
         assert_eq!(summary.post_state.clauses.len(), 1);
         assert_eq!(

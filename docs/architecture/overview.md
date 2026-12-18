@@ -290,3 +290,28 @@ unknown in the target. It does not mean those relations ceased to exist.
 Only an explicit Holds-to-DoesNotHold observation is a known negative truth
 change. The comparison is descriptive and does not alter prediction trust,
 reference evidence, planning, or execution.
+
+## Discovering typed dependency conjunctions
+
+`discover_prediction_dependency_conjunctions` scans paired relational and
+typed-attribute pre-action histories. Within each bounded canonical relational
+context, it retains only relation polarities and typed attribute values that
+were explicitly present in every paired attempt. Entity IDs are represented
+through the unique context-pattern variable binding; ambiguous and
+non-injective bindings are excluded. Histories must be paired one-to-one or
+discovery abstains.
+
+A candidate is emitted only when at least two typed conditions are shared and
+the minimum attempt count is met. Its evidence reports all attempts and the
+executor outcomes separately. `supported_outcome` returns an outcome only
+when the minimum decisive sample is reached and all decisive outcomes agree;
+mixed success/failure evidence abstains. Inconclusive attempts are counted but
+do not count as decisive.
+
+These conjunctions are descriptive review artifacts. Conditions common to
+historical attempts are not necessarily necessary, sufficient, or causal.
+The current discovery pass does not compare against counterfactual states,
+perform feature selection, accept hypotheses, or activate them as prediction
+contracts. It does not change execution, trust, or planning. Any later
+validation path must remain prospective and preserve Unknown when a condition
+is not observed.

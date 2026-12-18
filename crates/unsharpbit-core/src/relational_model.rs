@@ -1408,6 +1408,17 @@ pub struct DependencyConditionPostEvaluation {
     pub observation: DependencyConditionPostObservation,
 }
 
+/// One append-only post-execution snapshot linked to a dependency-conditioned
+/// evaluation by its zero-based index within that action's evaluation history.
+/// Repeated records for one evaluation represent later observations over time.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyConditionPostHistoryRecord {
+    pub evaluation_index: usize,
+    pub after: RelationalState,
+    pub after_attributes: EntityAttributeState,
+    pub clauses: Vec<DependencyConditionPostEvaluation>,
+}
+
 /// Compare each clause from a frozen pre-execution assessment with a later
 /// relational/attribute snapshot. Missing post-action evidence remains Unknown.
 pub fn assess_dependency_conditions_after_execution(
@@ -1580,6 +1591,7 @@ pub enum RelationalModelError {
     ConflictingObservation,
     ConflictingAttributeObservation,
     NonMonotonicSnapshotSequence,
+    InvalidDependencyConditionedEvaluationIndex,
 }
 
 /// An attribute change explicitly visible across two partial snapshots.
@@ -2700,6 +2712,8 @@ pub struct RelationalTransitionModel {
     prediction_evaluations: BTreeMap<String, Vec<RelationalPredictionEvaluation>>,
     dependency_conditioned_prediction_evaluations:
         BTreeMap<String, Vec<DependencyConditionedPredictionEvaluation>>,
+    dependency_condition_post_history:
+        BTreeMap<String, Vec<DependencyConditionPostHistoryRecord>>,
     prediction_performance: BTreeMap<String, RelationalPredictionPerformance>,
     prediction_error_analyses: BTreeMap<String, Vec<RelationalPredictionErrorAnalysis>>,
     refinement_validations: BTreeMap<String, Vec<RelationalRefinementValidation>>,
@@ -4609,6 +4623,48 @@ impl RelationalTransitionModel {
                 context: context.clone(),
             });
         Ok(verdict)
+    }
+
+    /// Append a later observation of the dependency clauses associated with
+    /// one previously recorded evaluation. The evaluation is never rewritten;
+    /// multiple snapshots may be appended to preserve longitudinal evidence.
+    pub fn record_dependency_condition_post_observation(
+        &mut self,
+        action_name: &str,
+        evaluation_index: usize,
+        after: RelationalState,
+        after_attributes: EntityAttributeState,
+    ) -> Result<(), RelationalModelError> {
+        if action_name.trim().is_empty() {
+            return Err(RelationalModelError::EmptyActionName);
+        }
+        let evaluation = self
+            .dependency_conditioned_prediction_evaluations_for(action_name)
+            .get(evaluation_index)
+            .ok_or(RelationalModelError::InvalidDependencyConditionedEvaluationIndex)?;
+        let clauses =
+            assess_dependency_conditions_after_execution(evaluation, &after, &after_attributes);
+        self.dependency_condition_post_history
+            .entry(action_name.to_owned())
+            .or_default()
+            .push(DependencyConditionPostHistoryRecord {
+                evaluation_index,
+                after,
+                after_attributes,
+                clauses,
+            });
+        Ok(())
+    }
+
+    /// Return append-only post-execution observations in recording order.
+    pub fn dependency_condition_post_history_for(
+        &self,
+        action_name: &str,
+    ) -> &[DependencyConditionPostHistoryRecord] {
+        self.dependency_condition_post_history
+            .get(action_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     /// Retrieve dependency-conditioned evaluations separately from ordinary
@@ -9257,6 +9313,88 @@ mod tests {
             Some(RelationalPredictionVerdict::Correct),
             "post-action dependency changes must not rewrite the frozen prediction verdict"
         );
+    }
+
+    #[test]
+    fn dependency_condition_post_history_appends_without_rewriting_prediction() {
+        let fact = fact("svc", "uses", "db");
+        let assessment = DependencyConditionedPredictionAssessment::Applicable {
+            predicted_outcome: RelationalPredictedOutcome::Succeeded,
+            dependencies: vec![ResolvedPredictionDependency::Relation {
+                fact: fact.clone(),
+                expected: RelationTruth::Holds,
+            }],
+        };
+        let mut model = RelationalTransitionModel::new();
+        model
+            .record_dependency_conditioned_prediction_evaluation(
+                "deploy",
+                assessment,
+                RelationalAttemptOutcome::Succeeded,
+                &RelationalState::new(),
+            )
+            .unwrap();
+
+        let mut first = RelationalState::new();
+        first
+            .observe(RelationObservation {
+                fact: fact.clone(),
+                truth: RelationTruth::Holds,
+            })
+            .unwrap();
+        model
+            .record_dependency_condition_post_observation(
+                "deploy",
+                0,
+                first.clone(),
+                EntityAttributeState::new(),
+            )
+            .unwrap();
+
+        let mut second = RelationalState::new();
+        second
+            .observe(RelationObservation {
+                fact,
+                truth: RelationTruth::DoesNotHold,
+            })
+            .unwrap();
+        model
+            .record_dependency_condition_post_observation(
+                "deploy",
+                0,
+                second,
+                EntityAttributeState::new(),
+            )
+            .unwrap();
+
+        let history = model.dependency_condition_post_history_for("deploy");
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].evaluation_index, 0);
+        assert_eq!(history[0].clauses[0].status, DependencyConditionPostStatus::Preserved);
+        assert_eq!(history[1].evaluation_index, 0);
+        assert_eq!(
+            history[1].clauses[0].status,
+            DependencyConditionPostStatus::ExplicitlyViolated
+        );
+        assert_eq!(
+            model.dependency_conditioned_prediction_evaluations_for("deploy")[0].verdict,
+            Some(RelationalPredictionVerdict::Correct)
+        );
+    }
+
+    #[test]
+    fn dependency_condition_post_history_rejects_unknown_evaluation_index() {
+        let mut model = RelationalTransitionModel::new();
+        assert_eq!(
+            model.record_dependency_condition_post_observation(
+                "deploy",
+                0,
+                RelationalState::new(),
+                EntityAttributeState::new(),
+            ),
+            Err(RelationalModelError::InvalidDependencyConditionedEvaluationIndex)
+        );
+        assert!(model.dependency_condition_post_history_for("deploy").is_empty());
     }
 
     #[test]

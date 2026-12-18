@@ -155,6 +155,24 @@ that exact snapshot has its own prediction evaluations. This API currently
 compares complete known relation graphs only; it does not infer changes from
 omitted facts or attempt approximate/partial graph matching.
 
+## Historical prediction context applicability
+
+`assess_relational_prediction_context_applicability` classifies a stored
+prediction evaluation against a target relational snapshot. Exact equality is
+reported as the same exact context. A unique entity-ID-renamed graph match is
+reported as reference-only; it does not transfer prediction trust or establish
+that action behavior is shared. Changed snapshots require revalidation.
+Ambiguous graph mappings, entity-budget exhaustion, and evaluations without a
+source context abstain explicitly.
+
+The current model does not retain a complete, sound dependency contract that
+could prove a changed relation irrelevant to a prediction. Therefore this API
+does not attempt to salvage predictions across changed contexts, even when a
+change may appear unrelated. It is a diagnostic classification only: it does
+not reuse predictions, update exact-context performance windows, reorder
+actions, or modify execution. This conservative boundary can be relaxed only
+after prediction dependencies and their validation semantics are explicit.
+
 ## Relational context comparison
 
 `compare_relational_contexts` classifies two relational snapshots as exact,

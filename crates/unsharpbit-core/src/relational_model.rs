@@ -1428,6 +1428,20 @@ pub struct DependencyConditionPostCounts {
     pub unknown: usize,
 }
 
+/// Counts of adjacent status pairs in append order for one exact clause.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DependencyConditionPostTransitions {
+    pub preserved_to_preserved: usize,
+    pub preserved_to_violated: usize,
+    pub preserved_to_unknown: usize,
+    pub violated_to_preserved: usize,
+    pub violated_to_violated: usize,
+    pub violated_to_unknown: usize,
+    pub unknown_to_preserved: usize,
+    pub unknown_to_violated: usize,
+    pub unknown_to_unknown: usize,
+}
+
 /// Ordered status history and descriptive counts for one exact dependency clause.
 /// Entity IDs and expected values are not canonicalized or merged.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -4731,6 +4745,20 @@ impl RelationalTransitionModel {
                         item.counts.explicitly_violated += 1
                     }
                     DependencyConditionPostStatus::Unknown => item.counts.unknown += 1,
+                }
+                if let Some(previous) = item.statuses.last().copied() {
+                    let count = match (previous, clause.status) {
+                        (DependencyConditionPostStatus::Preserved, DependencyConditionPostStatus::Preserved) => &mut item.transitions.preserved_to_preserved,
+                        (DependencyConditionPostStatus::Preserved, DependencyConditionPostStatus::ExplicitlyViolated) => &mut item.transitions.preserved_to_violated,
+                        (DependencyConditionPostStatus::Preserved, DependencyConditionPostStatus::Unknown) => &mut item.transitions.preserved_to_unknown,
+                        (DependencyConditionPostStatus::ExplicitlyViolated, DependencyConditionPostStatus::Preserved) => &mut item.transitions.violated_to_preserved,
+                        (DependencyConditionPostStatus::ExplicitlyViolated, DependencyConditionPostStatus::ExplicitlyViolated) => &mut item.transitions.violated_to_violated,
+                        (DependencyConditionPostStatus::ExplicitlyViolated, DependencyConditionPostStatus::Unknown) => &mut item.transitions.violated_to_unknown,
+                        (DependencyConditionPostStatus::Unknown, DependencyConditionPostStatus::Preserved) => &mut item.transitions.unknown_to_preserved,
+                        (DependencyConditionPostStatus::Unknown, DependencyConditionPostStatus::ExplicitlyViolated) => &mut item.transitions.unknown_to_violated,
+                        (DependencyConditionPostStatus::Unknown, DependencyConditionPostStatus::Unknown) => &mut item.transitions.unknown_to_unknown,
+                    };
+                    *count += 1;
                 }
                 item.statuses.push(clause.status);
             }

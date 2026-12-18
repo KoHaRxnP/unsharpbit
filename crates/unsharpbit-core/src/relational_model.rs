@@ -959,8 +959,7 @@ pub fn assess_prediction_dependencies(
             PatternTerm::Variable(name) => bindings.get(name).cloned(),
             PatternTerm::Constant(entity) => Some(entity.clone()),
         };
-        let (Some(subject), Some(object)) =
-            (resolve(&relation.subject), resolve(&relation.object))
+        let (Some(subject), Some(object)) = (resolve(&relation.subject), resolve(&relation.object))
         else {
             return RelationalPredictionDependencyAssessment::NoUsableDependencyPattern;
         };

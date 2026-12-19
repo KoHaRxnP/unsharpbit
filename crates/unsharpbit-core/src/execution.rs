@@ -5474,8 +5474,8 @@ mod observation_revalidation_adapter_tests {
             },
         )])
         .unwrap();
-        let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
-            .unwrap();
+        let mut store =
+            crate::revalidation_store::SqliteRevalidationStore::open_in_memory().unwrap();
         store
             .create_batch("resume-blocked", 1_000, 1, 1_000, &[(key.clone(), 1)])
             .unwrap();
@@ -5571,8 +5571,8 @@ mod observation_revalidation_adapter_tests {
         };
         let mut fairness = ObservationRevalidationFairnessTracker::default();
         let mut retries = ObservationRevalidationRetryTracker::default();
-        let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
-            .unwrap();
+        let mut store =
+            crate::revalidation_store::SqliteRevalidationStore::open_in_memory().unwrap();
         let costs = [(key.clone(), 1)].into_iter().collect();
 
         let report = controller

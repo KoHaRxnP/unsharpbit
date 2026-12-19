@@ -49,12 +49,25 @@ pub struct ObservationPromotionRecord {
     pub reports: Vec<ObservationReportProvenance>,
 }
 
+/// Append-only link between a superseded promotion and its explicit correction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationCorrectionRecord {
+    pub key: crate::observation::ObservationKey,
+    pub previous_value: String,
+    pub corrected_value: String,
+    pub previous_knowledge_revision: u64,
+    pub new_knowledge_revision: u64,
+    pub promotion_evidence_revision: u64,
+    pub correction_evidence_revision: u64,
+}
+
 /// Append-only in-memory event history. This is not durable or tamper-proof storage.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EvidenceLedger {
     revision: u64,
     entries: Vec<EvidenceEntry>,
     observation_promotions: Vec<ObservationPromotionRecord>,
+    observation_corrections: Vec<ObservationCorrectionRecord>,
 }
 
 impl EvidenceLedger {
@@ -71,6 +84,11 @@ impl EvidenceLedger {
     /// Explicit observation-to-knowledge promotion history.
     pub fn observation_promotions(&self) -> &[ObservationPromotionRecord] {
         &self.observation_promotions
+    }
+
+    /// Append-only explicit correction history.
+    pub fn observation_corrections(&self) -> &[ObservationCorrectionRecord] {
+        &self.observation_corrections
     }
 
     pub fn append(
@@ -130,6 +148,9 @@ pub enum KnowledgeError {
     ObservationPromotionNotAccepted,
     EmptyObservationPromotionValue,
     InvalidObservationPromotionProvenance,
+    ObservationAlreadyPromoted,
+    NoCurrentObservation,
+    ObservationCorrectionNotCandidate,
 }
 
 /// Current-state index. Historical events belong in EvidenceLedger.
@@ -137,6 +158,7 @@ pub enum KnowledgeError {
 pub struct KnowledgeBase {
     revision: u64,
     records: BTreeMap<String, EvidenceRecord>,
+    current_observation_values: BTreeMap<crate::observation::ObservationKey, String>,
 }
 
 impl KnowledgeBase {
@@ -151,6 +173,14 @@ impl KnowledgeBase {
     }
     pub fn entries(&self) -> impl Iterator<Item = &EvidenceRecord> {
         self.records.values()
+    }
+
+    /// Current explicitly promoted value for an observation key.
+    pub fn current_observation_value(
+        &self,
+        key: &crate::observation::ObservationKey,
+    ) -> Option<&str> {
+        self.current_observation_values.get(key).map(String::as_str)
     }
 
     pub fn record(
@@ -191,6 +221,18 @@ impl KnowledgeBase {
     /// The current KnowledgeBase stores the normalized statement
     /// "<key>=<value>" as an Observation.
     pub fn promote_observation_resolution(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+        resolution: &crate::observation::ObservationResolution,
+    ) -> Result<u64, KnowledgeError> {
+        if self.current_observation_values.contains_key(key) {
+            return Err(KnowledgeError::ObservationAlreadyPromoted);
+        }
+        self.promote_observation_resolution_inner(evidence_ledger, key, resolution)
+    }
+
+    fn promote_observation_resolution_inner(
         &mut self,
         evidence_ledger: &mut EvidenceLedger,
         key: &crate::observation::ObservationKey,
@@ -279,6 +321,7 @@ impl KnowledgeBase {
         };
 
         self.records.insert(statement, record);
+        self.current_observation_values.insert(key.clone(), value.clone());
         self.revision = knowledge_revision;
         evidence_ledger.entries.push(entry);
         evidence_ledger.revision = evidence_revision;
@@ -292,6 +335,76 @@ impl KnowledgeBase {
                 reports,
             });
         Ok(knowledge_revision)
+    }
+
+    /// Explicitly correct a previously promoted observation without erasing
+    /// its historical provenance. The correction candidate must be accepted
+    /// by the caller; all validation and revision checks precede mutation.
+    pub fn correct_observation_resolution(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+        resolution: &crate::observation::ObservationResolution,
+    ) -> Result<u64, KnowledgeError> {
+        let previous_value = self
+            .current_observation_values
+            .get(key)
+            .cloned()
+            .ok_or(KnowledgeError::NoCurrentObservation)?;
+        let reassessment = crate::observation_reassessment::reassess_observation(
+            Some(&previous_value),
+            resolution,
+        );
+        if reassessment.status
+            != crate::observation_reassessment::ObservationReassessmentStatus::CorrectionCandidate
+        {
+            return Err(KnowledgeError::ObservationCorrectionNotCandidate);
+        }
+        let corrected_value = reassessment
+            .proposed_value
+            .clone()
+            .ok_or(KnowledgeError::ObservationCorrectionNotCandidate)?;
+        let previous_statement = format!("{}={}", key.as_str(), previous_value);
+        let new_statement = format!("{}={}", key.as_str(), corrected_value);
+        let previous_record = self
+            .records
+            .get(&previous_statement)
+            .cloned()
+            .ok_or(KnowledgeError::NoCurrentObservation)?;
+        let next_evidence_revision = evidence_ledger
+            .revision
+            .checked_add(2)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let expected_knowledge_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+
+        let new_knowledge_revision =
+            self.promote_observation_resolution_inner(evidence_ledger, key, resolution)?;
+        debug_assert_eq!(new_knowledge_revision, expected_knowledge_revision);
+        let promotion_evidence_revision = evidence_ledger.revision;
+        let correction_evidence_revision = promotion_evidence_revision
+            .checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        debug_assert_eq!(correction_evidence_revision, next_evidence_revision);
+
+        if let Some(old_record) = self.records.get_mut(&previous_statement) {
+            old_record.kind = EvidenceKind::Unknown;
+        }
+        // The previous record remains inspectable, but only the new value is
+        // present in the planning projection.
+        evidence_ledger.revision = correction_evidence_revision;
+        evidence_ledger.observation_corrections.push(ObservationCorrectionRecord {
+            key: key.clone(),
+            previous_value,
+            corrected_value,
+            previous_knowledge_revision: previous_record.revision,
+            new_knowledge_revision,
+            promotion_evidence_revision,
+            correction_evidence_revision,
+        });
+        Ok(new_knowledge_revision)
     }
 
     pub fn observe(

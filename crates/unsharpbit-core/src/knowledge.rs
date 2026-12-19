@@ -1604,6 +1604,12 @@ mod tests {
         );
         assert!(!assessment.eligible_for_planning);
         assert!(!knowledge
+            .planning_view()
+            .contains_observation("service.status=healthy"));
+        assert!(!knowledge
+            .planning_view_at(1_000, 100)
+            .contains_observation("service.status=healthy"));
+        assert!(!knowledge
             .planning_view_with_policies_at(1_000)
             .contains_observation("service.status=healthy"));
     }
@@ -1687,6 +1693,11 @@ mod tests {
         knowledge
             .promote_observation_resolution(&mut ledger, &key, &resolution)
             .unwrap();
+        let assessment = knowledge
+            .assess_observation_for_planning(&key, 10_000)
+            .unwrap();
+        assert_eq!(assessment.coverage.complete, None);
+        assert_eq!(assessment.coverage.present_sources.len(), 1);
         assert!(knowledge
             .planning_view_with_policies_at(10_000)
             .contains_observation("service.status=healthy"));

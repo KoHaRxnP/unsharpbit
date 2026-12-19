@@ -203,7 +203,11 @@ impl ObservationLedger {
         }
 
         let mut counts = SourceTrustCounts::default();
-        for evidence in self.source_evidence.iter().filter(|item| &item.source == source) {
+        for evidence in self
+            .source_evidence
+            .iter()
+            .filter(|item| &item.source == source)
+        {
             match evidence.outcome {
                 SourceEvidenceOutcome::ConfirmedCorrect => {
                     counts.confirmed_correct = counts.confirmed_correct.saturating_add(1);
@@ -450,12 +454,15 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod source_trust_tests {
     use super::*;
 
-    fn evidence(source: &str, sequence: u64, outcome: SourceEvidenceOutcome) -> SourceEvidenceRecord {
+    fn evidence(
+        source: &str,
+        sequence: u64,
+        outcome: SourceEvidenceOutcome,
+    ) -> SourceEvidenceRecord {
         SourceEvidenceRecord {
             source: ObservationSourceId::new(source).unwrap(),
             source_sequence: sequence,
@@ -484,20 +491,60 @@ mod source_trust_tests {
     #[test]
     fn source_trust_requires_minimum_external_evidence() {
         let mut ledger = ObservationLedger::new();
-        ledger.append_source_evidence(evidence("monitor-a", 1, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
-        ledger.append_source_evidence(evidence("monitor-a", 2, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
-        let assessment = ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy()).unwrap();
+        ledger
+            .append_source_evidence(evidence(
+                "monitor-a",
+                1,
+                SourceEvidenceOutcome::ConfirmedCorrect,
+            ))
+            .unwrap();
+        ledger
+            .append_source_evidence(evidence(
+                "monitor-a",
+                2,
+                SourceEvidenceOutcome::ConfirmedCorrect,
+            ))
+            .unwrap();
+        let assessment = ledger
+            .assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy())
+            .unwrap();
         assert_eq!(assessment.status, SourceTrustStatus::InsufficientEvidence);
     }
 
     #[test]
     fn source_trust_uses_only_explicit_decisive_verification() {
         let mut ledger = ObservationLedger::new();
-        ledger.append_source_evidence(evidence("monitor-a", 1, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
-        ledger.append_source_evidence(evidence("monitor-a", 2, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
-        ledger.append_source_evidence(evidence("monitor-a", 3, SourceEvidenceOutcome::ConfirmedIncorrect)).unwrap();
-        ledger.append_source_evidence(evidence("monitor-a", 4, SourceEvidenceOutcome::Inconclusive)).unwrap();
-        let assessment = ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy()).unwrap();
+        ledger
+            .append_source_evidence(evidence(
+                "monitor-a",
+                1,
+                SourceEvidenceOutcome::ConfirmedCorrect,
+            ))
+            .unwrap();
+        ledger
+            .append_source_evidence(evidence(
+                "monitor-a",
+                2,
+                SourceEvidenceOutcome::ConfirmedCorrect,
+            ))
+            .unwrap();
+        ledger
+            .append_source_evidence(evidence(
+                "monitor-a",
+                3,
+                SourceEvidenceOutcome::ConfirmedIncorrect,
+            ))
+            .unwrap();
+        ledger
+            .append_source_evidence(evidence(
+                "monitor-a",
+                4,
+                SourceEvidenceOutcome::Inconclusive,
+            ))
+            .unwrap();
+        let assessment = ledger
+            .assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy())
+            .unwrap();
         assert_eq!(assessment.counts.decisive(), 3);
         assert_eq!(assessment.counts.inconclusive, 1);
         assert_eq!(assessment.status, SourceTrustStatus::NotTrusted);
@@ -506,18 +553,34 @@ mod source_trust_tests {
     #[test]
     fn source_agreement_does_not_create_source_trust() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 100, "healthy")).unwrap();
-        ledger.append(record("monitor-b", 1, 100, "healthy")).unwrap();
-        let assessment = ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy()).unwrap();
+        ledger
+            .append(record("monitor-a", 1, 100, "healthy"))
+            .unwrap();
+        ledger
+            .append(record("monitor-b", 1, 100, "healthy"))
+            .unwrap();
+        let assessment = ledger
+            .assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy())
+            .unwrap();
         assert_eq!(assessment.status, SourceTrustStatus::InsufficientEvidence);
     }
 
     #[test]
     fn source_evidence_sequence_is_independent_and_append_only() {
         let mut ledger = ObservationLedger::new();
-        ledger.append_source_evidence(evidence("monitor-a", 5, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
+        ledger
+            .append_source_evidence(evidence(
+                "monitor-a",
+                5,
+                SourceEvidenceOutcome::ConfirmedCorrect,
+            ))
+            .unwrap();
         assert_eq!(
-            ledger.append_source_evidence(evidence("monitor-a", 5, SourceEvidenceOutcome::ConfirmedIncorrect)),
+            ledger.append_source_evidence(evidence(
+                "monitor-a",
+                5,
+                SourceEvidenceOutcome::ConfirmedIncorrect
+            )),
             Err(ObservationError::NonMonotonicSourceSequence)
         );
         assert_eq!(ledger.source_evidence().len(), 1);

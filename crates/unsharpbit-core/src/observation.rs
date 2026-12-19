@@ -262,11 +262,7 @@ mod tests {
         ledger
             .append(record("monitor-b", 1, 950, "healthy"))
             .unwrap();
-        let assessment = ledger.assess(
-            &ObservationKey::new("service.status").unwrap(),
-            1_000,
-            200,
-        );
+        let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 200);
         assert_eq!(assessment.status, ObservationAssessmentStatus::Agreed);
         assert_eq!(assessment.agreed_value.as_deref(), Some("healthy"));
     }
@@ -294,11 +290,7 @@ mod tests {
         ledger
             .append(record("monitor-b", 1, 950, "healthy"))
             .unwrap();
-        let assessment = ledger.assess(
-            &ObservationKey::new("service.status").unwrap(),
-            1_000,
-            100,
-        );
+        let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 100);
         assert_eq!(assessment.status, ObservationAssessmentStatus::Agreed);
         assert_eq!(assessment.agreed_value.as_deref(), Some("healthy"));
         assert!(assessment

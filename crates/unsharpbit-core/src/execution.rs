@@ -2387,7 +2387,12 @@ mod tests {
                 .unwrap();
             Ok(RelationalWorldSnapshot {
                 observations: vec![ExecutionObservation {
-                    statement: if self.completed.get() { "goal" } else { "ready" }.to_owned(),
+                    statement: if self.completed.get() {
+                        "goal"
+                    } else {
+                        "ready"
+                    }
+                    .to_owned(),
                 }],
                 relations,
                 attributes: crate::relational_model::EntityAttributeState::new(),

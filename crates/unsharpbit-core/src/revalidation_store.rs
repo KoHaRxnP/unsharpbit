@@ -826,6 +826,62 @@ mod tests {
     }
 
     #[test]
+    fn epistemic_state_round_trips_as_one_validated_snapshot() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        assert!(store.load_epistemic_state().unwrap().is_none());
+
+        let mut knowledge = KnowledgeBase::new();
+        knowledge.observe("repository.status=clean", "test").unwrap();
+        let mut evidence = EvidenceLedger::new();
+        evidence
+            .append(
+                "repository.status=clean",
+                crate::knowledge::EvidenceKind::Observation,
+                "test",
+                crate::knowledge::EvidenceContext::default(),
+            )
+            .unwrap();
+        let mut observations = ObservationLedger::new();
+        observations
+            .append(crate::observation::ObservationRecord {
+                source: crate::observation::ObservationSourceId::new("monitor-a").unwrap(),
+                source_sequence: 1,
+                observed_at_ms: 100,
+                key: key("repository.status"),
+                value: "clean".into(),
+            })
+            .unwrap();
+
+        store
+            .save_epistemic_state(&knowledge, &evidence, &observations)
+            .unwrap();
+        let (loaded_knowledge, loaded_evidence, loaded_observations) =
+            store.load_epistemic_state().unwrap().unwrap();
+        assert_eq!(loaded_knowledge, knowledge);
+        assert_eq!(loaded_evidence, evidence);
+        assert_eq!(loaded_observations, observations);
+    }
+
+    #[test]
+    fn corrupted_epistemic_snapshot_is_rejected() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        store
+            .connection
+            .execute(
+                "INSERT INTO epistemic_snapshots
+                 (snapshot_id, knowledge_json, evidence_json, observation_json)
+                 VALUES (1, '{not-json', '{}', '{}')",
+                [],
+            )
+            .unwrap();
+
+        assert!(matches!(
+            store.load_epistemic_state(),
+            Err(RevalidationStoreError::InvalidData(_))
+        ));
+    }
+
+    #[test]
     fn tracker_snapshots_round_trip_through_sqlite() {
         let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
         let retry_key = key("database.status");

@@ -4258,5 +4258,4 @@ mod observation_revalidation_adapter_tests {
             ObservationRevalidationDeferral::CostNotProvided
         );
     }
-
 }

@@ -5027,7 +5027,7 @@ mod observation_revalidation_adapter_tests {
 
         assert_eq!(report.batch.items.len(), 1);
         assert!(matches!(
-            report.batch.items[0].result,
+            &report.batch.items[0].result,
             Ok(ObservationRevalidationOutcome::Revalidated { .. })
         ));
         assert!(retries.state(&key).is_none());
@@ -5069,7 +5069,7 @@ mod observation_revalidation_adapter_tests {
             )
             .unwrap();
         assert!(matches!(
-            failed.batch.items[0].result,
+            &failed.batch.items[0].result,
             Err(ObservationRevalidationError::Adapter(_))
         ));
         assert_eq!(

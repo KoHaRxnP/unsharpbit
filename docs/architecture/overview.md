@@ -667,3 +667,28 @@ both stores unchanged. This remains an in-memory provenance mechanism: source
 identifiers, timestamps, and external verification references are not
 authenticated, and promotion does not establish objective truth or provide
 durable/tamper-proof storage.
+
+## Reassessing promoted observations
+
+The `observation_reassessment` module compares a new
+`ObservationResolution` with the value that the caller identifies as the
+current explicitly promoted value for that key. It distinguishes a first
+accepted value, an unchanged value, and a different accepted value that is
+only a correction candidate. Non-accepted resolutions (including conflicts,
+stale or future-only evidence, and insufficient evidence) remain unresolved.
+An empty accepted value is also rejected as unusable by the comparison.
+
+This is deliberately a read-only classification step. The caller must supply
+the prior value from its current-promotion index; arbitrary historical reports
+must not be mistaken for current knowledge. A different accepted value does
+not silently overwrite knowledge, remove the previous statement, or authorize
+a correction. The result preserves both values so a later explicit correction
+operation can link the new event to the prior promotion while retaining its
+provenance. Until that operation is implemented and explicitly invoked, the
+existing Knowledge Base and planning projection remain unchanged.
+
+The comparison inherits the limits of the supplied resolution: it does not
+authenticate source identities, timestamps, or external trust evidence, and
+it does not establish objective truth. A correction candidate is a detected
+difference between two caller-designated accepted values, not proof that the
+earlier value was false or that the new value is permanently current.

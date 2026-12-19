@@ -3803,6 +3803,7 @@ pub enum ObservationRevalidationDeferral {
     CostNotProvided,
     BudgetExceeded,
     RetryBackoff,
+    RetryBlocked,
 }
 
 /// An observation omitted from the current bounded schedule.
@@ -3898,7 +3899,11 @@ impl ObservationRevalidationFairnessTracker {
         }
         for deferred in &schedule.deferred {
             current_keys.insert(deferred.key.clone());
-            if deferred.deferral == ObservationRevalidationDeferral::RetryBackoff {
+            if matches!(
+                deferred.deferral,
+                ObservationRevalidationDeferral::RetryBackoff
+                    | ObservationRevalidationDeferral::RetryBlocked
+            ) {
                 continue;
             }
             if deferred.deferral != ObservationRevalidationDeferral::BudgetExceeded {
@@ -4135,6 +4140,18 @@ pub fn schedule_observation_revalidations_with_fairness(
     schedule
 }
 
+fn retry_deferral(
+    retries: &ObservationRevalidationRetryTracker,
+    key: &crate::observation::ObservationKey,
+) -> ObservationRevalidationDeferral {
+    match retries.state(key).map(|state| state.reason) {
+        Some(ObservationRevalidationRetryReason::ExplicitCorrectionRequired) => {
+            ObservationRevalidationDeferral::RetryBlocked
+        }
+        _ => ObservationRevalidationDeferral::RetryBackoff,
+    }
+}
+
 /// Build a budgeted schedule while excluding observations whose retry is not due.
 pub fn schedule_observation_revalidations_with_retries(
     knowledge: &KnowledgeBase,
@@ -4153,7 +4170,7 @@ pub fn schedule_observation_revalidations_with_retries(
             schedule.deferred.push(DeferredObservationRevalidation {
                 key: candidate.key,
                 reasons: candidate.reasons,
-                deferral: ObservationRevalidationDeferral::RetryBackoff,
+                deferral: retry_deferral(retry_tracker, &candidate.key),
             });
         } else {
             eligible.push(candidate);
@@ -4187,7 +4204,7 @@ pub fn schedule_observation_revalidations_with_policies(
             deferred.push(DeferredObservationRevalidation {
                 key: candidate.key,
                 reasons: candidate.reasons,
-                deferral: ObservationRevalidationDeferral::RetryBackoff,
+                deferral: retry_deferral(retries, &candidate.key),
             });
         } else {
             candidates.push(candidate);

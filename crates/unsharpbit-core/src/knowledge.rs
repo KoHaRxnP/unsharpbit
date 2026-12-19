@@ -29,11 +29,32 @@ pub struct EvidenceEntry {
     pub context: EvidenceContext,
 }
 
+/// One trusted, fresh source report that supports a promoted value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationReportProvenance {
+    pub source: crate::observation::ObservationSourceId,
+    pub source_sequence: u64,
+    pub observed_at_ms: u64,
+    pub value: String,
+    pub trust: crate::observation::SourceTrustAssessment,
+}
+
+/// Append-only audit record for an explicit observation promotion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationPromotionRecord {
+    pub knowledge_revision: u64,
+    pub evidence_revision: u64,
+    pub key: crate::observation::ObservationKey,
+    pub value: String,
+    pub reports: Vec<ObservationReportProvenance>,
+}
+
 /// Append-only in-memory event history. This is not durable or tamper-proof storage.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EvidenceLedger {
     revision: u64,
     entries: Vec<EvidenceEntry>,
+    observation_promotions: Vec<ObservationPromotionRecord>,
 }
 
 impl EvidenceLedger {
@@ -45,6 +66,11 @@ impl EvidenceLedger {
     }
     pub fn entries(&self) -> &[EvidenceEntry] {
         &self.entries
+    }
+
+    /// Explicit observation-to-knowledge promotion history.
+    pub fn observation_promotions(&self) -> &[ObservationPromotionRecord] {
+        &self.observation_promotions
     }
 
     pub fn append(
@@ -101,6 +127,9 @@ pub enum KnowledgeError {
     EmptyExecutionId,
     EmptyResource,
     RevisionOverflow,
+    ObservationPromotionNotAccepted,
+    EmptyObservationPromotionValue,
+    InvalidObservationPromotionProvenance,
 }
 
 /// Current-state index. Historical events belong in EvidenceLedger.
@@ -154,6 +183,106 @@ impl KnowledgeBase {
         self.revision = revision;
         Ok(revision)
     }
+    /// Promote an accepted observation-resolution result into current knowledge.
+    ///
+    /// This operation requires every supporting report to be fresh and backed
+    /// by an explicitly trusted source assessment. It records the exact source
+    /// reports in the append-only evidence ledger and a typed promotion record.
+    /// The current KnowledgeBase stores the normalized statement
+    /// "<key>=<value>" as an Observation.
+    pub fn promote_observation_resolution(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+        resolution: &crate::observation::ObservationResolution,
+    ) -> Result<u64, KnowledgeError> {
+        use crate::observation::{
+            ObservationFreshness, ObservationResolutionStatus, SourceTrustStatus,
+        };
+
+        if resolution.status != ObservationResolutionStatus::Accepted {
+            return Err(KnowledgeError::ObservationPromotionNotAccepted);
+        }
+        let value = resolution
+            .accepted_value
+            .as_ref()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or(KnowledgeError::EmptyObservationPromotionValue)?;
+
+        let mut reports = Vec::new();
+        for item in &resolution.reports {
+            if item.report.record.key != *key
+                || item.report.freshness != ObservationFreshness::Fresh
+                || item.trust.status != SourceTrustStatus::Trusted
+                || item.report.record.value != *value
+            {
+                continue;
+            }
+            reports.push(ObservationReportProvenance {
+                source: item.report.record.source.clone(),
+                source_sequence: item.report.record.source_sequence,
+                observed_at_ms: item.report.record.observed_at_ms,
+                value: item.report.record.value.clone(),
+                trust: item.trust.clone(),
+            });
+        }
+
+        if reports.is_empty()
+            || reports.len() != resolution.trusted_fresh_sources.len()
+            || reports
+                .iter()
+                .any(|report| !resolution.trusted_fresh_sources.contains(&report.source))
+        {
+            return Err(KnowledgeError::InvalidObservationPromotionProvenance);
+        }
+
+        let statement = format!("{}={}", key.as_str(), value);
+        if statement.trim().is_empty() {
+            return Err(KnowledgeError::EmptyStatement);
+        }
+        let knowledge_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let evidence_revision = evidence_ledger
+            .revision
+            .checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+
+        let context = EvidenceContext {
+            execution_id: None,
+            resource: Some(key.as_str().to_owned()),
+        };
+        let record = EvidenceRecord {
+            statement: statement.clone(),
+            kind: EvidenceKind::Observation,
+            source: "observation-resolution".to_owned(),
+            revision: knowledge_revision,
+        };
+        let entry = EvidenceEntry {
+            record: EvidenceRecord {
+                revision: evidence_revision,
+                ..record.clone()
+            },
+            context,
+        };
+
+        self.records.insert(statement, record);
+        self.revision = knowledge_revision;
+        evidence_ledger.entries.push(entry);
+        evidence_ledger.revision = evidence_revision;
+        evidence_ledger
+            .observation_promotions
+            .push(ObservationPromotionRecord {
+                knowledge_revision,
+                evidence_revision,
+                key: key.clone(),
+                value: value.clone(),
+                reports,
+            });
+        Ok(knowledge_revision)
+    }
+
     pub fn observe(
         &mut self,
         s: impl Into<String>,
@@ -284,6 +413,117 @@ mod tests {
         assert!(!knowledge
             .planning_view()
             .contains_observation("service responds"));
+    }
+
+    fn accepted_resolution_fixture() -> (
+        crate::observation::ObservationKey,
+        crate::observation::ObservationResolution,
+    ) {
+        use crate::observation::{
+            AssessedObservation, ObservationFreshness, ObservationKey, ObservationRecord,
+            ObservationResolution, ObservationResolutionStatus, ObservationSourceId,
+            SourceResolutionEvidence, SourceTrustAssessment, SourceTrustCounts,
+            SourceTrustStatus,
+        };
+
+        let source = ObservationSourceId::new("monitor-a").unwrap();
+        let key = ObservationKey::new("service.status").unwrap();
+        let trust = SourceTrustAssessment {
+            source: source.clone(),
+            counts: SourceTrustCounts {
+                confirmed_correct: 3,
+                confirmed_incorrect: 0,
+                inconclusive: 0,
+            },
+            status: SourceTrustStatus::Trusted,
+        };
+        let report = AssessedObservation {
+            record: ObservationRecord {
+                source: source.clone(),
+                source_sequence: 7,
+                observed_at_ms: 950,
+                key: key.clone(),
+                value: "healthy".to_owned(),
+            },
+            freshness: ObservationFreshness::Fresh,
+        };
+        (
+            key,
+            ObservationResolution {
+                status: ObservationResolutionStatus::Accepted,
+                accepted_value: Some("healthy".to_owned()),
+                trusted_fresh_sources: vec![source],
+                fresh_reports_disagree: false,
+                reports: vec![SourceResolutionEvidence { report, trust }],
+            },
+        )
+    }
+
+    #[test]
+    fn explicit_observation_promotion_preserves_full_provenance() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+
+        assert_eq!(
+            knowledge.promote_observation_resolution(&mut ledger, &key, &resolution),
+            Ok(1)
+        );
+        let statement = "service.status=healthy";
+        assert!(knowledge.is_observed(statement));
+        assert_eq!(ledger.entries().len(), 1);
+        assert_eq!(ledger.observation_promotions().len(), 1);
+        let promotion = &ledger.observation_promotions()[0];
+        assert_eq!(promotion.knowledge_revision, 1);
+        assert_eq!(promotion.evidence_revision, 1);
+        assert_eq!(promotion.key, key);
+        assert_eq!(promotion.value, "healthy");
+        assert_eq!(promotion.reports.len(), 1);
+        assert_eq!(promotion.reports[0].source.as_str(), "monitor-a");
+        assert_eq!(promotion.reports[0].source_sequence, 7);
+        assert_eq!(promotion.reports[0].observed_at_ms, 950);
+        assert_eq!(
+            ledger.entries()[0].record.kind,
+            EvidenceKind::Observation
+        );
+        assert_eq!(
+            ledger.entries()[0].record.source,
+            "observation-resolution"
+        );
+    }
+
+    #[test]
+    fn rejected_resolution_cannot_be_promoted_or_mutate_either_store() {
+        use crate::observation::{ObservationResolutionStatus};
+
+        let (key, mut resolution) = accepted_resolution_fixture();
+        resolution.status = ObservationResolutionStatus::Conflicting;
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+
+        assert_eq!(
+            knowledge.promote_observation_resolution(&mut ledger, &key, &resolution),
+            Err(KnowledgeError::ObservationPromotionNotAccepted)
+        );
+        assert_eq!(knowledge.revision(), 0);
+        assert_eq!(ledger.revision(), 0);
+        assert!(ledger.entries().is_empty());
+        assert!(ledger.observation_promotions().is_empty());
+    }
+
+    #[test]
+    fn promotion_rejects_missing_or_mismatched_supporting_provenance() {
+        let (key, mut resolution) = accepted_resolution_fixture();
+        resolution.reports.clear();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+
+        assert_eq!(
+            knowledge.promote_observation_resolution(&mut ledger, &key, &resolution),
+            Err(KnowledgeError::InvalidObservationPromotionProvenance)
+        );
+        assert_eq!(knowledge.revision(), 0);
+        assert_eq!(ledger.revision(), 0);
     }
 
     #[test]

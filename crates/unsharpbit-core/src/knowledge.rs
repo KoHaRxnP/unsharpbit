@@ -1199,7 +1199,7 @@ impl<'a> PlanningKnowledgeView<'a> {
                     } else {
                         let active = self.knowledge.observation_eligibility.get(key)
                             == Some(&ObservationEligibility::Active);
-                        let fresh = self.freshness.map_or(true, |(as_of_ms, max_age_ms)| {
+                        let fresh = self.freshness.is_none_or(|(as_of_ms, max_age_ms)| {
                             self.knowledge
                                 .current_observation_freshness_at(key, as_of_ms, max_age_ms)
                                 == Some(crate::observation::ObservationFreshness::Fresh)

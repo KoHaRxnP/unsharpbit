@@ -936,3 +936,27 @@ execution cost. The caller remains responsible for choosing estimates and
 deciding when to execute the selected reviews. Each selected item can then be
 passed through `revalidate_observation_with_adapter`, which retains the
 existing same-value-only revalidation and explicit-correction boundary.
+
+
+## Executing scheduled revalidation batches
+
+`execute_observation_revalidation_schedule` consumes a previously created
+schedule and invokes the single-observation adapter flow for each selected
+candidate. Each item is assessed again against the current KnowledgeBase before
+the adapter is called, so execution does not rely solely on a potentially old
+assessment snapshot. An adapter or knowledge error for one item is retained in
+that item's result and does not prevent later selected items from being
+attempted.
+
+The caller must supply a non-empty batch identifier. Each attempted item
+appends an `EvidenceLedger` event with the batch identifier, observation key,
+and coarse outcome classification. These events use `EvidenceKind::Unknown`
+and therefore remain audit metadata rather than planner facts. The returned
+report preserves each detailed result, its estimated cost, its audit revision
+(or audit error), and candidates deferred by the original schedule.
+
+The batch report's cost is the schedule's estimated cost, not measured provider
+usage. This primitive does not retry failures, discover alternative providers,
+or guarantee durable/tamper-proof audit storage. If an audit append itself
+fails after an item has run, the item result is retained and the audit failure
+is reported separately; callers should treat that as an observability gap.

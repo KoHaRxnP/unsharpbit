@@ -315,9 +315,9 @@ impl ObservationLedger {
             reports.push(SourceResolutionEvidence { report, trust });
         }
 
-        let fresh_reports_disagree = all_fresh_values.first().is_some_and(|first| {
-            all_fresh_values.iter().any(|value| value != first)
-        });
+        let fresh_reports_disagree = all_fresh_values
+            .first()
+            .is_some_and(|first| all_fresh_values.iter().any(|value| value != first));
 
         let status = match assessment.status {
             ObservationAssessmentStatus::NoReports => ObservationResolutionStatus::NoReports,
@@ -331,9 +331,10 @@ impl ObservationLedger {
             ObservationAssessmentStatus::Agreed | ObservationAssessmentStatus::Conflicting => {
                 if trusted_fresh_sources.len() < policy.minimum_trusted_sources {
                     ObservationResolutionStatus::InsufficientEvidence
-                } else if trusted_values.first().is_some_and(|first| {
-                    trusted_values.iter().any(|value| value != first)
-                }) {
+                } else if trusted_values
+                    .first()
+                    .is_some_and(|first| trusted_values.iter().any(|value| value != first))
+                {
                     ObservationResolutionStatus::Conflicting
                 } else {
                     ObservationResolutionStatus::Accepted
@@ -725,7 +726,9 @@ mod source_trust_tests {
     #[test]
     fn resolution_accepts_agreement_from_trusted_fresh_sources() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 950, "healthy")).unwrap();
+        ledger
+            .append(record("monitor-a", 1, 950, "healthy"))
+            .unwrap();
         add_trusted_source(&mut ledger, "monitor-a");
         let result = ledger
             .resolve(
@@ -744,8 +747,12 @@ mod source_trust_tests {
     #[test]
     fn untrusted_disagreement_is_visible_but_does_not_override_trusted_report() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("trusted", 1, 950, "healthy")).unwrap();
-        ledger.append(record("unverified", 1, 950, "degraded")).unwrap();
+        ledger
+            .append(record("trusted", 1, 950, "healthy"))
+            .unwrap();
+        ledger
+            .append(record("unverified", 1, 950, "degraded"))
+            .unwrap();
         add_trusted_source(&mut ledger, "trusted");
         let result = ledger
             .resolve(
@@ -766,7 +773,9 @@ mod source_trust_tests {
     fn conflicting_trusted_sources_remain_unresolved() {
         let mut ledger = ObservationLedger::new();
         ledger.append(record("monitor-a", 1, 950, "healthy")).unwrap();
-        ledger.append(record("monitor-b", 1, 950, "degraded")).unwrap();
+        ledger
+            .append(record("monitor-b", 1, 950, "degraded"))
+            .unwrap();
         add_trusted_source(&mut ledger, "monitor-a");
         add_trusted_source(&mut ledger, "monitor-b");
         let result = ledger
@@ -797,15 +806,22 @@ mod source_trust_tests {
                 policy,
             )
             .unwrap();
-        assert_eq!(result.status, ObservationResolutionStatus::InsufficientEvidence);
+        assert_eq!(
+            result.status,
+            ObservationResolutionStatus::InsufficientEvidence
+        );
         assert_eq!(result.accepted_value, None);
     }
 
     #[test]
     fn resolution_never_accepts_stale_or_future_reports() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("stale", 1, 100, "healthy")).unwrap();
-        ledger.append(record("future", 1, 1_100, "healthy")).unwrap();
+        ledger
+            .append(record("stale", 1, 100, "healthy"))
+            .unwrap();
+        ledger
+            .append(record("future", 1, 1_100, "healthy"))
+            .unwrap();
         add_trusted_source(&mut ledger, "stale");
         add_trusted_source(&mut ledger, "future");
         let result = ledger
@@ -845,10 +861,7 @@ mod source_trust_tests {
             minimum_correctness_percent: 80,
         };
         assert_eq!(
-            ledger.assess_source_trust(
-                &ObservationSourceId::new("monitor-a").unwrap(),
-                invalid,
-            ),
+            ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), invalid,),
             Err(ObservationError::InvalidSourceTrustPolicy)
         );
     }

@@ -564,15 +564,13 @@ impl KnowledgeBase {
             .map(|report| report.source.clone())
             .collect::<BTreeSet<_>>();
         let policy = self.observation_coverage_policy(key).cloned();
-        let missing_sources = policy
-            .as_ref()
-            .map_or_else(BTreeSet::new, |coverage| {
-                coverage
-                    .required_sources
-                    .difference(&present_sources)
-                    .cloned()
-                    .collect()
-            });
+        let missing_sources = policy.as_ref().map_or_else(BTreeSet::new, |coverage| {
+            coverage
+                .required_sources
+                .difference(&present_sources)
+                .cloned()
+                .collect()
+        });
         let complete = policy.as_ref().map(|_| missing_sources.is_empty());
         (
             source_trust,
@@ -590,8 +588,7 @@ impl KnowledgeBase {
         let Some(value) = self.current_observation_value(key) else {
             return false;
         };
-        let (_, trusted, coverage) =
-            self.assess_observation_sources_and_coverage(key, value);
+        let (_, trusted, coverage) = self.assess_observation_sources_and_coverage(key, value);
         trusted && coverage.complete != Some(false)
     }
 

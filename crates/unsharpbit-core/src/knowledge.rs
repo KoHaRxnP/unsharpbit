@@ -1235,6 +1235,61 @@ mod tests {
     }
 
     #[test]
+    fn per_key_freshness_policies_apply_independently() {
+        let (key_a, resolution_a) = accepted_resolution_fixture();
+        let key_b = crate::observation::ObservationKey::new("database.status").unwrap();
+        let mut resolution_b = resolution_a.clone();
+        for item in &mut resolution_b.reports {
+            item.report.record.key = key_b.clone();
+        }
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge.promote_observation_resolution(&mut ledger, &key_a, &resolution_a).unwrap();
+        knowledge.promote_observation_resolution(&mut ledger, &key_b, &resolution_b).unwrap();
+        knowledge.set_observation_freshness_policy(
+            &mut ledger, &key_a, Some(ObservationFreshnessPolicy { max_age_ms: 10 }),
+        ).unwrap();
+        knowledge.set_observation_freshness_policy(
+            &mut ledger, &key_b, Some(ObservationFreshnessPolicy { max_age_ms: 500 }),
+        ).unwrap();
+
+        let view = knowledge.planning_view_with_policies_at(1_100);
+        assert!(!view.contains_observation("service.status=healthy"));
+        assert!(view.contains_observation("database.status=healthy"));
+    }
+
+    #[test]
+    fn freshness_policy_changes_are_audited_and_rejected_noops_do_not_mutate() {
+        let key = crate::observation::ObservationKey::new("service.status").unwrap();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        let policy = ObservationFreshnessPolicy { max_age_ms: 250 };
+        assert_eq!(knowledge.set_observation_freshness_policy(&mut ledger, &key, Some(policy)), Ok(1));
+        assert_eq!(
+            knowledge.set_observation_freshness_policy(&mut ledger, &key, Some(policy)),
+            Err(KnowledgeError::ObservationFreshnessPolicyUnchanged)
+        );
+        assert_eq!(knowledge.revision(), 1);
+        assert_eq!(ledger.revision(), 1);
+        assert_eq!(ledger.observation_freshness_policies().len(), 1);
+        assert_eq!(knowledge.observation_freshness_policy(&key), Some(policy));
+
+        assert_eq!(knowledge.set_observation_freshness_policy(&mut ledger, &key, None), Ok(2));
+        assert_eq!(knowledge.observation_freshness_policy(&key), None);
+        assert_eq!(ledger.observation_freshness_policies().len(), 2);
+    }
+
+    #[test]
+    fn missing_key_policy_does_not_add_a_freshness_restriction() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge.promote_observation_resolution(&mut ledger, &key, &resolution).unwrap();
+        assert!(knowledge.planning_view_with_policies_at(10_000)
+            .contains_observation("service.status=healthy"));
+    }
+
+    #[test]
     fn planning_projection_excludes_stale_and_future_dated_promoted_observations() {
         let (key, resolution) = accepted_resolution_fixture();
         let mut knowledge = KnowledgeBase::new();

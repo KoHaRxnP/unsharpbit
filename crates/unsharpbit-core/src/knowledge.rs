@@ -1318,6 +1318,30 @@ mod tests {
     }
 
     #[test]
+    fn planning_assessment_explains_policy_freshness_and_eligibility() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge.promote_observation_resolution(&mut ledger, &key, &resolution).unwrap();
+        knowledge.set_observation_freshness_policy(
+            &mut ledger, &key, Some(ObservationFreshnessPolicy { max_age_ms: 25 }),
+        ).unwrap();
+
+        let fresh = knowledge.assess_observation_for_planning(&key, 1_025).unwrap();
+        assert_eq!(fresh.freshness, Some(crate::observation::ObservationFreshness::Fresh));
+        assert!(fresh.eligible_for_planning);
+
+        let stale = knowledge.assess_observation_for_planning(&key, 1_026).unwrap();
+        assert_eq!(stale.freshness, Some(crate::observation::ObservationFreshness::Stale));
+        assert!(!stale.eligible_for_planning);
+
+        knowledge.mark_observation_needs_revalidation(&mut ledger, &key).unwrap();
+        let inactive = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
+        assert_eq!(inactive.eligibility, ObservationEligibility::NeedsRevalidation);
+        assert!(!inactive.eligible_for_planning);
+    }
+
+    #[test]
     fn missing_key_policy_does_not_add_a_freshness_restriction() {
         let (key, resolution) = accepted_resolution_fixture();
         let mut knowledge = KnowledgeBase::new();

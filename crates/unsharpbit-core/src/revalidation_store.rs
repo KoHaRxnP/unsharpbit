@@ -950,6 +950,120 @@ mod tests {
     }
 
     #[test]
+    fn epistemic_transaction_commits_all_ledgers_together() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let mut knowledge = KnowledgeBase::default();
+        let mut evidence = EvidenceLedger::default();
+        let mut observations = ObservationLedger::default();
+
+        store
+            .transact_epistemic_state(
+                &mut knowledge,
+                &mut evidence,
+                &mut observations,
+                |knowledge, evidence, observations| -> Result<(), ()> {
+                    knowledge.observe("service.status=ready", "test").map_err(|_| ())?;
+                    evidence
+                        .append(
+                            "service.status=ready",
+                            crate::knowledge::EvidenceKind::Observation,
+                            "test",
+                            crate::knowledge::EvidenceContext::default(),
+                        )
+                        .map_err(|_| ())?;
+                    observations
+                        .append(crate::observation::ObservationRecord {
+                            source: crate::observation::ObservationSourceId::new("monitor-a")
+                                .map_err(|_| ())?,
+                            source_sequence: 1,
+                            observed_at_ms: 100,
+                            key: key("service.status"),
+                            value: "ready".into(),
+                        })
+                        .map_err(|_| ())?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        let (loaded_knowledge, loaded_evidence, loaded_observations) =
+            store.load_epistemic_state().unwrap().unwrap();
+        assert_eq!(loaded_knowledge, knowledge);
+        assert_eq!(loaded_evidence, evidence);
+        assert_eq!(loaded_observations, observations);
+    }
+
+    #[test]
+    fn epistemic_transaction_does_not_publish_mutation_when_operation_fails() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let mut knowledge = KnowledgeBase::default();
+        let mut evidence = EvidenceLedger::default();
+        let mut observations = ObservationLedger::default();
+
+        let result = store.transact_epistemic_state(
+            &mut knowledge,
+            &mut evidence,
+            &mut observations,
+            |knowledge, _, _| -> Result<(), ()> {
+                knowledge.observe("service.status=ready", "test").map_err(|_| ())?;
+                Err(())
+            },
+        );
+
+        assert!(matches!(
+            result,
+            Err(EpistemicTransactionError::Operation(()))
+        ));
+        assert_eq!(knowledge, KnowledgeBase::default());
+        assert_eq!(evidence, EvidenceLedger::default());
+        assert_eq!(observations, ObservationLedger::default());
+        assert!(store.load_epistemic_state().unwrap().is_none());
+    }
+
+    #[test]
+    fn epistemic_transaction_rejects_a_stale_writer() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let mut knowledge = KnowledgeBase::default();
+        let mut evidence = EvidenceLedger::default();
+        let mut observations = ObservationLedger::default();
+
+        store
+            .transact_epistemic_state(
+                &mut knowledge,
+                &mut evidence,
+                &mut observations,
+                |knowledge, _, _| -> Result<(), ()> {
+                    knowledge.observe("service.status=ready", "first").map_err(|_| ())
+                },
+            )
+            .unwrap();
+
+        let mut stale_knowledge = KnowledgeBase::default();
+        let mut stale_evidence = EvidenceLedger::default();
+        let mut stale_observations = ObservationLedger::default();
+        let result = store.transact_epistemic_state(
+            &mut stale_knowledge,
+            &mut stale_evidence,
+            &mut stale_observations,
+            |knowledge, _, _| -> Result<(), ()> {
+                knowledge.observe("service.status=offline", "stale").map_err(|_| ())
+            },
+        );
+
+        assert!(matches!(
+            result,
+            Err(EpistemicTransactionError::Store(
+                RevalidationStoreError::EpistemicSnapshotConflict
+            ))
+        ));
+        assert_eq!(stale_knowledge, KnowledgeBase::default());
+        assert_eq!(
+            store.load_epistemic_state().unwrap().unwrap().0,
+            knowledge
+        );
+    }
+
+    #[test]
     fn epistemic_state_round_trips_as_one_validated_snapshot() {
         let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
         assert!(store.load_epistemic_state().unwrap().is_none());

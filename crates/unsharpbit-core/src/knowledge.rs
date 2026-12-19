@@ -98,7 +98,9 @@ pub struct ObservationPlanningAssessment {
     pub policy: Option<ObservationFreshnessPolicy>,
     pub freshness: Option<crate::observation::ObservationFreshness>,
     pub eligibility: ObservationEligibility,
-    /// Every retained supporting report must carry explicit trusted status.
+    /// Per-source trust assessments retained with the current provenance.
+    pub source_trust: Vec<crate::observation::SourceTrustAssessment>,
+    /// True only when every retained source assessment is explicitly trusted.
     pub sources_trusted: bool,
     pub coverage: ObservationCoverageAssessment,
     pub eligible_for_planning: bool,
@@ -466,7 +468,7 @@ impl KnowledgeBase {
         });
         let fresh_enough =
             policy.is_none() || freshness == Some(crate::observation::ObservationFreshness::Fresh);
-        let (sources_trusted, coverage) =
+        let (source_trust, sources_trusted, coverage) =
             self.assess_observation_sources_and_coverage(key, &value);
         let coverage_complete = coverage.complete != Some(false);
         Some(ObservationPlanningAssessment {
@@ -475,6 +477,7 @@ impl KnowledgeBase {
             policy,
             freshness,
             eligibility,
+            source_trust,
             sources_trusted,
             coverage,
             eligible_for_planning: eligibility == ObservationEligibility::Active
@@ -541,9 +544,17 @@ impl KnowledgeBase {
         &self,
         key: &crate::observation::ObservationKey,
         value: &str,
-    ) -> (bool, ObservationCoverageAssessment) {
+    ) -> (
+        Vec<crate::observation::SourceTrustAssessment>,
+        bool,
+        ObservationCoverageAssessment,
+    ) {
         let reports = self.current_provenance_for(key, value).unwrap_or_default();
-        let sources_trusted = !reports.is_empty()
+        let source_trust = reports
+            .iter()
+            .map(|report| report.trust.clone())
+            .collect::<Vec<_>>();
+        let sources_trusted = !source_trust.is_empty()
             && reports.iter().all(|report| {
                 report.trust.status == crate::observation::SourceTrustStatus::Trusted
                     && report.trust.source == report.source
@@ -564,6 +575,7 @@ impl KnowledgeBase {
             });
         let complete = policy.as_ref().map(|_| missing_sources.is_empty());
         (
+            source_trust,
             sources_trusted,
             ObservationCoverageAssessment {
                 policy,
@@ -578,7 +590,8 @@ impl KnowledgeBase {
         let Some(value) = self.current_observation_value(key) else {
             return false;
         };
-        let (trusted, coverage) = self.assess_observation_sources_and_coverage(key, value);
+        let (_, trusted, coverage) =
+            self.assess_observation_sources_and_coverage(key, value);
         trusted && coverage.complete != Some(false)
     }
 

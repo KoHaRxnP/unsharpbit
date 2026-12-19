@@ -357,7 +357,12 @@ impl RepositoryAdapter {
                         return Err(RepositoryError::InvalidChange(relative.clone()));
                     }
                 }
-                Err(source) => return Err(RepositoryError::Io { path: target, source }),
+                Err(source) => {
+                return Err(RepositoryError::Io {
+                    path: target,
+                    source,
+                })
+            }
             }
         }
 
@@ -421,8 +426,10 @@ impl RepositoryAdapter {
             }
             write_result?;
         } else {
-            fs::remove_file(&target)
-                .map_err(|source| RepositoryError::Io { path: target.clone(), source })?;
+            fs::remove_file(&target).map_err(|source| RepositoryError::Io {
+                path: target.clone(),
+                source,
+            })?;
         }
 
         let observed_content = match fs::read(&target) {
@@ -778,8 +785,6 @@ mod tests {
         assert_eq!(snapshot.git.head.as_deref(), Some("ref: ../../outside"));
         assert_eq!(snapshot.git.commit, None);
     }
-
-
     #[test]
     fn file_change_checks_exact_precondition_and_verifies_fresh_content() {
         let temp = TempDir::new();

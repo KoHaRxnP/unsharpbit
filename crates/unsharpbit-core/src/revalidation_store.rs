@@ -702,7 +702,6 @@ fn parse_retry_reason(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -880,10 +879,7 @@ mod tests {
                     .unwrap(),
                 1
             );
-            assert_eq!(
-                retries.state(&item_key).unwrap().retry_after_ms,
-                Some(420)
-            );
+            assert_eq!(retries.state(&item_key).unwrap().retry_after_ms, Some(420));
             assert_eq!(
                 store.batch_items("restart-batch").unwrap()[0].status,
                 PersistedBatchItemStatus::OutcomeUnknown

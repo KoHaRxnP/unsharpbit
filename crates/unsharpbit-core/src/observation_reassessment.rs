@@ -103,7 +103,10 @@ mod tests {
     #[test]
     fn first_accepted_value_has_no_prior_promotion() {
         let result = reassess_observation(None, &accepted("healthy"));
-        assert_eq!(result.status, ObservationReassessmentStatus::NoPriorPromotion);
+        assert_eq!(
+            result.status,
+            ObservationReassessmentStatus::NoPriorPromotion
+        );
         assert_eq!(result.proposed_value.as_deref(), Some("healthy"));
     }
 
@@ -116,7 +119,10 @@ mod tests {
     #[test]
     fn different_accepted_value_is_only_a_correction_candidate() {
         let result = reassess_observation(Some("healthy"), &accepted("degraded"));
-        assert_eq!(result.status, ObservationReassessmentStatus::CorrectionCandidate);
+        assert_eq!(
+            result.status,
+            ObservationReassessmentStatus::CorrectionCandidate
+        );
         assert_eq!(result.previous_value.as_deref(), Some("healthy"));
         assert_eq!(result.proposed_value.as_deref(), Some("degraded"));
     }

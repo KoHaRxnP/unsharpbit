@@ -458,9 +458,14 @@ where
 {
     use crate::relational_model::RelationalAttemptOutcome;
     let mut receipts = Vec::new();
-    // A completed failure is temporarily excluded only for the exact observed
-    // state in which it failed. Any state change makes it eligible again.
-    let mut failed_actions_by_state: BTreeSet<(Vec<String>, String)> = BTreeSet::new();
+    // A completed failure is temporarily excluded only for the exact full
+    // observed world state (ordinary facts, typed relations, and attributes).
+    let mut failed_actions_by_state: Vec<(
+        Vec<String>,
+        crate::relational_model::RelationalState,
+        crate::relational_model::EntityAttributeState,
+        String,
+    )> = Vec::new();
 
     for step in 0..=options.max_steps {
         let world_before = world_snapshots
@@ -532,7 +537,12 @@ where
         let eligible_actions: Vec<_> = ordered_actions
             .into_iter()
             .filter(|candidate| {
-                !failed_actions_by_state.contains(&(state_identity.clone(), candidate.name.clone()))
+                !failed_actions_by_state.contains(&(
+                    state_identity.clone(),
+                    relational_before.clone(),
+                    attributes_before.clone(),
+                    candidate.name.clone(),
+                ))
             })
             .collect();
         let search = crate::breadth_first_search_from_observed(
@@ -681,7 +691,12 @@ where
         receipts.push(receipt.clone());
 
         if report.status == ExecutionStatus::Failed {
-            failed_actions_by_state.insert((state_identity, action.name.clone()));
+            failed_actions_by_state.push((
+                state_identity,
+                relational_before,
+                attributes_before,
+                action.name.clone(),
+            ));
             // Re-enter planning from the fresh post-action snapshot. The failed
             // action remains available if the environment has since changed.
             continue;
@@ -2231,6 +2246,102 @@ mod tests {
         assert_eq!(executor.attempts, ["fragile", "fallback"]);
         assert_eq!(model.attribute_attempts_for("fragile").len(), 1);
         assert_eq!(model.attribute_attempts_for("fallback").len(), 1);
+    }
+
+    struct ChangingAttributeWorldSnapshots {
+        calls: std::cell::Cell<usize>,
+        completed: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    impl RelationalWorldSnapshotProvider for ChangingAttributeWorldSnapshots {
+        type Error = &'static str;
+
+        fn world_snapshot(&self) -> Result<RelationalWorldSnapshot, Self::Error> {
+            use crate::relational_model::{
+                AttributeType, AttributeValue, EntityAttributeObservation, EntityAttributeState,
+                EntityId, RelationalState,
+            };
+
+            let call = self.calls.get();
+            self.calls.set(call + 1);
+            let mut attributes = EntityAttributeState::new();
+            attributes
+                .observe_attribute(EntityAttributeObservation {
+                    entity: EntityId::new("service").unwrap(),
+                    attribute: AttributeType::new("enabled").unwrap(),
+                    value: AttributeValue::Boolean(call > 0),
+                })
+                .unwrap();
+            Ok(RelationalWorldSnapshot {
+                observations: vec![ExecutionObservation {
+                    statement: if self.completed.get() { "goal" } else { "ready" }.to_owned(),
+                }],
+                relations: RelationalState::new(),
+                attributes,
+            })
+        }
+    }
+
+    struct RetryAfterWorldChangeExecutor {
+        completed: std::rc::Rc<std::cell::Cell<bool>>,
+        attempts: usize,
+    }
+
+    impl Executor for RetryAfterWorldChangeExecutor {
+        type Error = &'static str;
+
+        fn execute(&mut self, _action: &Action) -> Result<ExecutionReport, Self::Error> {
+            self.attempts += 1;
+            let succeeded = self.attempts == 2;
+            if succeeded {
+                self.completed.set(true);
+            }
+            Ok(ExecutionReport {
+                status: if succeeded { ExecutionStatus::Succeeded } else { ExecutionStatus::Failed },
+                observations: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn failed_action_becomes_eligible_when_only_typed_attributes_change() {
+        let completed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let snapshots = ChangingAttributeWorldSnapshots {
+            calls: std::cell::Cell::new(0),
+            completed: completed.clone(),
+        };
+        let mut executor = RetryAfterWorldChangeExecutor {
+            completed,
+            attempts: 0,
+        };
+        let mut knowledge = KnowledgeBase::new();
+        let mut model = crate::relational_model::RelationalTransitionModel::new();
+        let actions = [Action::new(
+            "retry",
+            ["ready"],
+            [crate::Fact::inferred("goal")],
+        )];
+
+        let outcome = run_goal_with_relational_learning(
+            &mut executor,
+            &snapshots,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            &mut knowledge,
+            &mut model,
+            RelationalGoalRunOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 3,
+                minimum_decisive_attempts: 1,
+                max_entities: 8,
+                max_relations: 16,
+            },
+        )
+        .expect("the action should become eligible after the typed attribute changes");
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 2, .. }));
+        assert_eq!(executor.attempts, 2);
+        assert_eq!(model.attribute_attempts_for("retry").len(), 2);
     }
 
     #[test]

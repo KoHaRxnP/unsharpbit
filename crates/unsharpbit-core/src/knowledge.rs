@@ -68,6 +68,22 @@ pub struct ObservationEligibilityRecord {
     pub evidence_revision: u64,
 }
 
+/// Per-key maximum age for promoted observation evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservationFreshnessPolicy {
+    pub max_age_ms: u64,
+}
+
+/// Append-only record of an explicit per-key freshness-policy change.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationFreshnessPolicyRecord {
+    pub key: crate::observation::ObservationKey,
+    pub previous: Option<ObservationFreshnessPolicy>,
+    pub current: Option<ObservationFreshnessPolicy>,
+    pub knowledge_revision: u64,
+    pub evidence_revision: u64,
+}
+
 /// Append-only record that fresh trusted evidence revalidated a current value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservationRevalidationRecord {
@@ -101,6 +117,7 @@ pub struct EvidenceLedger {
     observation_corrections: Vec<ObservationCorrectionRecord>,
     observation_eligibility_events: Vec<ObservationEligibilityRecord>,
     observation_revalidations: Vec<ObservationRevalidationRecord>,
+    observation_freshness_policies: Vec<ObservationFreshnessPolicyRecord>,
 }
 
 impl EvidenceLedger {
@@ -130,6 +147,10 @@ impl EvidenceLedger {
 
     pub fn observation_revalidations(&self) -> &[ObservationRevalidationRecord] {
         &self.observation_revalidations
+    }
+
+    pub fn observation_freshness_policies(&self) -> &[ObservationFreshnessPolicyRecord] {
+        &self.observation_freshness_policies
     }
 
     pub fn append(
@@ -194,6 +215,7 @@ pub enum KnowledgeError {
     ObservationCorrectionNotCandidate,
     ObservationEligibilityUnchanged,
     ObservationRevalidationValueChanged,
+    ObservationFreshnessPolicyUnchanged,
 }
 
 /// Current-state index. Historical events belong in EvidenceLedger.
@@ -205,6 +227,8 @@ pub struct KnowledgeBase {
     observation_eligibility: BTreeMap<crate::observation::ObservationKey, ObservationEligibility>,
     current_observation_provenance:
         BTreeMap<crate::observation::ObservationKey, Vec<ObservationReportProvenance>>,
+    observation_freshness_policies:
+        BTreeMap<crate::observation::ObservationKey, ObservationFreshnessPolicy>,
 }
 
 impl KnowledgeBase {
@@ -227,6 +251,54 @@ impl KnowledgeBase {
                 record.source.as_str(),
                 "observation-resolution" | "observation-revalidation"
             )
+    }
+
+    /// Current explicit freshness policy for one observation key.
+    pub fn observation_freshness_policy(
+        &self,
+        key: &crate::observation::ObservationKey,
+    ) -> Option<ObservationFreshnessPolicy> {
+        self.observation_freshness_policies.get(key).copied()
+    }
+
+    /// Set or clear one key's freshness policy and append an audit event.
+    /// A missing policy means that policy-based projections do not impose an age limit.
+    pub fn set_observation_freshness_policy(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+        policy: Option<ObservationFreshnessPolicy>,
+    ) -> Result<u64, KnowledgeError> {
+        let previous = self.observation_freshness_policy(key);
+        if previous == policy {
+            return Err(KnowledgeError::ObservationFreshnessPolicyUnchanged);
+        }
+        let knowledge_revision = self.revision.checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let evidence_revision = evidence_ledger.revision.checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let statement = format!("observation-freshness-policy:{}", key.as_str());
+        let record = EvidenceRecord {
+            statement: statement.clone(),
+            kind: EvidenceKind::Observation,
+            source: "observation-freshness-policy".to_owned(),
+            revision: knowledge_revision,
+        };
+        self.records.insert(statement, record.clone());
+        match policy {
+            Some(value) => { self.observation_freshness_policies.insert(key.clone(), value); }
+            None => { self.observation_freshness_policies.remove(key); }
+        }
+        self.revision = knowledge_revision;
+        evidence_ledger.entries.push(EvidenceEntry {
+            record: EvidenceRecord { revision: evidence_revision, ..record },
+            context: EvidenceContext { execution_id: None, resource: Some(key.as_str().to_owned()) },
+        });
+        evidence_ledger.revision = evidence_revision;
+        evidence_ledger.observation_freshness_policies.push(ObservationFreshnessPolicyRecord {
+            key: key.clone(), previous, current: policy, knowledge_revision, evidence_revision,
+        });
+        Ok(knowledge_revision)
     }
 
     /// Assess the age of the latest accepted provenance for the current value.
@@ -738,6 +810,7 @@ impl KnowledgeBase {
         PlanningKnowledgeView {
             knowledge: self,
             freshness: None,
+            use_key_policies: false,
         }
     }
 
@@ -752,6 +825,17 @@ impl KnowledgeBase {
         PlanningKnowledgeView {
             knowledge: self,
             freshness: Some((as_of_ms, max_age_ms)),
+            use_key_policies: false,
+        }
+    }
+
+    /// Apply each key's configured freshness policy at the supplied reference time.
+    /// Keys without a policy retain the ordinary active-eligibility behavior.
+    pub fn planning_view_with_policies_at(&self, as_of_ms: u64) -> PlanningKnowledgeView<'_> {
+        PlanningKnowledgeView {
+            knowledge: self,
+            freshness: Some((as_of_ms, 0)),
+            use_key_policies: true,
         }
     }
 }
@@ -764,6 +848,7 @@ impl KnowledgeBase {
 pub struct PlanningKnowledgeView<'a> {
     knowledge: &'a KnowledgeBase,
     freshness: Option<(u64, u64)>,
+    use_key_policies: bool,
 }
 
 impl<'a> PlanningKnowledgeView<'a> {
@@ -782,15 +867,18 @@ impl<'a> PlanningKnowledgeView<'a> {
                 if self.knowledge.current_observation_value(key).is_some() {
                     let active = self.knowledge.observation_eligibility.get(key)
                         == Some(&ObservationEligibility::Active);
-                    let fresh = self
-                        .freshness
-                        .map_or(true, |(as_of_ms, max_age_ms)| {
-                            self.knowledge.current_observation_freshness_at(
-                                key,
-                                as_of_ms,
-                                max_age_ms,
-                            ) == Some(crate::observation::ObservationFreshness::Fresh)
-                        });
+                    let fresh = self.freshness.map_or(true, |(as_of_ms, fallback_age)| {
+                        let max_age_ms = if self.use_key_policies {
+                            self.knowledge.observation_freshness_policy(key)
+                                .map(|policy| policy.max_age_ms)
+                        } else {
+                            Some(fallback_age)
+                        };
+                        max_age_ms.map_or(true, |max_age_ms| {
+                            self.knowledge.current_observation_freshness_at(key, as_of_ms, max_age_ms)
+                                == Some(crate::observation::ObservationFreshness::Fresh)
+                        })
+                    });
                     return (active && fresh).then_some(record.statement.as_str());
                 }
             }

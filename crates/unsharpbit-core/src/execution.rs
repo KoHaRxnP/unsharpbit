@@ -4581,7 +4581,7 @@ impl ObservationRevalidationController {
             // database has committed the matching epistemic and batch state.
             let mut next_knowledge = knowledge.clone();
             let mut next_ledger = ledger.clone();
-            let mut next_observations = observations.clone();
+            let next_observations = observations.clone();
             let result = revalidate_observation_with_adapter(
                 revalidator,
                 &candidate.key,

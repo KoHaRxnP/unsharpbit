@@ -58,6 +58,7 @@ pub enum ObservationError {
     EmptyIdentifier,
     NonMonotonicSourceSequence,
     InvalidSourceTrustPolicy,
+    InvalidResolutionPolicy,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -143,6 +144,41 @@ pub struct SourceTrustAssessment {
     pub source: ObservationSourceId,
     pub counts: SourceTrustCounts,
     pub status: SourceTrustStatus,
+}
+
+/// Policy for resolving fresh reports using independently verified source trust.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservationResolutionPolicy {
+    pub source_trust: SourceTrustPolicy,
+    pub minimum_trusted_sources: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationResolutionStatus {
+    NoReports,
+    Stale,
+    FutureDated,
+    NoFreshReports,
+    InsufficientEvidence,
+    Conflicting,
+    Accepted,
+}
+
+/// Trust and freshness information for one retained source report.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceResolutionEvidence {
+    pub report: AssessedObservation,
+    pub trust: SourceTrustAssessment,
+}
+
+/// A decision view over raw reports. The ledger itself is never modified.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationResolution {
+    pub status: ObservationResolutionStatus,
+    pub accepted_value: Option<String>,
+    pub trusted_fresh_sources: Vec<ObservationSourceId>,
+    pub fresh_reports_disagree: bool,
+    pub reports: Vec<SourceResolutionEvidence>,
 }
 
 /// Append-only observation history. Source sequence numbers are checked
@@ -236,6 +272,87 @@ impl ObservationLedger {
             source: source.clone(),
             counts,
             status,
+        })
+    }
+
+    /// Resolve one key without deleting, rewriting, or promoting any report.
+    ///
+    /// Only fresh reports from sources meeting the explicit external-evidence
+    /// trust policy can support acceptance. All reports and their trust
+    /// assessments remain visible in the returned decision.
+    pub fn resolve(
+        &self,
+        key: &ObservationKey,
+        as_of_ms: u64,
+        max_age_ms: u64,
+        policy: ObservationResolutionPolicy,
+    ) -> Result<ObservationResolution, ObservationError> {
+        if policy.minimum_trusted_sources == 0 {
+            return Err(ObservationError::InvalidResolutionPolicy);
+        }
+        // Validate the nested policy even when there are no reports.
+        self.assess_source_trust(
+            &ObservationSourceId::new("__policy_validation__")?,
+            policy.source_trust,
+        )?;
+
+        let assessment = self.assess(key, as_of_ms, max_age_ms);
+        let mut reports = Vec::with_capacity(assessment.reports.len());
+        let mut trusted_fresh_sources = Vec::new();
+        let mut trusted_values = Vec::new();
+        let mut all_fresh_values = Vec::new();
+
+        for report in assessment.reports {
+            let trust = self.assess_source_trust(&report.record.source, policy.source_trust)?;
+            if report.freshness == ObservationFreshness::Fresh {
+                all_fresh_values.push(report.record.value.clone());
+                if trust.status == SourceTrustStatus::Trusted {
+                    trusted_fresh_sources.push(report.record.source.clone());
+                    trusted_values.push(report.record.value.clone());
+                }
+            }
+            reports.push(SourceResolutionEvidence { report, trust });
+        }
+
+        let fresh_reports_disagree = all_fresh_values
+            .first()
+            .is_some_and(|first| all_fresh_values.iter().any(|value| value != first));
+
+        let status = match assessment.status {
+            ObservationAssessmentStatus::NoReports => ObservationResolutionStatus::NoReports,
+            ObservationAssessmentStatus::OnlyStaleReports => ObservationResolutionStatus::Stale,
+            ObservationAssessmentStatus::OnlyFutureDatedReports => {
+                ObservationResolutionStatus::FutureDated
+            }
+            ObservationAssessmentStatus::NoFreshReport => {
+                ObservationResolutionStatus::NoFreshReports
+            }
+            ObservationAssessmentStatus::Agreed | ObservationAssessmentStatus::Conflicting => {
+                if trusted_fresh_sources.len() < policy.minimum_trusted_sources {
+                    ObservationResolutionStatus::InsufficientEvidence
+                } else if trusted_values
+                    .first()
+                    .is_some_and(|first| trusted_values.iter().any(|value| value != first))
+                {
+                    ObservationResolutionStatus::Conflicting
+                } else {
+                    ObservationResolutionStatus::Accepted
+                }
+            }
+        };
+
+        let accepted_value = if status == ObservationResolutionStatus::Accepted {
+            trusted_values.first().cloned()
+        } else {
+            None
+        };
+
+        Ok(ObservationResolution {
+            status,
+            accepted_value,
+            trusted_fresh_sources,
+            fresh_reports_disagree,
+            reports,
         })
     }
 
@@ -584,6 +701,140 @@ mod source_trust_tests {
             Err(ObservationError::NonMonotonicSourceSequence)
         );
         assert_eq!(ledger.source_evidence().len(), 1);
+    }
+
+    fn resolution_policy() -> ObservationResolutionPolicy {
+        ObservationResolutionPolicy {
+            source_trust: policy(),
+            minimum_trusted_sources: 1,
+        }
+    }
+
+    fn add_trusted_source(ledger: &mut ObservationLedger, source: &str) {
+        for sequence in 1..=3 {
+            ledger
+                .append_source_evidence(evidence(
+                    source,
+                    sequence,
+                    SourceEvidenceOutcome::ConfirmedCorrect,
+                ))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn resolution_accepts_agreement_from_trusted_fresh_sources() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append(record("monitor-a", 1, 950, "healthy")).unwrap();
+        add_trusted_source(&mut ledger, "monitor-a");
+        let result = ledger
+            .resolve(
+                &ObservationKey::new("service.status").unwrap(),
+                1_000,
+                100,
+                resolution_policy(),
+            )
+            .unwrap();
+        assert_eq!(result.status, ObservationResolutionStatus::Accepted);
+        assert_eq!(result.accepted_value.as_deref(), Some("healthy"));
+        assert_eq!(result.trusted_fresh_sources.len(), 1);
+        assert_eq!(ledger.records().len(), 1);
+    }
+
+    #[test]
+    fn untrusted_disagreement_is_visible_but_does_not_override_trusted_report() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append(record("trusted", 1, 950, "healthy")).unwrap();
+        ledger.append(record("unverified", 1, 950, "degraded")).unwrap();
+        add_trusted_source(&mut ledger, "trusted");
+        let result = ledger
+            .resolve(
+                &ObservationKey::new("service.status").unwrap(),
+                1_000,
+                100,
+                resolution_policy(),
+            )
+            .unwrap();
+        assert_eq!(result.status, ObservationResolutionStatus::Accepted);
+        assert_eq!(result.accepted_value.as_deref(), Some("healthy"));
+        assert!(result.fresh_reports_disagree);
+        assert_eq!(result.reports.len(), 2);
+        assert_eq!(ledger.records().len(), 2);
+    }
+
+    #[test]
+    fn conflicting_trusted_sources_remain_unresolved() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append(record("monitor-a", 1, 950, "healthy")).unwrap();
+        ledger.append(record("monitor-b", 1, 950, "degraded")).unwrap();
+        add_trusted_source(&mut ledger, "monitor-a");
+        add_trusted_source(&mut ledger, "monitor-b");
+        let result = ledger
+            .resolve(
+                &ObservationKey::new("service.status").unwrap(),
+                1_000,
+                100,
+                resolution_policy(),
+            )
+            .unwrap();
+        assert_eq!(result.status, ObservationResolutionStatus::Conflicting);
+        assert_eq!(result.accepted_value, None);
+        assert_eq!(result.trusted_fresh_sources.len(), 2);
+    }
+
+    #[test]
+    fn resolution_requires_minimum_trusted_source_count() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append(record("monitor-a", 1, 950, "healthy")).unwrap();
+        add_trusted_source(&mut ledger, "monitor-a");
+        let mut policy = resolution_policy();
+        policy.minimum_trusted_sources = 2;
+        let result = ledger
+            .resolve(
+                &ObservationKey::new("service.status").unwrap(),
+                1_000,
+                100,
+                policy,
+            )
+            .unwrap();
+        assert_eq!(result.status, ObservationResolutionStatus::InsufficientEvidence);
+        assert_eq!(result.accepted_value, None);
+    }
+
+    #[test]
+    fn resolution_never_accepts_stale_or_future_reports() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append(record("stale", 1, 100, "healthy")).unwrap();
+        ledger.append(record("future", 1, 1_100, "healthy")).unwrap();
+        add_trusted_source(&mut ledger, "stale");
+        add_trusted_source(&mut ledger, "future");
+        let result = ledger
+            .resolve(
+                &ObservationKey::new("service.status").unwrap(),
+                1_000,
+                100,
+                resolution_policy(),
+            )
+            .unwrap();
+        assert_eq!(result.status, ObservationResolutionStatus::NoFreshReports);
+        assert_eq!(result.accepted_value, None);
+        assert_eq!(result.reports.len(), 2);
+    }
+
+    #[test]
+    fn resolution_rejects_zero_trusted_source_requirement() {
+        let ledger = ObservationLedger::new();
+        let mut policy = resolution_policy();
+        policy.minimum_trusted_sources = 0;
+        assert_eq!(
+            ledger.resolve(
+                &ObservationKey::new("service.status").unwrap(),
+                1_000,
+                100,
+                policy
+            ),
+            Err(ObservationError::InvalidResolutionPolicy)
+        );
     }
 
     #[test]

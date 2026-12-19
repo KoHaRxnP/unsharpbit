@@ -3622,6 +3622,13 @@ pub enum ObservationRevalidationRetryReason {
     ExplicitCorrectionRequired,
 }
 
+/// Invalid retry-state snapshot supplied by an external persistence adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationRevalidationRetrySnapshotError {
+    DuplicateKey,
+    RetryBeforeAttempt,
+}
+
 /// Current operational retry state for one observation key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservationRevalidationRetryState {
@@ -3644,6 +3651,69 @@ impl ObservationRevalidationRetryTracker {
         key: &crate::observation::ObservationKey,
     ) -> Option<&ObservationRevalidationRetryState> {
         self.states.get(key)
+    }
+
+    /// Export a deterministic snapshot for an external persistence adapter.
+    /// The core does not choose a storage format or claim crash durability.
+    pub fn snapshot(
+        &self,
+    ) -> Vec<(crate::observation::ObservationKey, ObservationRevalidationRetryState)> {
+        self.states
+            .iter()
+            .map(|(key, state)| (key.clone(), state.clone()))
+            .collect()
+    }
+
+    /// Restore a snapshot after rejecting duplicate keys and malformed timing.
+    pub fn from_snapshot(
+        entries: Vec<(crate::observation::ObservationKey, ObservationRevalidationRetryState)>,
+    ) -> Result<Self, ObservationRevalidationRetrySnapshotError> {
+        let mut states = BTreeMap::new();
+        for (key, state) in entries {
+            if state.retry_after_ms.is_some_and(|retry_after| retry_after < state.last_attempt_at_ms) {
+                return Err(ObservationRevalidationRetrySnapshotError::RetryBeforeAttempt);
+            }
+            if states.insert(key, state).is_some() {
+                return Err(ObservationRevalidationRetrySnapshotError::DuplicateKey);
+            }
+        }
+        Ok(Self { states })
+    }
+
+    /// Record a result and append a non-planner audit event.
+    ///
+    /// Tracker state is updated before the audit append. If the append fails,
+    /// the caller receives the ledger error and should retain/retry the audit
+    /// independently; the operational state is not rolled back.
+    pub fn record_result_with_audit(
+        &mut self,
+        key: crate::observation::ObservationKey,
+        now_ms: u64,
+        result: Result<&ObservationRevalidationOutcome, &ObservationRevalidationError>,
+        policy: ObservationRevalidationRetryPolicy,
+        ledger: &mut EvidenceLedger,
+    ) -> Result<Option<u64>, KnowledgeError> {
+        self.record_result(key.clone(), now_ms, result, policy);
+        let state = self.states.get(&key);
+        let status = match state {
+            None => "cleared".to_owned(),
+            Some(state) => format!(
+                "failure:{}:{:?}:{}",
+                state.consecutive_failures,
+                state.reason,
+                state.retry_after_ms.map_or_else(|| "blocked".to_owned(), |at| at.to_string())
+            ),
+        };
+        let statement = format!("observation-revalidation-retry:{}:{}", key.as_str(), status);
+        ledger.append(
+            statement,
+            EvidenceKind::Unknown,
+            "observation-revalidation-retry",
+            EvidenceContext {
+                execution_id: None,
+                resource: Some(key.as_str().to_owned()),
+            },
+        ).map(Some)
     }
 
     /// A retry is due only when a retry timestamp exists and has been reached.

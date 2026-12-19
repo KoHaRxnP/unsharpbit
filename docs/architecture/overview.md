@@ -88,6 +88,18 @@ source trust, and source coverage. Trust is derived only from the existing
 external verification evidence; report agreement, report count, and freshness
 do not create trust.
 
+In particular, a validated prediction may eventually inform action ordering
+or expected transition costs, but must not be inserted as an observed world
+fact or satisfy an observed goal.
+
+## Observation suitability and declared source coverage
+
+A managed observation's planning assessment keeps separate dimensions visible:
+eligibility state, freshness (when a per-key freshness policy exists), explicit
+source trust, and source coverage. Trust is derived only from the existing
+external verification evidence; report agreement, report count, and freshness
+do not create trust.
+
 A per-key `ObservationCoveragePolicy` is an explicit caller declaration of
 which source identities are required for that observation. The assessment
 compares that set with the source identities retained in the current accepted
@@ -105,9 +117,6 @@ policy. These checks are read-only: they do not promote observations, change
 eligibility, or prove that the declared source set is itself sufficient for a
 real-world decision. The caller remains responsible for defining an appropriate
 coverage contract.
-In particular, a validated prediction may eventually inform action ordering
-or expected transition costs, but must not be inserted as an observed world
-fact or satisfy an observed goal.
 ## Validated model influence on search
 
 The relational goal loops may use `assess_outcome_with_refinements` before

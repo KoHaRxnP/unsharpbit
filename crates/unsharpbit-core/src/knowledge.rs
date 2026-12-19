@@ -177,16 +177,16 @@ impl EvidenceLedger {
             previous_revision = revision;
         }
         let revisions_valid = self.observation_promotions.iter().all(|event| {
-            event.knowledge_revision <= self.revision
+            event.knowledge_revision > 0
                 && event.evidence_revision <= self.revision
                 && !event.value.trim().is_empty()
         }) && self.observation_corrections.iter().all(|event| {
             event.previous_knowledge_revision <= event.new_knowledge_revision
-                && event.new_knowledge_revision <= self.revision
+                && event.new_knowledge_revision > 0
                 && event.promotion_evidence_revision <= self.revision
                 && event.correction_evidence_revision <= self.revision
         }) && self.observation_eligibility_events.iter().all(|event| {
-            event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
+            event.knowledge_revision > 0 && event.evidence_revision <= self.revision
         }) && self.observation_revalidations.iter().all(|event| {
             event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
         }) && self.observation_freshness_policies.iter().all(|event| {

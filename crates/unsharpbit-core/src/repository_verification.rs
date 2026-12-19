@@ -214,7 +214,9 @@ mod tests {
             resource: Some("repo:test-revision-1".into()),
             max_revision: None,
         };
-        assert!(test_spec().verify_ledger(&ledger, &passed_scope).is_verified());
+        assert!(test_spec()
+            .verify_ledger(&ledger, &passed_scope)
+            .is_verified());
     }
 
     #[test]

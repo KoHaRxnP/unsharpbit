@@ -4516,9 +4516,7 @@ impl ObservationRevalidationController {
         store: &mut crate::revalidation_store::SqliteRevalidationStore,
     ) -> Result<ObservationRevalidationControllerReport, ObservationRevalidationPersistentError>
     {
-        use crate::revalidation_store::{
-            EpistemicTransactionError, RevalidationStoreError,
-        };
+        use crate::revalidation_store::{EpistemicTransactionError, RevalidationStoreError};
 
         let batch_id = batch_id.into();
         if batch_id.trim().is_empty() {
@@ -4533,10 +4531,7 @@ impl ObservationRevalidationController {
             .ok_or(ObservationRevalidationPersistentError::Store(
                 RevalidationStoreError::EpistemicSnapshotConflict,
             ))?;
-        if persisted.0 != *knowledge
-            || persisted.1 != *ledger
-            || persisted.2 != *observations
-        {
+        if persisted.0 != *knowledge || persisted.1 != *ledger || persisted.2 != *observations {
             return Err(ObservationRevalidationPersistentError::Store(
                 RevalidationStoreError::EpistemicSnapshotConflict,
             ));
@@ -4636,7 +4631,10 @@ impl ObservationRevalidationController {
                     observations,
                     &next_retries,
                     fairness,
-                    move |knowledge, ledger, observations| -> Result<(), std::convert::Infallible> {
+                    move |knowledge,
+                          ledger,
+                          observations|
+                          -> Result<(), std::convert::Infallible> {
                         *knowledge = next_knowledge;
                         *ledger = next_ledger;
                         *observations = next_observations;
@@ -5979,5 +5977,4 @@ mod observation_revalidation_adapter_tests {
             crate::revalidation_store::PersistedBatchItemStatus::Completed
         );
     }
-
 }

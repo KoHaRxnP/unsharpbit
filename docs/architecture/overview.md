@@ -692,3 +692,32 @@ authenticate source identities, timestamps, or external trust evidence, and
 it does not establish objective truth. A correction candidate is a detected
 difference between two caller-designated accepted values, not proof that the
 earlier value was false or that the new value is permanently current.
+
+## Explicit observation correction and current-value projection
+
+`KnowledgeBase::correct_observation_resolution` is the explicit operation for
+changing a previously promoted value. Ordinary promotion is rejected when a
+current value already exists for the same observation key; callers must first
+compare the new resolution with the current value through
+`reassess_observation`. Only an accepted, non-empty, different value classified
+as `CorrectionCandidate` can proceed. Unchanged, conflicting, stale,
+future-dated, insufficient, and otherwise unresolved results cannot correct
+knowledge.
+
+A successful correction appends a new promotion with its complete supporting
+source provenance and a separate `ObservationCorrectionRecord` linking the
+previous and corrected values and their revisions. The previous statement
+remains in the Knowledge Base for inspection but is reclassified as Unknown;
+the current-value index points to the new value. Consequently, the
+observation-only planning projection exposes the corrected statement and no
+longer exposes the superseded statement. The old promotion and all of its
+source reports remain in the append-only evidence history.
+
+The operation preflights the required Knowledge Base and evidence revisions
+before the promotion, then performs only infallible in-memory updates after
+the promotion succeeds. Rejected corrections leave both stores unchanged.
+This is an explicit caller-authorized correction, not an automatic response
+to changing observations. The correction event is an audit link, not proof
+that the previous value was objectively false. Persistence, authentication,
+concurrent-writer isolation, and tamper resistance are not provided by these
+in-memory structures.

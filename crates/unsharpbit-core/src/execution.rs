@@ -3761,20 +3761,26 @@ impl ObservationRevalidationRetryTracker {
             .states
             .get(&key)
             .map_or(1, |state| state.consecutive_failures.saturating_add(1));
-        let retry_after_ms = if reason == ObservationRevalidationRetryReason::ExplicitCorrectionRequired {
-            None
-        } else {
-            let shift = failures.saturating_sub(1).min(63);
-            let delay = policy.base_delay_ms.saturating_mul(1u64.checked_shl(shift).unwrap_or(u64::MAX))
-                .min(policy.max_delay_ms);
-            Some(now_ms.saturating_add(delay))
-        };
-        self.states.insert(key, ObservationRevalidationRetryState {
-            consecutive_failures: failures,
-            last_attempt_at_ms: now_ms,
-            retry_after_ms,
-            reason,
-        });
+        let retry_after_ms =
+            if reason == ObservationRevalidationRetryReason::ExplicitCorrectionRequired {
+                None
+            } else {
+                let shift = failures.saturating_sub(1).min(63);
+                let delay = policy
+                    .base_delay_ms
+                    .saturating_mul(1u64.checked_shl(shift).unwrap_or(u64::MAX))
+                    .min(policy.max_delay_ms);
+                Some(now_ms.saturating_add(delay))
+            };
+        self.states.insert(
+            key,
+            ObservationRevalidationRetryState {
+                consecutive_failures: failures,
+                last_attempt_at_ms: now_ms,
+                retry_after_ms,
+                reason,
+            },
+        );
     }
 }
 
@@ -4459,7 +4465,9 @@ mod observation_revalidation_adapter_tests {
         tracker.record_result(
             key.clone(),
             130,
-            Ok(&ObservationRevalidationOutcome::Revalidated { knowledge_revision: 7 }),
+            Ok(&ObservationRevalidationOutcome::Revalidated {
+                knowledge_revision: 7,
+            }),
             policy,
         );
         assert!(tracker.state(&key).is_none());

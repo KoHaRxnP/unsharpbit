@@ -2344,6 +2344,84 @@ mod tests {
         assert_eq!(model.attribute_attempts_for("retry").len(), 2);
     }
 
+    struct ChangingRelationWorldSnapshots {
+        calls: std::cell::Cell<usize>,
+        completed: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    impl RelationalWorldSnapshotProvider for ChangingRelationWorldSnapshots {
+        type Error = &'static str;
+
+        fn world_snapshot(&self) -> Result<RelationalWorldSnapshot, Self::Error> {
+            use crate::relational_model::{
+                EntityId, RelationObservation, RelationTruth, RelationType, RelationalFact,
+                RelationalState,
+            };
+
+            let call = self.calls.get();
+            self.calls.set(call + 1);
+            let mut relations = RelationalState::new();
+            relations
+                .observe(RelationObservation {
+                    fact: RelationalFact::new(
+                        EntityId::new("service").unwrap(),
+                        RelationType::new(if call == 0 { "depends_on" } else { "uses" }).unwrap(),
+                        EntityId::new("database").unwrap(),
+                    ),
+                    truth: RelationTruth::Holds,
+                })
+                .unwrap();
+            Ok(RelationalWorldSnapshot {
+                observations: vec![ExecutionObservation {
+                    statement: if self.completed.get() { "goal" } else { "ready" }.to_owned(),
+                }],
+                relations,
+                attributes: crate::relational_model::EntityAttributeState::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn failed_action_becomes_eligible_when_only_typed_relations_change() {
+        let completed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let snapshots = ChangingRelationWorldSnapshots {
+            calls: std::cell::Cell::new(0),
+            completed: completed.clone(),
+        };
+        let mut executor = RetryAfterWorldChangeExecutor {
+            completed,
+            attempts: 0,
+        };
+        let mut knowledge = KnowledgeBase::new();
+        let mut model = crate::relational_model::RelationalTransitionModel::new();
+        let actions = [Action::new(
+            "retry",
+            ["ready"],
+            [crate::Fact::inferred("goal")],
+        )];
+
+        let outcome = run_goal_with_relational_learning(
+            &mut executor,
+            &snapshots,
+            &crate::Goal::new(["goal"]),
+            &actions,
+            &mut knowledge,
+            &mut model,
+            RelationalGoalRunOptions {
+                limits: crate::SearchLimits::default(),
+                max_steps: 3,
+                minimum_decisive_attempts: 1,
+                max_entities: 8,
+                max_relations: 16,
+            },
+        )
+        .expect("the action should become eligible after the typed relation changes");
+
+        assert!(matches!(outcome, RunOutcome::GoalReached { steps: 2, .. }));
+        assert_eq!(executor.attempts, 2);
+        assert_eq!(model.attribute_attempts_for("retry").len(), 2);
+    }
+
     #[test]
     fn relational_goal_loop_records_typed_attribute_prediction_separately() {
         use crate::relational_model::{

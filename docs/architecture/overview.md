@@ -605,3 +605,35 @@ conflict resolution. A Trusted result means only that the supplied external
 verification records meet the supplied policy; it does not authenticate the
 source or prove future reports correct. Policy choice, evidence provenance,
 review independence, and tamper resistance remain external responsibilities.
+
+## Evidence-aware observation conflict resolution
+
+`ObservationLedger::resolve` evaluates the latest report from each source
+without modifying the append-only observation or source-evidence streams. The
+caller supplies both a freshness window and an explicit source-trust policy,
+plus a minimum number of trusted fresh sources required for acceptance.
+
+Only fresh reports from sources whose external verification evidence meets the
+trust policy can support an accepted value. A disagreement among those trusted
+reports remains `Conflicting`; the implementation does not use majority vote.
+A fresh disagreement involving untrusted sources is still surfaced through
+`fresh_reports_disagree` and every report remains available for inspection,
+but it does not automatically overrule a qualifying trusted report. If too few
+trusted fresh sources remain, the result is `InsufficientEvidence`, not an
+unverified best guess.
+
+The result distinguishes no reports, stale-only reports, future-only reports,
+no fresh reports, insufficient evidence, trusted-source conflict, and
+acceptance. The returned report entries retain each report's freshness and
+source-trust assessment. Stale and future-dated reports can never support
+acceptance. Trust evidence quantity is governed by the nested source-trust
+policy's minimum decisive sample count; inconclusive reviews do not increase
+that count.
+
+Resolution is a decision view only. It does not delete or rewrite losing
+reports, authenticate external evidence references, establish objective truth,
+or promote an accepted value into the Knowledge Base or relational world
+state. An `Accepted` value means only that the caller's explicit freshness,
+source-trust, and trusted-source-count policies were satisfied. World-state
+promotion remains a separate operation requiring its own provenance and
+verification boundary.

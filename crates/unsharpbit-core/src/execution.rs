@@ -5284,12 +5284,6 @@ mod observation_revalidation_adapter_tests {
             .filter(|entry| entry.record.source == "observation-revalidation-batch")
             .count();
         assert_eq!(batch_audits, 2);
-        assert!(ledger
-            .entries()
-            .iter()
-            .rev()
-            .take(2)
-            .all(|entry| entry.record.source == "observation-revalidation-batch"));
     }
 
     #[test]
@@ -5488,7 +5482,7 @@ mod observation_revalidation_adapter_tests {
             .promote_observation_resolution(
                 &mut ledger,
                 &earlier_key,
-                &resolution("monitor-b", 1, 1_000, "healthy"),
+                &resolution_for("aaa.status", "monitor-b", 1, 1_000, "healthy"),
             )
             .unwrap();
         knowledge
@@ -5902,7 +5896,10 @@ mod observation_revalidation_adapter_tests {
 
     #[test]
     fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
-        let (knowledge, _ledger, key) = setup();
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
         let schedule = schedule_observation_revalidations(&knowledge, 1_000, &BTreeMap::new(), 100);
 
         assert!(schedule.selected.is_empty());

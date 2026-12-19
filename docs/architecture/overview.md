@@ -774,3 +774,27 @@ it does not automatically run when source trust changes or a value ages. The
 source identities, timestamps, and external verification records remain
 unauthenticated, and the ledger is still in-memory rather than durable or
 tamper-proof.
+
+
+## Time-bounded observation planning projection
+
+Promoted observation provenance is also retained in the current KnowledgeBase
+projection. `current_observation_freshness_at(key, as_of_ms, max_age_ms)`
+classifies that current value as Fresh, Stale, or FutureDated using the caller's
+reference time. All reports that supported the latest promotion, correction,
+or revalidation must be within the supplied window; a stale supporting report
+makes the aggregate stale, and any future-dated supporting report makes it
+future-dated.
+
+`planning_view_at(as_of_ms, max_age_ms)` is a read-only planning projection
+that excludes promoted values unless they are both Active and Fresh. Ordinary
+observations not created through the promotion lifecycle retain their existing
+behavior. The no-argument `planning_view()` remains available for callers that
+intentionally do not apply a time window.
+
+Time-based exclusion does not mutate the KnowledgeBase, change eligibility,
+append a revocation event, or assert that the proposition became false. It
+only means that the caller's freshness policy no longer permits that evidence
+to seed this particular planning view. A later explicit revalidation can
+refresh the provenance timestamps and restore eligibility. The caller remains
+responsible for supplying a trustworthy clock and a suitable maximum age.

@@ -464,6 +464,16 @@ mod source_trust_tests {
         }
     }
 
+    fn record(source: &str, sequence: u64, at: u64, value: &str) -> ObservationRecord {
+        ObservationRecord {
+            source: ObservationSourceId::new(source).unwrap(),
+            source_sequence: sequence,
+            observed_at_ms: at,
+            key: ObservationKey::new("service.status").unwrap(),
+            value: value.to_owned(),
+        }
+    }
+
     fn policy() -> SourceTrustPolicy {
         SourceTrustPolicy {
             minimum_decisive_evidence: 3,

@@ -775,11 +775,9 @@ impl<'a> PlanningKnowledgeView<'a> {
                 let fresh = self
                     .freshness
                     .map_or(true, |(as_of_ms, max_age_ms)| {
-                        self.knowledge.current_observation_freshness_at(
-                            key,
-                            as_of_ms,
-                            max_age_ms,
-                        ) == Some(crate::observation::ObservationFreshness::Fresh)
+                        self.knowledge
+                            .current_observation_freshness_at(key, as_of_ms, max_age_ms)
+                            == Some(crate::observation::ObservationFreshness::Fresh)
                     });
                 return (active && fresh).then_some(record.statement.as_str());
             }

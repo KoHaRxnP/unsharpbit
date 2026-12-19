@@ -2274,7 +2274,12 @@ mod tests {
                 .unwrap();
             Ok(RelationalWorldSnapshot {
                 observations: vec![ExecutionObservation {
-                    statement: if self.completed.get() { "goal" } else { "ready" }.to_owned(),
+                    statement: if self.completed.get() {
+                        "goal"
+                    } else {
+                        "ready"
+                    }
+                    .to_owned(),
                 }],
                 relations: RelationalState::new(),
                 attributes,
@@ -2297,7 +2302,11 @@ mod tests {
                 self.completed.set(true);
             }
             Ok(ExecutionReport {
-                status: if succeeded { ExecutionStatus::Succeeded } else { ExecutionStatus::Failed },
+                status: if succeeded {
+                    ExecutionStatus::Succeeded
+                } else {
+                    ExecutionStatus::Failed
+                },
                 observations: Vec::new(),
             })
         }
@@ -2365,7 +2374,12 @@ mod tests {
                 .observe(RelationObservation {
                     fact: RelationalFact::new(
                         EntityId::new("service").unwrap(),
-                        RelationType::new(if call == 0 { "depends_on" } else { "uses" }).unwrap(),
+                        RelationType::new(if call == 0 {
+                            "depends_on"
+                        } else {
+                            "uses"
+                        })
+                        .unwrap(),
                         EntityId::new("database").unwrap(),
                     ),
                     truth: RelationTruth::Holds,

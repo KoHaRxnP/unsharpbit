@@ -1878,6 +1878,139 @@ pub fn run_simulated_goal(
     run_goal(world, goal, actions, limits, max_steps, knowledge)
 }
 
+
+/// A request to revalidate one currently managed observation using fresh evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationRequest {
+    pub key: crate::observation::ObservationKey,
+    pub current_value: String,
+    pub assessment: crate::knowledge::ObservationPlanningAssessment,
+}
+
+/// Environment-specific adapter for obtaining new, independently assessed
+/// source evidence for an existing observation.
+pub trait ObservationRevalidator {
+    type Error: std::fmt::Display;
+
+    fn revalidate(
+        &mut self,
+        request: &ObservationRevalidationRequest,
+    ) -> Result<crate::observation::ObservationResolution, Self::Error>;
+}
+
+/// Result of an explicit adapter-backed observation review.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ObservationRevalidationOutcome {
+    /// The current evidence already satisfies all configured planning policies.
+    AlreadyEligible,
+    /// Fresh trusted evidence revalidated the same value.
+    Revalidated { knowledge_revision: u64 },
+    /// A different value was reported; correction requires a separate decision.
+    RequiresExplicitCorrection {
+        current_value: String,
+        proposed_value: String,
+    },
+    /// The adapter returned an unresolved result; the value remains suspended.
+    Unresolved {
+        status: crate::observation::ObservationResolutionStatus,
+    },
+    /// The accepted result did not include every caller-declared required source.
+    MissingRequiredSources {
+        sources: BTreeSet<crate::observation::ObservationSourceId>,
+    },
+}
+
+/// Failure while gathering or recording revalidation evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ObservationRevalidationError {
+    Adapter(String),
+    Knowledge(KnowledgeError),
+}
+
+/// Reassess one promoted observation through an environment-specific adapter.
+///
+/// If the current assessment is ineligible, an Active value is first suspended
+/// so it cannot seed planning while new evidence is being gathered. Adapter
+/// failure, unresolved evidence, missing required sources, and changed values
+/// all leave it suspended. Only an Accepted, same-value resolution with the
+/// declared source coverage can restore Active eligibility. A changed value is
+/// deliberately returned for a separate explicit correction decision.
+pub fn revalidate_observation_with_adapter<R: ObservationRevalidator>(
+    revalidator: &mut R,
+    key: &crate::observation::ObservationKey,
+    as_of_ms: u64,
+    knowledge: &mut KnowledgeBase,
+    ledger: &mut EvidenceLedger,
+) -> Result<ObservationRevalidationOutcome, ObservationRevalidationError> {
+    use crate::knowledge::ObservationEligibility;
+    use crate::observation::ObservationResolutionStatus;
+
+    let assessment = knowledge
+        .assess_observation_for_planning(key, as_of_ms)
+        .ok_or(ObservationRevalidationError::Knowledge(
+            KnowledgeError::NoCurrentObservation,
+        ))?;
+    if assessment.eligible_for_planning {
+        return Ok(ObservationRevalidationOutcome::AlreadyEligible);
+    }
+
+    if assessment.eligibility == ObservationEligibility::Active {
+        knowledge
+            .mark_observation_needs_revalidation(ledger, key)
+            .map_err(ObservationRevalidationError::Knowledge)?;
+    }
+
+    let request = ObservationRevalidationRequest {
+        key: key.clone(),
+        current_value: assessment.value.clone(),
+        assessment,
+    };
+    let resolution = revalidator
+        .revalidate(&request)
+        .map_err(|error| ObservationRevalidationError::Adapter(error.to_string()))?;
+
+    if resolution.status != ObservationResolutionStatus::Accepted {
+        return Ok(ObservationRevalidationOutcome::Unresolved {
+            status: resolution.status,
+        });
+    }
+
+    let Some(proposed_value) = resolution.accepted_value.clone() else {
+        return Ok(ObservationRevalidationOutcome::Unresolved {
+            status: ObservationResolutionStatus::InsufficientEvidence,
+        });
+    };
+    if proposed_value != request.current_value {
+        return Ok(ObservationRevalidationOutcome::RequiresExplicitCorrection {
+            current_value: request.current_value,
+            proposed_value,
+        });
+    }
+
+    if let Some(policy) = knowledge.observation_coverage_policy(key) {
+        let present = resolution
+            .trusted_fresh_sources
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let missing = policy
+            .required_sources
+            .difference(&present)
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if !missing.is_empty() {
+            return Ok(ObservationRevalidationOutcome::MissingRequiredSources {
+                sources: missing,
+            });
+        }
+    }
+
+    let knowledge_revision = knowledge
+        .revalidate_observation_resolution(ledger, key, &resolution)
+        .map_err(ObservationRevalidationError::Knowledge)?;
+    Ok(ObservationRevalidationOutcome::Revalidated { knowledge_revision })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

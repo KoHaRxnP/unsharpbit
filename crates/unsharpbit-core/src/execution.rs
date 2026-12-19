@@ -3605,6 +3605,109 @@ pub struct ObservationRevalidationCandidate {
     pub estimated_cost: u64,
 }
 
+/// Caller-configured exponential backoff for operational revalidation retries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationRetryPolicy {
+    pub base_delay_ms: u64,
+    pub max_delay_ms: u64,
+}
+
+/// Why the previous revalidation attempt did not complete.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationRevalidationRetryReason {
+    AdapterFailure,
+    KnowledgeFailure,
+    UnresolvedEvidence,
+    MissingRequiredSources,
+    ExplicitCorrectionRequired,
+}
+
+/// Current operational retry state for one observation key.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationRetryState {
+    pub consecutive_failures: u32,
+    pub last_attempt_at_ms: u64,
+    pub retry_after_ms: Option<u64>,
+    pub reason: ObservationRevalidationRetryReason,
+}
+
+/// In-memory retry tracker. It is deliberately separate from source trust:
+/// operational failures never change epistemic trust assessments.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ObservationRevalidationRetryTracker {
+    states: BTreeMap<crate::observation::ObservationKey, ObservationRevalidationRetryState>,
+}
+
+impl ObservationRevalidationRetryTracker {
+    pub fn state(
+        &self,
+        key: &crate::observation::ObservationKey,
+    ) -> Option<&ObservationRevalidationRetryState> {
+        self.states.get(key)
+    }
+
+    /// A retry is due only when a retry timestamp exists and has been reached.
+    /// Explicit-correction cases have no retry timestamp and remain blocked.
+    pub fn retry_is_due(&self, key: &crate::observation::ObservationKey, now_ms: u64) -> bool {
+        self.state(key)
+            .and_then(|state| state.retry_after_ms)
+            .is_some_and(|retry_after| now_ms >= retry_after)
+    }
+
+    /// Record one completed attempt. Success clears retry state; operational
+    /// failures back off exponentially; a changed value blocks retries until
+    /// an explicit correction workflow resolves it. Timestamps are caller supplied.
+    pub fn record_result(
+        &mut self,
+        key: crate::observation::ObservationKey,
+        now_ms: u64,
+        result: Result<&ObservationRevalidationOutcome, &ObservationRevalidationError>,
+        policy: ObservationRevalidationRetryPolicy,
+    ) {
+        let reason = match result {
+            Ok(ObservationRevalidationOutcome::AlreadyEligible)
+            | Ok(ObservationRevalidationOutcome::Revalidated { .. }) => {
+                self.states.remove(&key);
+                return;
+            }
+            Ok(ObservationRevalidationOutcome::RequiresExplicitCorrection { .. }) => {
+                ObservationRevalidationRetryReason::ExplicitCorrectionRequired
+            }
+            Ok(ObservationRevalidationOutcome::Unresolved { .. }) => {
+                ObservationRevalidationRetryReason::UnresolvedEvidence
+            }
+            Ok(ObservationRevalidationOutcome::MissingRequiredSources { .. }) => {
+                ObservationRevalidationRetryReason::MissingRequiredSources
+            }
+            Err(ObservationRevalidationError::Adapter(_)) => {
+                ObservationRevalidationRetryReason::AdapterFailure
+            }
+            Err(ObservationRevalidationError::Knowledge(_)) => {
+                ObservationRevalidationRetryReason::KnowledgeFailure
+            }
+        };
+
+        let failures = self
+            .states
+            .get(&key)
+            .map_or(1, |state| state.consecutive_failures.saturating_add(1));
+        let retry_after_ms = if reason == ObservationRevalidationRetryReason::ExplicitCorrectionRequired {
+            None
+        } else {
+            let shift = failures.saturating_sub(1).min(63);
+            let delay = policy.base_delay_ms.saturating_mul(1u64.checked_shl(shift).unwrap_or(u64::MAX))
+                .min(policy.max_delay_ms);
+            Some(now_ms.saturating_add(delay))
+        };
+        self.states.insert(key, ObservationRevalidationRetryState {
+            consecutive_failures: failures,
+            last_attempt_at_ms: now_ms,
+            retry_after_ms,
+            reason,
+        });
+    }
+}
+
 /// Why an otherwise eligible review was not selected for this budget.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ObservationRevalidationDeferral {

@@ -3616,7 +3616,12 @@ mod observation_revalidation_adapter_tests {
         }
     }
 
-    fn resolution(source: &str, sequence: u64, observed_at_ms: u64, value: &str) -> ObservationResolution {
+    fn resolution(
+        source: &str,
+        sequence: u64,
+        observed_at_ms: u64,
+        value: &str,
+    ) -> ObservationResolution {
         let source = ObservationSourceId::new(source).unwrap();
         let key = ObservationKey::new("service.status").unwrap();
         let trust = SourceTrustAssessment {
@@ -3654,7 +3659,11 @@ mod observation_revalidation_adapter_tests {
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
         knowledge
-            .promote_observation_resolution(&mut ledger, &key, &resolution("monitor-a", 1, 1_000, "healthy"))
+            .promote_observation_resolution(
+                &mut ledger,
+                &key,
+                &resolution("monitor-a", 1, 1_000, "healthy"),
+            )
             .unwrap();
         (knowledge, ledger, key)
     }

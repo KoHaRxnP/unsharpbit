@@ -15,10 +15,11 @@ use crate::{
         ObservationRevalidationRetryReason, ObservationRevalidationRetryState,
         ObservationRevalidationRetryTracker,
     },
-    observation::ObservationKey,
+    knowledge::{EvidenceLedger, KnowledgeBase},
+    observation::{ObservationKey, ObservationLedger},
 };
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug)]
 pub enum RevalidationStoreError {
@@ -158,11 +159,113 @@ impl SqliteRevalidationStore {
                     outcome TEXT,
                     PRIMARY KEY(batch_id, observation_key)
                  );
-                 PRAGMA user_version = 1;
+                 CREATE TABLE epistemic_snapshots (
+                    snapshot_id INTEGER PRIMARY KEY CHECK(snapshot_id = 1),
+                    knowledge_json TEXT NOT NULL,
+                    evidence_json TEXT NOT NULL,
+                    observation_json TEXT NOT NULL
+                 );
+                 PRAGMA user_version = 2;
+                 COMMIT;"
+            )?;
+        }
+        if version == 1 {
+            connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE epistemic_snapshots (
+                    snapshot_id INTEGER PRIMARY KEY CHECK(snapshot_id = 1),
+                    knowledge_json TEXT NOT NULL,
+                    evidence_json TEXT NOT NULL,
+                    observation_json TEXT NOT NULL
+                 );
+                 PRAGMA user_version = 2;
                  COMMIT;"
             )?;
         }
         Ok(Self { connection })
+    }
+
+    /// Atomically persist the current knowledge index, append-only evidence
+    /// history, and raw observation ledger as one consistent snapshot.
+    pub fn save_epistemic_state(
+        &mut self,
+        knowledge: &KnowledgeBase,
+        evidence: &EvidenceLedger,
+        observations: &ObservationLedger,
+    ) -> Result<(), RevalidationStoreError> {
+        knowledge
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        evidence
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        observations
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+
+        let knowledge_json = serde_json::to_string(knowledge)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let evidence_json = serde_json::to_string(evidence)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let observation_json = serde_json::to_string(observations)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO epistemic_snapshots
+             (snapshot_id, knowledge_json, evidence_json, observation_json)
+             VALUES (1, ?1, ?2, ?3)
+             ON CONFLICT(snapshot_id) DO UPDATE SET
+                knowledge_json = excluded.knowledge_json,
+                evidence_json = excluded.evidence_json,
+                observation_json = excluded.observation_json",
+            params![knowledge_json, evidence_json, observation_json],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Load and validate a complete epistemic snapshot. A missing snapshot is
+    /// distinct from an empty knowledge base and is returned as an option.
+    pub fn load_epistemic_state(
+        &self,
+    ) -> Result<Option<(KnowledgeBase, EvidenceLedger, ObservationLedger)>, RevalidationStoreError>
+    {
+        let row = self
+            .connection
+            .query_row(
+                "SELECT knowledge_json, evidence_json, observation_json
+                 FROM epistemic_snapshots WHERE snapshot_id = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((knowledge_json, evidence_json, observation_json)) = row else {
+            return Ok(None);
+        };
+        let knowledge: KnowledgeBase = serde_json::from_str(&knowledge_json)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let evidence: EvidenceLedger = serde_json::from_str(&evidence_json)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let observations: ObservationLedger = serde_json::from_str(&observation_json)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+
+        knowledge
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        evidence
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        observations
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        Ok(Some((knowledge, evidence, observations)))
     }
 
     /// Atomically replace both operational tracker snapshots.

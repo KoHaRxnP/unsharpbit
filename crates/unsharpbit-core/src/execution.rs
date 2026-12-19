@@ -3783,6 +3783,7 @@ impl ObservationRevalidationRetryTracker {
 pub enum ObservationRevalidationDeferral {
     CostNotProvided,
     BudgetExceeded,
+    RetryBackoff,
 }
 
 /// An observation omitted from the current bounded schedule.
@@ -3930,6 +3931,37 @@ pub fn schedule_observation_revalidations(
         budget,
         estimated_cost: estimated_total,
     }
+}
+
+/// Build a budgeted schedule while excluding observations whose retry is not due.
+pub fn schedule_observation_revalidations_with_retries(
+    knowledge: &KnowledgeBase,
+    retry_tracker: &ObservationRevalidationRetryTracker,
+    as_of_ms: u64,
+    estimated_costs: &BTreeMap<crate::observation::ObservationKey, u64>,
+    budget: u64,
+) -> ObservationRevalidationSchedule {
+    let mut schedule =
+        schedule_observation_revalidations(knowledge, as_of_ms, estimated_costs, budget);
+    let mut eligible = Vec::with_capacity(schedule.selected.len());
+    for candidate in schedule.selected {
+        if retry_tracker.state(&candidate.key).is_some()
+            && !retry_tracker.retry_is_due(&candidate.key, as_of_ms)
+        {
+            schedule.deferred.push(DeferredObservationRevalidation {
+                key: candidate.key,
+                reasons: candidate.reasons,
+                deferral: ObservationRevalidationDeferral::RetryBackoff,
+            });
+        } else {
+            eligible.push(candidate);
+        }
+    }
+    schedule.selected = eligible;
+    schedule.estimated_cost = schedule.selected.iter().fold(0u64, |total, candidate| {
+        total.saturating_add(candidate.estimated_cost)
+    });
+    schedule
 }
 
 /// Outcome of one item in a scheduled revalidation batch.

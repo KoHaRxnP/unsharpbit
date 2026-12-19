@@ -11,7 +11,7 @@ use std::{
     path::Path,
 };
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection};
 
 use crate::{
     execution::{
@@ -473,5 +473,160 @@ fn parse_retry_reason(value: &str) -> Result<ObservationRevalidationRetryReason,
         "missing_required_sources" => Ok(ObservationRevalidationRetryReason::MissingRequiredSources),
         "explicit_correction_required" => Ok(ObservationRevalidationRetryReason::ExplicitCorrectionRequired),
         other => Err(RevalidationStoreError::InvalidData(format!("unknown retry reason: {other}"))),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn key(value: &str) -> ObservationKey {
+        ObservationKey::new(value).unwrap()
+    }
+
+    fn temporary_path() -> std::path::PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "unsharpbit-revalidation-{nonce}-{}.sqlite",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn tracker_snapshots_round_trip_through_sqlite() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let mut retries = ObservationRevalidationRetryTracker::default();
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let retry_key = key("database.status");
+        let fairness_key = key("queue.status");
+
+        let retry = ObservationRevalidationRetryState {
+            consecutive_failures: 3,
+            last_attempt_at_ms: 100,
+            retry_after_ms: Some(140),
+            reason: ObservationRevalidationRetryReason::AdapterFailure,
+        };
+        retries = ObservationRevalidationRetryTracker::from_snapshot(vec![
+            (retry_key.clone(), retry),
+        ])
+        .unwrap();
+        fairness = ObservationRevalidationFairnessTracker::from_snapshot(vec![(
+            fairness_key.clone(),
+            ObservationRevalidationDeferralState {
+                first_deferred_at_ms: 10,
+                last_deferred_at_ms: 90,
+                consecutive_budget_deferrals: 4,
+            },
+        )])
+        .unwrap();
+
+        store.save_trackers(&retries, &fairness).unwrap();
+        let (loaded_retries, loaded_fairness) = store.load_trackers().unwrap();
+        assert_eq!(loaded_retries, retries);
+        assert_eq!(loaded_fairness, fairness);
+        assert_eq!(loaded_retries.state(&retry_key).unwrap().retry_after_ms, Some(140));
+        assert_eq!(
+            loaded_fairness.state(&fairness_key).unwrap().consecutive_budget_deferrals,
+            4
+        );
+    }
+
+    #[test]
+    fn batch_creation_and_claim_are_idempotently_guarded() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let item_key = key("service.health");
+        let items = vec![(item_key.clone(), 5)];
+
+        store.create_batch("batch-1", 100, 10, 100, &items).unwrap();
+        assert_eq!(
+            store.create_batch("batch-1", 100, 10, 100, &items).unwrap_err().to_string(),
+            RevalidationStoreError::DuplicateBatch.to_string()
+        );
+        assert!(store.claim_item("batch-1", &item_key).unwrap());
+        assert!(!store.claim_item("batch-1", &item_key).unwrap());
+        store.complete_item("batch-1", &item_key, "revalidated").unwrap();
+
+        let persisted = store.batch_items("batch-1").unwrap();
+        assert_eq!(persisted.len(), 1);
+        assert_eq!(persisted[0].status, PersistedBatchItemStatus::Completed);
+        assert_eq!(persisted[0].outcome.as_deref(), Some("revalidated"));
+    }
+
+    #[test]
+    fn interrupted_running_item_becomes_unknown_and_is_not_replayed() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let item_key = key("worker.health");
+        store
+            .create_batch("batch-crash", 200, 3, 200, &[(item_key.clone(), 3)])
+            .unwrap();
+        assert!(store.claim_item("batch-crash", &item_key).unwrap());
+
+        assert_eq!(store.recover_interrupted_items().unwrap(), 1);
+        let item = &store.batch_items("batch-crash").unwrap()[0];
+        assert_eq!(item.status, PersistedBatchItemStatus::OutcomeUnknown);
+        assert!(!store.claim_item("batch-crash", &item_key).unwrap());
+        assert_eq!(
+            store.complete_item("batch-crash", &item_key, "guessed").unwrap_err().to_string(),
+            RevalidationStoreError::InvalidTransition.to_string()
+        );
+    }
+
+    #[test]
+    fn unknown_outcome_requires_explicit_reconciliation_before_retry() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let item_key = key("cache.health");
+        store
+            .create_batch("batch-reconcile", 300, 2, 300, &[(item_key.clone(), 2)])
+            .unwrap();
+        assert!(store.claim_item("batch-reconcile", &item_key).unwrap());
+        store.recover_interrupted_items().unwrap();
+
+        store
+            .resolve_unknown_item(
+                "batch-reconcile",
+                &item_key,
+                UnknownItemResolution::AuthorizeRetry,
+            )
+            .unwrap();
+        assert!(store.claim_item("batch-reconcile", &item_key).unwrap());
+        store.complete_item("batch-reconcile", &item_key, "revalidated").unwrap();
+        assert_eq!(
+            store.batch_items("batch-reconcile").unwrap()[0].status,
+            PersistedBatchItemStatus::Completed
+        );
+    }
+
+    #[test]
+    fn file_database_reopens_with_durable_tracker_state() {
+        let path = temporary_path();
+        let retry_key = key("disk.health");
+        {
+            let mut store = SqliteRevalidationStore::open(&path).unwrap();
+            let retries = ObservationRevalidationRetryTracker::from_snapshot(vec![(
+                retry_key.clone(),
+                ObservationRevalidationRetryState {
+                    consecutive_failures: 1,
+                    last_attempt_at_ms: 1_000,
+                    retry_after_ms: Some(1_010),
+                    reason: ObservationRevalidationRetryReason::UnresolvedEvidence,
+                },
+            )])
+            .unwrap();
+            store
+                .save_trackers(&retries, &ObservationRevalidationFairnessTracker::default())
+                .unwrap();
+        }
+        {
+            let store = SqliteRevalidationStore::open(&path).unwrap();
+            let (retries, fairness) = store.load_trackers().unwrap();
+            assert_eq!(retries.state(&retry_key).unwrap().retry_after_ms, Some(1_010));
+            assert!(fairness.snapshot().is_empty());
+        }
+        let _ = std::fs::remove_file(path);
     }
 }

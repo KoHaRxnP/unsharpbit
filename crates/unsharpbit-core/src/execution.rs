@@ -3853,11 +3853,14 @@ impl ObservationRevalidationFairnessTracker {
     /// Update history after a schedule. Selected candidates reset their waiting history;
     /// only budget deferrals count toward starvation prevention.
     pub fn observe_schedule(&mut self, schedule: &ObservationRevalidationSchedule, now_ms: u64) {
+        let mut current_keys = BTreeSet::new();
         for candidate in &schedule.selected {
-            self.states.remove(&candidate.key);
+            current_keys.insert(candidate.key.clone());
         }
         for deferred in &schedule.deferred {
+            current_keys.insert(deferred.key.clone());
             if deferred.deferral != ObservationRevalidationDeferral::BudgetExceeded {
+                self.states.remove(&deferred.key);
                 continue;
             }
             self.states
@@ -3873,6 +3876,7 @@ impl ObservationRevalidationFairnessTracker {
                     consecutive_budget_deferrals: 1,
                 });
         }
+        self.states.retain(|key, _| current_keys.contains(key));
     }
 }
 

@@ -63,15 +63,6 @@ pub enum PersistedBatchItemStatus {
 }
 
 impl PersistedBatchItemStatus {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Running => "running",
-            Self::Completed => "completed",
-            Self::OutcomeUnknown => "outcome_unknown",
-        }
-    }
-
     fn parse(value: &str) -> Result<Self, RevalidationStoreError> {
         match value {
             "pending" => Ok(Self::Pending),
@@ -593,6 +584,9 @@ impl SqliteRevalidationStore {
     }
 
     /// Atomically create a batch and persist the post-scheduling tracker snapshots.
+    // These are independent persisted inputs; keep the explicit API until a
+    // cohesive batch-creation request type is introduced.
+    #[allow(clippy::too_many_arguments)]
     pub fn create_batch_with_trackers(
         &mut self,
         batch_id: &str,

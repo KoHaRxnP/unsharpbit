@@ -326,7 +326,7 @@ impl RepositoryAdapter {
         if let Some(replacement) = &change.replacement_content {
             if replacement.len() as u64 > self.limits.max_file_bytes {
                 return Err(RepositoryError::FileTooLarge {
-                        path: relative.clone(),
+                    path: relative.clone(),
                     size: replacement.len() as u64,
                     limit: self.limits.max_file_bytes,
                 });
@@ -404,7 +404,7 @@ impl RepositoryAdapter {
                     .map_err(|source| RepositoryError::Io { path: target.clone(), source })?;
                 Ok::<(), RepositoryError>(())
             })();
-                if write_result.is_err() {
+            if write_result.is_err() {
                 let _ = fs::remove_file(&temporary);
             }
             write_result?;

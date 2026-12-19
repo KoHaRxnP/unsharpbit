@@ -74,6 +74,21 @@ pub struct ObservationFreshnessPolicy {
     pub max_age_ms: u64,
 }
 
+/// Explicitly declared source set required for a managed observation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationCoveragePolicy {
+    pub required_sources: BTreeSet<crate::observation::ObservationSourceId>,
+}
+
+/// Read-only explanation of source coverage for a managed observation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationCoverageAssessment {
+    pub policy: Option<ObservationCoveragePolicy>,
+    pub present_sources: BTreeSet<crate::observation::ObservationSourceId>,
+    pub missing_sources: BTreeSet<crate::observation::ObservationSourceId>,
+    pub complete: bool,
+}
+
 /// Read-only explanation of whether a managed observation can seed planning.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservationPlanningAssessment {
@@ -82,6 +97,9 @@ pub struct ObservationPlanningAssessment {
     pub policy: Option<ObservationFreshnessPolicy>,
     pub freshness: Option<crate::observation::ObservationFreshness>,
     pub eligibility: ObservationEligibility,
+    /// Every retained supporting report must carry explicit trusted status.
+    pub sources_trusted: bool,
+    pub coverage: ObservationCoverageAssessment,
     pub eligible_for_planning: bool,
 }
 
@@ -91,6 +109,16 @@ pub struct ObservationFreshnessPolicyRecord {
     pub key: crate::observation::ObservationKey,
     pub previous: Option<ObservationFreshnessPolicy>,
     pub current: Option<ObservationFreshnessPolicy>,
+    pub knowledge_revision: u64,
+    pub evidence_revision: u64,
+}
+
+/// Append-only record of an explicit per-key source-coverage policy change.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationCoveragePolicyRecord {
+    pub key: crate::observation::ObservationKey,
+    pub previous: Option<ObservationCoveragePolicy>,
+    pub current: Option<ObservationCoveragePolicy>,
     pub knowledge_revision: u64,
     pub evidence_revision: u64,
 }
@@ -129,6 +157,7 @@ pub struct EvidenceLedger {
     observation_eligibility_events: Vec<ObservationEligibilityRecord>,
     observation_revalidations: Vec<ObservationRevalidationRecord>,
     observation_freshness_policies: Vec<ObservationFreshnessPolicyRecord>,
+    observation_coverage_policies: Vec<ObservationCoveragePolicyRecord>,
 }
 
 impl EvidenceLedger {
@@ -162,6 +191,10 @@ impl EvidenceLedger {
 
     pub fn observation_freshness_policies(&self) -> &[ObservationFreshnessPolicyRecord] {
         &self.observation_freshness_policies
+    }
+
+    pub fn observation_coverage_policies(&self) -> &[ObservationCoveragePolicyRecord] {
+        &self.observation_coverage_policies
     }
 
     pub fn append(
@@ -227,6 +260,8 @@ pub enum KnowledgeError {
     ObservationEligibilityUnchanged,
     ObservationRevalidationValueChanged,
     ObservationFreshnessPolicyUnchanged,
+    InvalidObservationCoveragePolicy,
+    ObservationCoveragePolicyUnchanged,
 }
 
 /// Current-state index. Historical events belong in EvidenceLedger.
@@ -240,6 +275,8 @@ pub struct KnowledgeBase {
         BTreeMap<crate::observation::ObservationKey, Vec<ObservationReportProvenance>>,
     observation_freshness_policies:
         BTreeMap<crate::observation::ObservationKey, ObservationFreshnessPolicy>,
+    observation_coverage_policies:
+        BTreeMap<crate::observation::ObservationKey, ObservationCoveragePolicy>,
 }
 
 impl KnowledgeBase {
@@ -312,9 +349,62 @@ impl KnowledgeBase {
         Ok(knowledge_revision)
     }
 
+    /// Current explicitly declared source-coverage policy for one observation key.
+    pub fn observation_coverage_policy(
+        &self,
+        key: &crate::observation::ObservationKey,
+    ) -> Option<&ObservationCoveragePolicy> {
+        self.observation_coverage_policies.get(key)
+    }
+
+    /// Set or clear a key's required source set and append an audit event.
+    /// An empty required set is rejected: an explicit policy must name at least
+    /// one source. The set is caller-declared, not inferred from observed reports.
+    pub fn set_observation_coverage_policy(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+        policy: Option<ObservationCoveragePolicy>,
+    ) -> Result<u64, KnowledgeError> {
+        if policy.as_ref().is_some_and(|value| value.required_sources.is_empty()) {
+            return Err(KnowledgeError::InvalidObservationCoveragePolicy);
+        }
+        let previous = self.observation_coverage_policy(key).cloned();
+        if previous == policy {
+            return Err(KnowledgeError::ObservationCoveragePolicyUnchanged);
+        }
+        let knowledge_revision = self.revision.checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let evidence_revision = evidence_ledger.revision.checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let statement = format!("observation-coverage-policy:{}", key.as_str());
+        let record = EvidenceRecord {
+            statement: statement.clone(),
+            kind: EvidenceKind::Unknown,
+            source: "observation-coverage-policy".to_owned(),
+            revision: knowledge_revision,
+        };
+        self.records.insert(statement, record.clone());
+        match &policy {
+            Some(value) => { self.observation_coverage_policies.insert(key.clone(), value.clone()); }
+            None => { self.observation_coverage_policies.remove(key); }
+        }
+        self.revision = knowledge_revision;
+        evidence_ledger.entries.push(EvidenceEntry {
+            record: EvidenceRecord { revision: evidence_revision, ..record },
+            context: EvidenceContext { execution_id: None, resource: Some(key.as_str().to_owned()) },
+        });
+        evidence_ledger.revision = evidence_revision;
+        evidence_ledger.observation_coverage_policies.push(ObservationCoveragePolicyRecord {
+            key: key.clone(), previous, current: policy, knowledge_revision, evidence_revision,
+        });
+        Ok(knowledge_revision)
+    }
+
     /// Explain the current planning eligibility of a promoted observation.
     ///
-    /// With no per-key policy, freshness is not additionally restricted.
+    /// With no per-key freshness policy, freshness is not additionally restricted.
+    /// With no coverage policy, source completeness is not asserted or required.
     /// A missing managed observation returns None; this never treats absence
     /// from a partial observation stream as evidence that the proposition is false.
     pub fn assess_observation_for_planning(
@@ -330,13 +420,36 @@ impl KnowledgeBase {
         });
         let fresh_enough = policy.is_none()
             || freshness == Some(crate::observation::ObservationFreshness::Fresh);
+        let reports = self.current_provenance_for(key, &value).unwrap_or_default();
+        let sources_trusted = !reports.is_empty()
+            && reports.iter().all(|report| {
+                report.trust.status == crate::observation::SourceTrustStatus::Trusted
+                    && report.trust.source == report.source
+            });
+        let present_sources = reports.iter().map(|report| report.source.clone()).collect::<BTreeSet<_>>();
+        let coverage_policy = self.observation_coverage_policy(key).cloned();
+        let missing_sources = coverage_policy.as_ref().map_or_else(BTreeSet::new, |coverage| {
+            coverage.required_sources.difference(&present_sources).cloned().collect()
+        });
+        let coverage_complete = coverage_policy.is_none() || missing_sources.is_empty();
+        let coverage = ObservationCoverageAssessment {
+            policy: coverage_policy,
+            present_sources,
+            missing_sources,
+            complete: coverage_complete,
+        };
         Some(ObservationPlanningAssessment {
             key: key.clone(),
             value,
             policy,
             freshness,
             eligibility,
-            eligible_for_planning: eligibility == ObservationEligibility::Active && fresh_enough,
+            sources_trusted,
+            coverage,
+            eligible_for_planning: eligibility == ObservationEligibility::Active
+                && fresh_enough
+                && sources_trusted
+                && coverage_complete,
         })
     }
 
@@ -1341,6 +1454,84 @@ mod tests {
         let inactive = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
         assert_eq!(inactive.eligibility, ObservationEligibility::NeedsRevalidation);
         assert!(!inactive.eligible_for_planning);
+    }
+
+    #[test]
+    fn source_coverage_requires_every_explicitly_declared_source() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge.promote_observation_resolution(&mut ledger, &key, &resolution).unwrap();
+        let required_sources = [
+            crate::observation::ObservationSourceId::new("monitor-a").unwrap(),
+            crate::observation::ObservationSourceId::new("monitor-b").unwrap(),
+        ].into_iter().collect();
+        knowledge.set_observation_coverage_policy(
+            &mut ledger, &key, Some(ObservationCoveragePolicy { required_sources }),
+        ).unwrap();
+
+        let assessment = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
+        assert!(assessment.sources_trusted);
+        assert!(!assessment.coverage.complete);
+        assert_eq!(assessment.coverage.present_sources.len(), 1);
+        assert_eq!(assessment.coverage.missing_sources.iter().next().unwrap().as_str(), "monitor-b");
+        assert!(!assessment.eligible_for_planning);
+        assert!(!knowledge.planning_view_with_policies_at(1_000)
+            .contains_observation("service.status=healthy"));
+    }
+
+    #[test]
+    fn source_coverage_becomes_complete_only_when_all_required_sources_are_present() {
+        let (key, mut resolution) = accepted_resolution_fixture();
+        let mut second = resolution.reports[0].clone();
+        second.report.record.source = crate::observation::ObservationSourceId::new("monitor-b").unwrap();
+        second.trust.source = second.report.record.source.clone();
+        second.report.record.source_sequence = 4;
+        resolution.reports.push(second);
+        resolution.trusted_fresh_sources.push(
+            crate::observation::ObservationSourceId::new("monitor-b").unwrap(),
+        );
+
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge.promote_observation_resolution(&mut ledger, &key, &resolution).unwrap();
+        let required_sources = [
+            crate::observation::ObservationSourceId::new("monitor-a").unwrap(),
+            crate::observation::ObservationSourceId::new("monitor-b").unwrap(),
+        ].into_iter().collect();
+        knowledge.set_observation_coverage_policy(
+            &mut ledger, &key, Some(ObservationCoveragePolicy { required_sources }),
+        ).unwrap();
+
+        let assessment = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
+        assert!(assessment.sources_trusted);
+        assert!(assessment.coverage.complete);
+        assert!(assessment.coverage.missing_sources.is_empty());
+        assert!(assessment.eligible_for_planning);
+    }
+
+    #[test]
+    fn invalid_and_unchanged_coverage_policies_are_rejected_without_mutation() {
+        let key = crate::observation::ObservationKey::new("service.status").unwrap();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        let empty = ObservationCoveragePolicy { required_sources: BTreeSet::new() };
+        assert_eq!(
+            knowledge.set_observation_coverage_policy(&mut ledger, &key, Some(empty)),
+            Err(KnowledgeError::InvalidObservationCoveragePolicy)
+        );
+        let policy = ObservationCoveragePolicy {
+            required_sources: [crate::observation::ObservationSourceId::new("monitor-a").unwrap()]
+                .into_iter().collect(),
+        };
+        assert_eq!(knowledge.set_observation_coverage_policy(&mut ledger, &key, Some(policy.clone())), Ok(1));
+        assert_eq!(
+            knowledge.set_observation_coverage_policy(&mut ledger, &key, Some(policy)),
+            Err(KnowledgeError::ObservationCoveragePolicyUnchanged)
+        );
+        assert_eq!(knowledge.revision(), 1);
+        assert_eq!(ledger.revision(), 1);
+        assert_eq!(ledger.observation_coverage_policies().len(), 1);
     }
 
     #[test]

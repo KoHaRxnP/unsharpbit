@@ -16,7 +16,7 @@ use crate::{
         ObservationRevalidationRetryTracker,
     },
     knowledge::{EvidenceLedger, KnowledgeBase},
-    observation::{ObservationKey, ObservationLedger},
+    observation::{ObservationKey, ObservationLedger, ObservationResolution},
 };
 
 const SCHEMA_VERSION: i64 = 2;
@@ -351,6 +351,68 @@ impl SqliteRevalidationStore {
         *evidence = next_evidence;
         *observations = next_observations;
         Ok(result)
+    }
+
+    /// Durably promote an accepted observation resolution together with its
+    /// evidence event. The in-memory knowledge and evidence values are only
+    /// published after the SQLite transaction commits.
+    pub fn promote_observation_resolution_durably(
+        &mut self,
+        knowledge: &mut KnowledgeBase,
+        evidence: &mut EvidenceLedger,
+        observations: &mut ObservationLedger,
+        key: &ObservationKey,
+        resolution: &ObservationResolution,
+    ) -> Result<u64, EpistemicTransactionError<crate::knowledge::KnowledgeError>> {
+        self.transact_epistemic_state(
+            knowledge,
+            evidence,
+            observations,
+            |knowledge, evidence, _| {
+                knowledge.promote_observation_resolution(evidence, key, resolution)
+            },
+        )
+    }
+
+    /// Durably apply an explicit correction and its audit history as one
+    /// epistemic transaction.
+    pub fn correct_observation_resolution_durably(
+        &mut self,
+        knowledge: &mut KnowledgeBase,
+        evidence: &mut EvidenceLedger,
+        observations: &mut ObservationLedger,
+        key: &ObservationKey,
+        resolution: &ObservationResolution,
+    ) -> Result<u64, EpistemicTransactionError<crate::knowledge::KnowledgeError>> {
+        self.transact_epistemic_state(
+            knowledge,
+            evidence,
+            observations,
+            |knowledge, evidence, _| {
+                knowledge.correct_observation_resolution(evidence, key, resolution)
+            },
+        )
+    }
+
+    /// Durably revalidate an unchanged observation value and its provenance.
+    /// A changed value remains the responsibility of the explicit correction
+    /// path above.
+    pub fn revalidate_observation_resolution_durably(
+        &mut self,
+        knowledge: &mut KnowledgeBase,
+        evidence: &mut EvidenceLedger,
+        observations: &mut ObservationLedger,
+        key: &ObservationKey,
+        resolution: &ObservationResolution,
+    ) -> Result<u64, EpistemicTransactionError<crate::knowledge::KnowledgeError>> {
+        self.transact_epistemic_state(
+            knowledge,
+            evidence,
+            observations,
+            |knowledge, evidence, _| {
+                knowledge.revalidate_observation_resolution(evidence, key, resolution)
+            },
+        )
     }
 
     /// Load and validate a complete epistemic snapshot. A missing snapshot is

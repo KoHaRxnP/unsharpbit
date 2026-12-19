@@ -3585,3 +3585,195 @@ mod tests {
         assert!(knowledge.is_observed("artifact complete"));
     }
 }
+
+
+#[cfg(test)]
+mod observation_revalidation_adapter_tests {
+    use super::*;
+    use crate::{
+        knowledge::{
+            ObservationCoveragePolicy, ObservationEligibility, ObservationFreshnessPolicy,
+        },
+        observation::{
+            AssessedObservation, ObservationFreshness, ObservationKey, ObservationRecord,
+            ObservationResolution, ObservationResolutionStatus, ObservationSourceId,
+            SourceResolutionEvidence, SourceTrustAssessment, SourceTrustCounts, SourceTrustStatus,
+        },
+    };
+
+    struct FixedRevalidator {
+        resolution: ObservationResolution,
+    }
+
+    impl ObservationRevalidator for FixedRevalidator {
+        type Error = &'static str;
+
+        fn revalidate(
+            &mut self,
+            _request: &ObservationRevalidationRequest,
+        ) -> Result<ObservationResolution, Self::Error> {
+            Ok(self.resolution.clone())
+        }
+    }
+
+    fn resolution(source: &str, sequence: u64, observed_at_ms: u64, value: &str) -> ObservationResolution {
+        let source = ObservationSourceId::new(source).unwrap();
+        let key = ObservationKey::new("service.status").unwrap();
+        let trust = SourceTrustAssessment {
+            source: source.clone(),
+            counts: SourceTrustCounts {
+                confirmed_correct: 3,
+                confirmed_incorrect: 0,
+                inconclusive: 0,
+            },
+            status: SourceTrustStatus::Trusted,
+        };
+        ObservationResolution {
+            status: ObservationResolutionStatus::Accepted,
+            accepted_value: Some(value.to_owned()),
+            trusted_fresh_sources: vec![source.clone()],
+            fresh_reports_disagree: false,
+            reports: vec![SourceResolutionEvidence {
+                report: AssessedObservation {
+                    record: ObservationRecord {
+                        source,
+                        source_sequence: sequence,
+                        observed_at_ms,
+                        key,
+                        value: value.to_owned(),
+                    },
+                    freshness: ObservationFreshness::Fresh,
+                },
+                trust,
+            }],
+        }
+    }
+
+    fn setup() -> (KnowledgeBase, EvidenceLedger, ObservationKey) {
+        let key = ObservationKey::new("service.status").unwrap();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution("monitor-a", 1, 1_000, "healthy"))
+            .unwrap();
+        (knowledge, ledger, key)
+    }
+
+    #[test]
+    fn adapter_revalidation_restores_same_value_after_freshness_expiry() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .set_observation_freshness_policy(
+                &mut ledger,
+                &key,
+                Some(ObservationFreshnessPolicy { max_age_ms: 5 }),
+            )
+            .unwrap();
+        let mut adapter = FixedRevalidator {
+            resolution: resolution("monitor-a", 2, 1_009, "healthy"),
+        };
+
+        let outcome = revalidate_observation_with_adapter(
+            &mut adapter,
+            &key,
+            1_010,
+            &mut knowledge,
+            &mut ledger,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ObservationRevalidationOutcome::Revalidated { .. }
+        ));
+        assert_eq!(
+            knowledge.observation_eligibility(&key),
+            Some(ObservationEligibility::Active)
+        );
+        assert!(knowledge
+            .planning_view_with_policies_at(1_010)
+            .contains_observation("service.status=healthy"));
+        assert_eq!(ledger.observation_revalidations().len(), 1);
+    }
+
+    #[test]
+    fn missing_declared_source_keeps_observation_suspended() {
+        let (mut knowledge, mut ledger, key) = setup();
+        let required_sources = [
+            ObservationSourceId::new("monitor-a").unwrap(),
+            ObservationSourceId::new("monitor-b").unwrap(),
+        ]
+        .into_iter()
+        .collect();
+        knowledge
+            .set_observation_coverage_policy(
+                &mut ledger,
+                &key,
+                Some(ObservationCoveragePolicy { required_sources }),
+            )
+            .unwrap();
+        let mut adapter = FixedRevalidator {
+            resolution: resolution("monitor-a", 2, 1_009, "healthy"),
+        };
+
+        let outcome = revalidate_observation_with_adapter(
+            &mut adapter,
+            &key,
+            1_010,
+            &mut knowledge,
+            &mut ledger,
+        )
+        .unwrap();
+
+        assert_eq!(
+            outcome,
+            ObservationRevalidationOutcome::MissingRequiredSources {
+                sources: [ObservationSourceId::new("monitor-b").unwrap()]
+                    .into_iter()
+                    .collect(),
+            }
+        );
+        assert_eq!(
+            knowledge.observation_eligibility(&key),
+            Some(ObservationEligibility::NeedsRevalidation)
+        );
+        assert!(!knowledge
+            .planning_view_with_policies_at(1_010)
+            .contains_observation("service.status=healthy"));
+        assert!(ledger.observation_revalidations().is_empty());
+    }
+
+    #[test]
+    fn changed_value_is_not_automatically_corrected_during_revalidation() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut adapter = FixedRevalidator {
+            resolution: resolution("monitor-a", 2, 1_009, "degraded"),
+        };
+
+        let outcome = revalidate_observation_with_adapter(
+            &mut adapter,
+            &key,
+            1_010,
+            &mut knowledge,
+            &mut ledger,
+        )
+        .unwrap();
+
+        assert_eq!(
+            outcome,
+            ObservationRevalidationOutcome::RequiresExplicitCorrection {
+                current_value: "healthy".to_owned(),
+                proposed_value: "degraded".to_owned(),
+            }
+        );
+        assert_eq!(knowledge.current_observation_value(&key), Some("healthy"));
+        assert_eq!(
+            knowledge.observation_eligibility(&key),
+            Some(ObservationEligibility::NeedsRevalidation)
+        );
+        assert!(ledger.observation_corrections().is_empty());
+    }
+}

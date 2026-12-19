@@ -1878,7 +1878,6 @@ pub fn run_simulated_goal(
     run_goal(world, goal, actions, limits, max_steps, knowledge)
 }
 
-
 /// A request to revalidate one currently managed observation using fresh evidence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservationRevalidationRequest {
@@ -3761,7 +3760,6 @@ pub fn schedule_observation_revalidations(
         estimated_cost: estimated_total,
     }
 }
-
 
 /// Outcome of one item in a scheduled revalidation batch.
 #[derive(Clone, Debug, Eq, PartialEq)]

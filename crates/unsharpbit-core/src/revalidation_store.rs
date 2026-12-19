@@ -5,11 +5,7 @@
 //! execution. A process crash while an item is Running moves it to
 //! OutcomeUnknown; callers must reconcile it before authorizing another attempt.
 
-use std::{
-    error::Error,
-    fmt,
-    path::Path,
-};
+use std::{error::Error, fmt, path::Path};
 
 use rusqlite::{params, Connection, Transaction};
 
@@ -173,7 +169,7 @@ impl SqliteRevalidationStore {
             let mut statement = transaction.prepare(
                 "INSERT INTO retry_state
                  (observation_key, consecutive_failures, last_attempt_at_ms, retry_after_ms, reason)
-                 VALUES (?1, ?2, ?3, ?4, ?5)"
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for (key, state) in retries.snapshot() {
                 statement.execute(params![
@@ -206,7 +202,13 @@ impl SqliteRevalidationStore {
 
     pub fn load_trackers(
         &self,
-    ) -> Result<(ObservationRevalidationRetryTracker, ObservationRevalidationFairnessTracker), RevalidationStoreError> {
+    ) -> Result<
+        (
+            ObservationRevalidationRetryTracker,
+            ObservationRevalidationFairnessTracker,
+        ),
+        RevalidationStoreError,
+    > {
         let mut retries = Vec::new();
         {
             let mut statement = self.connection.prepare(
@@ -226,14 +228,18 @@ impl SqliteRevalidationStore {
                 let (key, failures, attempted, retry_after, reason) = row?;
                 let key = ObservationKey::new(key)
                     .map_err(|error| RevalidationStoreError::InvalidData(format!("{error:?}")))?;
-                let failures = u32::try_from(failures)
-                    .map_err(|_| RevalidationStoreError::InvalidData("invalid retry count".into()))?;
-                retries.push((key, ObservationRevalidationRetryState {
-                    consecutive_failures: failures,
-                    last_attempt_at_ms: from_i64(attempted)?,
-                    retry_after_ms: retry_after.map(from_i64).transpose()?,
-                    reason: parse_retry_reason(&reason)?,
-                }));
+                let failures = u32::try_from(failures).map_err(|_| {
+                    RevalidationStoreError::InvalidData("invalid retry count".into())
+                })?;
+                retries.push((
+                    key,
+                    ObservationRevalidationRetryState {
+                        consecutive_failures: failures,
+                        last_attempt_at_ms: from_i64(attempted)?,
+                        retry_after_ms: retry_after.map(from_i64).transpose()?,
+                        reason: parse_retry_reason(&reason)?,
+                    },
+                ));
             }
         }
 
@@ -255,25 +261,32 @@ impl SqliteRevalidationStore {
                 let (key, first, last, count) = row?;
                 let key = ObservationKey::new(key)
                     .map_err(|error| RevalidationStoreError::InvalidData(format!("{error:?}")))?;
-                let count = u32::try_from(count)
-                    .map_err(|_| RevalidationStoreError::InvalidData("invalid fairness count".into()))?;
+                let count = u32::try_from(count).map_err(|_| {
+                    RevalidationStoreError::InvalidData("invalid fairness count".into())
+                })?;
                 let first = from_i64(first)?;
                 let last = from_i64(last)?;
                 if count == 0 || last < first {
-                    return Err(RevalidationStoreError::InvalidData("invalid fairness timing/count".into()));
+                    return Err(RevalidationStoreError::InvalidData(
+                        "invalid fairness timing/count".into(),
+                    ));
                 }
-                fairness_entries.push((key, ObservationRevalidationDeferralState {
-                    first_deferred_at_ms: first,
-                    last_deferred_at_ms: last,
-                    consecutive_budget_deferrals: count,
-                }));
+                fairness_entries.push((
+                    key,
+                    ObservationRevalidationDeferralState {
+                        first_deferred_at_ms: first,
+                        last_deferred_at_ms: last,
+                        consecutive_budget_deferrals: count,
+                    },
+                ));
             }
         }
 
         let retry_tracker = ObservationRevalidationRetryTracker::from_snapshot(retries)
             .map_err(|error| RevalidationStoreError::InvalidData(format!("{error:?}")))?;
-        let fairness_tracker = ObservationRevalidationFairnessTracker::from_snapshot(fairness_entries)
-            .map_err(|error| RevalidationStoreError::InvalidData(format!("{error:?}")))?;
+        let fairness_tracker =
+            ObservationRevalidationFairnessTracker::from_snapshot(fairness_entries)
+                .map_err(|error| RevalidationStoreError::InvalidData(format!("{error:?}")))?;
         Ok((retry_tracker, fairness_tracker))
     }
 
@@ -292,7 +305,11 @@ impl SqliteRevalidationStore {
             return Err(RevalidationStoreError::InvalidData("empty batch id".into()));
         }
         let transaction = self.connection.transaction()?;
-        let initial_status = if items.is_empty() { "completed" } else { "running" };
+        let initial_status = if items.is_empty() {
+            "completed"
+        } else {
+            "running"
+        };
         let inserted = transaction.execute(
             "INSERT OR IGNORE INTO batches (batch_id, as_of_ms, budget, created_at_ms, status)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -310,7 +327,7 @@ impl SqliteRevalidationStore {
         {
             let mut statement = transaction.prepare(
                 "INSERT INTO batch_items (batch_id, observation_key, estimated_cost, status)
-                 VALUES (?1, ?2, ?3, 'pending')"
+                 VALUES (?1, ?2, ?3, 'pending')",
             )?;
             for (key, cost) in items {
                 statement.execute(params![batch_id, key.as_str(), to_i64(*cost)?])?;
@@ -494,7 +511,7 @@ impl SqliteRevalidationStore {
     ) -> Result<Vec<PersistedBatchItem>, RevalidationStoreError> {
         let mut statement = self.connection.prepare(
             "SELECT observation_key, estimated_cost, status, outcome
-             FROM batch_items WHERE batch_id = ?1 ORDER BY observation_key"
+             FROM batch_items WHERE batch_id = ?1 ORDER BY observation_key",
         )?;
         let rows = statement.query_map([batch_id], |row| {
             Ok((
@@ -599,18 +616,28 @@ fn retry_reason_as_str(reason: ObservationRevalidationRetryReason) -> &'static s
         ObservationRevalidationRetryReason::KnowledgeFailure => "knowledge_failure",
         ObservationRevalidationRetryReason::UnresolvedEvidence => "unresolved_evidence",
         ObservationRevalidationRetryReason::MissingRequiredSources => "missing_required_sources",
-        ObservationRevalidationRetryReason::ExplicitCorrectionRequired => "explicit_correction_required",
+        ObservationRevalidationRetryReason::ExplicitCorrectionRequired => {
+            "explicit_correction_required"
+        }
     }
 }
 
-fn parse_retry_reason(value: &str) -> Result<ObservationRevalidationRetryReason, RevalidationStoreError> {
+fn parse_retry_reason(
+    value: &str,
+) -> Result<ObservationRevalidationRetryReason, RevalidationStoreError> {
     match value {
         "adapter_failure" => Ok(ObservationRevalidationRetryReason::AdapterFailure),
         "knowledge_failure" => Ok(ObservationRevalidationRetryReason::KnowledgeFailure),
         "unresolved_evidence" => Ok(ObservationRevalidationRetryReason::UnresolvedEvidence),
-        "missing_required_sources" => Ok(ObservationRevalidationRetryReason::MissingRequiredSources),
-        "explicit_correction_required" => Ok(ObservationRevalidationRetryReason::ExplicitCorrectionRequired),
-        other => Err(RevalidationStoreError::InvalidData(format!("unknown retry reason: {other}"))),
+        "missing_required_sources" => {
+            Ok(ObservationRevalidationRetryReason::MissingRequiredSources)
+        }
+        "explicit_correction_required" => {
+            Ok(ObservationRevalidationRetryReason::ExplicitCorrectionRequired)
+        }
+        other => Err(RevalidationStoreError::InvalidData(format!(
+            "unknown retry reason: {other}"
+        ))),
     }
 }
 
@@ -647,10 +674,9 @@ mod tests {
             retry_after_ms: Some(140),
             reason: ObservationRevalidationRetryReason::AdapterFailure,
         };
-        let retries = ObservationRevalidationRetryTracker::from_snapshot(vec![
-            (retry_key.clone(), retry),
-        ])
-        .unwrap();
+        let retries =
+            ObservationRevalidationRetryTracker::from_snapshot(vec![(retry_key.clone(), retry)])
+                .unwrap();
         let fairness = ObservationRevalidationFairnessTracker::from_snapshot(vec![(
             fairness_key.clone(),
             ObservationRevalidationDeferralState {
@@ -665,9 +691,15 @@ mod tests {
         let (loaded_retries, loaded_fairness) = store.load_trackers().unwrap();
         assert_eq!(loaded_retries, retries);
         assert_eq!(loaded_fairness, fairness);
-        assert_eq!(loaded_retries.state(&retry_key).unwrap().retry_after_ms, Some(140));
         assert_eq!(
-            loaded_fairness.state(&fairness_key).unwrap().consecutive_budget_deferrals,
+            loaded_retries.state(&retry_key).unwrap().retry_after_ms,
+            Some(140)
+        );
+        assert_eq!(
+            loaded_fairness
+                .state(&fairness_key)
+                .unwrap()
+                .consecutive_budget_deferrals,
             4
         );
     }
@@ -680,12 +712,17 @@ mod tests {
 
         store.create_batch("batch-1", 100, 10, 100, &items).unwrap();
         assert_eq!(
-            store.create_batch("batch-1", 100, 10, 100, &items).unwrap_err().to_string(),
+            store
+                .create_batch("batch-1", 100, 10, 100, &items)
+                .unwrap_err()
+                .to_string(),
             RevalidationStoreError::DuplicateBatch.to_string()
         );
         assert!(store.claim_item("batch-1", &item_key).unwrap());
         assert!(!store.claim_item("batch-1", &item_key).unwrap());
-        store.complete_item("batch-1", &item_key, "revalidated").unwrap();
+        store
+            .complete_item("batch-1", &item_key, "revalidated")
+            .unwrap();
 
         let persisted = store.batch_items("batch-1").unwrap();
         assert_eq!(persisted.len(), 1);
@@ -707,7 +744,10 @@ mod tests {
         assert_eq!(item.status, PersistedBatchItemStatus::OutcomeUnknown);
         assert!(!store.claim_item("batch-crash", &item_key).unwrap());
         assert_eq!(
-            store.complete_item("batch-crash", &item_key, "guessed").unwrap_err().to_string(),
+            store
+                .complete_item("batch-crash", &item_key, "guessed")
+                .unwrap_err()
+                .to_string(),
             RevalidationStoreError::InvalidTransition.to_string()
         );
     }
@@ -730,7 +770,9 @@ mod tests {
             )
             .unwrap();
         assert!(store.claim_item("batch-reconcile", &item_key).unwrap());
-        store.complete_item("batch-reconcile", &item_key, "revalidated").unwrap();
+        store
+            .complete_item("batch-reconcile", &item_key, "revalidated")
+            .unwrap();
         assert_eq!(
             store.batch_items("batch-reconcile").unwrap()[0].status,
             PersistedBatchItemStatus::Completed
@@ -760,7 +802,10 @@ mod tests {
         {
             let store = SqliteRevalidationStore::open(&path).unwrap();
             let (retries, fairness) = store.load_trackers().unwrap();
-            assert_eq!(retries.state(&retry_key).unwrap().retry_after_ms, Some(1_010));
+            assert_eq!(
+                retries.state(&retry_key).unwrap().retry_after_ms,
+                Some(1_010)
+            );
             assert!(fairness.snapshot().is_empty());
         }
         let _ = std::fs::remove_file(path);

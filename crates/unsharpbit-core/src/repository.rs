@@ -11,6 +11,7 @@ use crate::{
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,6 +78,9 @@ pub enum RepositoryError {
         size: u64,
         limit: u64,
     },
+    InvalidChange(PathBuf),
+    PreconditionFailed(PathBuf),
+    ChangeVerificationFailed(PathBuf),
     Io {
         path: PathBuf,
         source: io::Error,
@@ -94,6 +98,30 @@ pub struct RepositoryAdapter {
     root: PathBuf,
     limits: RepositoryLimits,
 }
+
+
+/// A deliberately narrow file mutation. None expected content means the target
+/// must not exist; None replacement content means delete it. Parent directories
+/// are never created and repository-defined code is never executed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryFileChange {
+    pub path: PathBuf,
+    pub expected_content: Option<Vec<u8>>,
+    pub replacement_content: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositoryChangeStatus { Created, Replaced, Deleted }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryChangeOutcome {
+    pub path: String,
+    pub status: RepositoryChangeStatus,
+    /// Freshly read after mutation; None is observed absence after deletion.
+    pub observed_content: Option<Vec<u8>>,
+}
+
+static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
 impl RepositoryAdapter {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, RepositoryError> {
@@ -268,6 +296,126 @@ impl RepositoryAdapter {
         fs::read(&current).map_err(|source| RepositoryError::Io {
             path: current,
             source,
+        })
+    }
+
+    /// Apply one compare-and-swap style file change and verify it by re-reading.
+    ///
+    /// Expected bytes are an exact precondition, not a content hash. Writes use
+    /// a sibling temporary file followed by rename. Parent directories must
+    /// exist and path components are checked for symlinks. Path-based std::fs
+    /// calls cannot prevent a hostile process racing changes between checks;
+    /// use this adapter only on a repository controlled by the caller.
+    pub fn apply_file_change(
+        &self,
+        change: &RepositoryFileChange,
+    ) -> Result<RepositoryChangeOutcome, RepositoryError> {
+        let relative = &change.path;
+        if relative.as_os_str().is_empty()
+            || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+            || (change.expected_content.is_none() && change.replacement_content.is_none())
+        {
+            return Err(RepositoryError::InvalidChange(relative.clone()));
+        }
+        if let Some(replacement) = &change.replacement_content {
+            if replacement.len() as u64 > self.limits.max_file_bytes {
+                return Err(RepositoryError::FileTooLarge {
+                    path: relative.clone(), size: replacement.len() as u64,
+                    limit: self.limits.max_file_bytes,
+                });
+            }
+        }
+
+        let components: Vec<_> = relative.components().collect();
+        let mut target = self.root.clone();
+        for (index, component) in components.iter().enumerate() {
+            let Component::Normal(name) = component else {
+                return Err(RepositoryError::InvalidRelativePath(relative.clone()));
+            };
+            target.push(name);
+            match fs::symlink_metadata(&target) {
+                Ok(metadata) => {
+                    if metadata.file_type().is_symlink() {
+                        return Err(RepositoryError::SymlinkNotAllowed(target));
+                    }
+                    if index + 1 < components.len() && !metadata.is_dir() {
+                        return Err(RepositoryError::InvalidChange(relative.clone()));
+                    }
+                    if index + 1 == components.len() && !metadata.is_file() {
+                        return Err(RepositoryError::NotARegularFile(target));
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    if index + 1 < components.len() {
+                        return Err(RepositoryError::InvalidChange(relative.clone()));
+                    }
+                }
+                Err(source) => return Err(RepositoryError::Io { path: target, source }),
+            }
+        }
+
+        let current = match fs::read(&target) {
+            Ok(bytes) => {
+                if bytes.len() as u64 > self.limits.max_file_bytes {
+                    return Err(RepositoryError::FileTooLarge {
+                        path: relative.clone(), size: bytes.len() as u64,
+                        limit: self.limits.max_file_bytes,
+                    });
+                }
+                Some(bytes)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(source) => return Err(RepositoryError::Io { path: target.clone(), source }),
+        };
+        if current != change.expected_content {
+            return Err(RepositoryError::PreconditionFailed(relative.clone()));
+        }
+
+        let status = match (&current, &change.replacement_content) {
+            (None, Some(_)) => RepositoryChangeStatus::Created,
+            (Some(_), Some(_)) => RepositoryChangeStatus::Replaced,
+            (Some(_), None) => RepositoryChangeStatus::Deleted,
+            (None, None) => return Err(RepositoryError::InvalidChange(relative.clone())),
+        };
+
+        if let Some(replacement) = &change.replacement_content {
+            let parent = target.parent()
+                .ok_or_else(|| RepositoryError::InvalidChange(relative.clone()))?;
+            let temporary = parent.join(format!(
+                ".unsharpbit-write-{}-{}",
+                std::process::id(),
+                NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+            ));
+            let write_result = (|| {
+                let mut file = fs::OpenOptions::new().write(true).create_new(true)
+                    .open(&temporary)
+                    .map_err(|source| RepositoryError::Io { path: temporary.clone(), source })?;
+                use std::io::Write;
+                file.write_all(replacement).and_then(|_| file.sync_all())
+                    .map_err(|source| RepositoryError::Io { path: temporary.clone(), source })?;
+                fs::rename(&temporary, &target)
+                    .map_err(|source| RepositoryError::Io { path: target.clone(), source })?;
+                Ok::<(), RepositoryError>(())
+            })();
+            if write_result.is_err() { let _ = fs::remove_file(&temporary); }
+            write_result?;
+        } else {
+            fs::remove_file(&target)
+                .map_err(|source| RepositoryError::Io { path: target.clone(), source })?;
+        }
+
+        let observed_content = match fs::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(source) => return Err(RepositoryError::Io { path: target, source }),
+        };
+        if observed_content != change.replacement_content {
+            return Err(RepositoryError::ChangeVerificationFailed(relative.clone()));
+        }
+        Ok(RepositoryChangeOutcome {
+            path: relative.to_string_lossy().replace('\\', "/"),
+            status,
+            observed_content,
         })
     }
 
@@ -608,6 +756,64 @@ mod tests {
         let snapshot = RepositoryAdapter::open(&temp.0).unwrap().inspect().unwrap();
         assert_eq!(snapshot.git.head.as_deref(), Some("ref: ../../outside"));
         assert_eq!(snapshot.git.commit, None);
+    }
+
+
+    #[test]
+    fn file_change_checks_exact_precondition_and_verifies_fresh_content() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("source.txt"), "old").unwrap();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let stale = RepositoryFileChange {
+            path: PathBuf::from("source.txt"),
+            expected_content: Some(b"stale".to_vec()),
+            replacement_content: Some(b"new".to_vec()),
+        };
+        assert!(matches!(adapter.apply_file_change(&stale), Err(RepositoryError::PreconditionFailed(_))));
+        assert_eq!(fs::read(temp.0.join("source.txt")).unwrap(), b"old");
+
+        let change = RepositoryFileChange {
+            path: PathBuf::from("source.txt"),
+            expected_content: Some(b"old".to_vec()),
+            replacement_content: Some(b"new".to_vec()),
+        };
+        let outcome = adapter.apply_file_change(&change).unwrap();
+        assert_eq!(outcome.status, RepositoryChangeStatus::Replaced);
+        assert_eq!(outcome.observed_content.as_deref(), Some(b"new".as_slice()));
+    }
+
+    #[test]
+    fn file_change_supports_create_and_delete() {
+        let temp = TempDir::new();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let create = RepositoryFileChange {
+            path: PathBuf::from("new.txt"), expected_content: None,
+            replacement_content: Some(b"created".to_vec()),
+        };
+        assert_eq!(adapter.apply_file_change(&create).unwrap().status, RepositoryChangeStatus::Created);
+        let delete = RepositoryFileChange {
+            path: PathBuf::from("new.txt"), expected_content: Some(b"created".to_vec()),
+            replacement_content: None,
+        };
+        let outcome = adapter.apply_file_change(&delete).unwrap();
+        assert_eq!(outcome.status, RepositoryChangeStatus::Deleted);
+        assert_eq!(outcome.observed_content, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_change_rejects_symlink_targets() {
+        use std::os::unix::fs::symlink;
+        let temp = TempDir::new();
+        fs::write(temp.0.join("real.txt"), "safe").unwrap();
+        symlink(temp.0.join("real.txt"), temp.0.join("link.txt")).unwrap();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let change = RepositoryFileChange {
+            path: PathBuf::from("link.txt"), expected_content: Some(b"safe".to_vec()),
+            replacement_content: Some(b"unsafe".to_vec()),
+        };
+        assert!(matches!(adapter.apply_file_change(&change), Err(RepositoryError::SymlinkNotAllowed(_))));
+        assert_eq!(fs::read(temp.0.join("real.txt")).unwrap(), b"safe");
     }
 
     #[test]

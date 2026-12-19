@@ -4167,10 +4167,11 @@ pub fn schedule_observation_revalidations_with_retries(
         if retry_tracker.state(&candidate.key).is_some()
             && !retry_tracker.retry_is_due(&candidate.key, as_of_ms)
         {
+            let deferral = retry_deferral(retry_tracker, &candidate.key);
             schedule.deferred.push(DeferredObservationRevalidation {
                 key: candidate.key,
                 reasons: candidate.reasons,
-                deferral: retry_deferral(retry_tracker, &candidate.key),
+                deferral,
             });
         } else {
             eligible.push(candidate);
@@ -5314,7 +5315,7 @@ mod observation_revalidation_adapter_tests {
         let costs = [(earlier_key.clone(), 1), (later_key.clone(), 1)]
             .into_iter()
             .collect();
-        let fairness = ObservationRevalidationFairnessTracker::default();
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
         let policy = ObservationRevalidationFairnessPolicy {
             promotion_after_ms: 50,
         };
@@ -5419,7 +5420,7 @@ mod observation_revalidation_adapter_tests {
                 promotion_after_ms: 50,
             },
         };
-        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let fairness = ObservationRevalidationFairnessTracker::default();
         let mut retries = ObservationRevalidationRetryTracker::default();
         let mut store =
             crate::revalidation_store::SqliteRevalidationStore::open_in_memory().unwrap();
@@ -5464,7 +5465,7 @@ mod observation_revalidation_adapter_tests {
                 promotion_after_ms: 50,
             },
         };
-        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let fairness = ObservationRevalidationFairnessTracker::default();
         let mut retries = ObservationRevalidationRetryTracker::from_snapshot(vec![(
             key.clone(),
             ObservationRevalidationRetryState {

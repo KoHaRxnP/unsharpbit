@@ -7,7 +7,7 @@
 
 use std::{error::Error, fmt, path::Path};
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::{
     execution::{
@@ -78,6 +78,15 @@ impl PersistedBatchItemStatus {
             ))),
         }
     }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PersistedBatchHeader {
+    pub batch_id: String,
+    pub as_of_ms: u64,
+    pub budget: u64,
+    pub created_at_ms: u64,
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -522,6 +531,39 @@ impl SqliteRevalidationStore {
         }
         self.refresh_batch_status(batch_id)?;
         Ok(())
+    }
+
+    pub fn batch_header(
+        &self,
+        batch_id: &str,
+    ) -> Result<Option<PersistedBatchHeader>, RevalidationStoreError> {
+        let row = self
+            .connection
+            .query_row(
+                "SELECT batch_id, as_of_ms, budget, created_at_ms, status
+                 FROM batches WHERE batch_id = ?1",
+                [batch_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, String>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(|(batch_id, as_of_ms, budget, created_at_ms, status)| {
+            Ok(PersistedBatchHeader {
+                batch_id,
+                as_of_ms: from_i64(as_of_ms)?,
+                budget: from_i64(budget)?,
+                created_at_ms: from_i64(created_at_ms)?,
+                status,
+            })
+        })
+        .transpose()
     }
 
     pub fn batch_items(

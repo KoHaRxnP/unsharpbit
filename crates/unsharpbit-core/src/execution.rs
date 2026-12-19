@@ -4484,6 +4484,145 @@ impl ObservationRevalidationController {
             retry_audit_errors,
         })
     }
+
+    /// Resume only never-started items from an existing durable batch.
+    /// Running/OutcomeUnknown items require explicit reconciliation first.
+    pub fn resume_batch_persisted<R: ObservationRevalidator>(
+        &self,
+        revalidator: &mut R,
+        batch_id: &str,
+        as_of_ms: u64,
+        knowledge: &mut KnowledgeBase,
+        ledger: &mut EvidenceLedger,
+        fairness: &ObservationRevalidationFairnessTracker,
+        retries: &mut ObservationRevalidationRetryTracker,
+        store: &mut crate::revalidation_store::SqliteRevalidationStore,
+    ) -> Result<
+        ObservationRevalidationControllerReport,
+        ObservationRevalidationPersistentError,
+    > {
+        use crate::revalidation_store::{
+            PersistedBatchItemStatus, RevalidationStoreError,
+        };
+
+        let header = store
+            .batch_header(batch_id)
+            .map_err(ObservationRevalidationPersistentError::Store)?
+            .ok_or_else(|| {
+                ObservationRevalidationPersistentError::Store(
+                    RevalidationStoreError::InvalidData("unknown batch identifier".into()),
+                )
+            })?;
+        let persisted_items = store
+            .batch_items(batch_id)
+            .map_err(ObservationRevalidationPersistentError::Store)?;
+        if persisted_items.iter().any(|item| {
+            matches!(
+                item.status,
+                PersistedBatchItemStatus::Running | PersistedBatchItemStatus::OutcomeUnknown
+            )
+        }) {
+            return Err(ObservationRevalidationPersistentError::UnreconciledBatch);
+        }
+
+        let mut items = Vec::new();
+        let mut deferred = Vec::new();
+        let mut estimated_cost = 0u64;
+        let mut retry_audit_errors = Vec::new();
+
+        for persisted in persisted_items {
+            if persisted.status != PersistedBatchItemStatus::Pending {
+                continue;
+            }
+            if retries.state(&persisted.key).is_some()
+                && !retries.retry_is_due(&persisted.key, as_of_ms)
+            {
+                deferred.push(DeferredObservationRevalidation {
+                    key: persisted.key.clone(),
+                    reasons: Vec::new(),
+                    deferral: retry_deferral(retries, &persisted.key),
+                });
+                continue;
+            }
+
+            let claimed = store
+                .claim_item(batch_id, &persisted.key)
+                .map_err(ObservationRevalidationPersistentError::Store)?;
+            if !claimed {
+                return Err(ObservationRevalidationPersistentError::Store(
+                    RevalidationStoreError::InvalidTransition,
+                ));
+            }
+
+            let result = revalidate_observation_with_adapter(
+                revalidator,
+                &persisted.key,
+                as_of_ms,
+                knowledge,
+                ledger,
+            );
+            let status = observation_revalidation_status(&result);
+            let audit = ledger.append(
+                format!(
+                    "observation-revalidation-batch:{}:{}:{}",
+                    batch_id,
+                    persisted.key.as_str(),
+                    status
+                ),
+                EvidenceKind::Unknown,
+                "observation-revalidation-batch",
+                EvidenceContext {
+                    execution_id: Some(batch_id.to_owned()),
+                    resource: Some(persisted.key.as_str().to_owned()),
+                },
+            );
+            let (audit_revision, audit_error) = match audit {
+                Ok(revision) => (Some(revision), None),
+                Err(error) => (None, Some(error)),
+            };
+
+            let retry_result = result.as_ref().map_err(|error| error);
+            if let Err(error) = retries.record_result_with_audit(
+                persisted.key.clone(),
+                as_of_ms,
+                retry_result,
+                self.retry_policy,
+                ledger,
+            ) {
+                retry_audit_errors.push((persisted.key.clone(), error));
+            }
+
+            store
+                .complete_item_with_trackers(
+                    batch_id,
+                    &persisted.key,
+                    status,
+                    retries,
+                    fairness,
+                )
+                .map_err(ObservationRevalidationPersistentError::Store)?;
+
+            estimated_cost = estimated_cost.saturating_add(persisted.estimated_cost);
+            items.push(ObservationRevalidationBatchItem {
+                key: persisted.key,
+                estimated_cost: persisted.estimated_cost,
+                result,
+                audit_revision,
+                audit_error,
+            });
+        }
+
+        Ok(ObservationRevalidationControllerReport {
+            batch: ObservationRevalidationBatchReport {
+                batch_id: batch_id.to_owned(),
+                budget: header.budget,
+                estimated_cost,
+                items,
+                deferred,
+            },
+            retry_audit_errors,
+        })
+    }
 }
 
 /// Error raised by the durable controller boundary.
@@ -4491,6 +4630,7 @@ impl ObservationRevalidationController {
 pub enum ObservationRevalidationPersistentError {
     Batch(ObservationRevalidationBatchError),
     Store(crate::revalidation_store::RevalidationStoreError),
+    UnreconciledBatch,
 }
 
 impl std::fmt::Display for ObservationRevalidationPersistentError {
@@ -4498,6 +4638,9 @@ impl std::fmt::Display for ObservationRevalidationPersistentError {
         match self {
             Self::Batch(error) => write!(f, "batch error: {error:?}"),
             Self::Store(error) => write!(f, "persistence error: {error}"),
+            Self::UnreconciledBatch => {
+                write!(f, "batch contains an item requiring explicit reconciliation")
+            }
         }
     }
 }

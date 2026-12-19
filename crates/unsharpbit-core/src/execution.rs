@@ -4497,21 +4497,17 @@ impl ObservationRevalidationController {
         fairness: &ObservationRevalidationFairnessTracker,
         retries: &mut ObservationRevalidationRetryTracker,
         store: &mut crate::revalidation_store::SqliteRevalidationStore,
-    ) -> Result<
-        ObservationRevalidationControllerReport,
-        ObservationRevalidationPersistentError,
-    > {
-        use crate::revalidation_store::{
-            PersistedBatchItemStatus, RevalidationStoreError,
-        };
+    ) -> Result<ObservationRevalidationControllerReport, ObservationRevalidationPersistentError>
+    {
+        use crate::revalidation_store::{PersistedBatchItemStatus, RevalidationStoreError};
 
         let header = store
             .batch_header(batch_id)
             .map_err(ObservationRevalidationPersistentError::Store)?
             .ok_or_else(|| {
-                ObservationRevalidationPersistentError::Store(
-                    RevalidationStoreError::InvalidData("unknown batch identifier".into()),
-                )
+                ObservationRevalidationPersistentError::Store(RevalidationStoreError::InvalidData(
+                    "unknown batch identifier".into(),
+                ))
             })?;
         let persisted_items = store
             .batch_items(batch_id)
@@ -4593,13 +4589,7 @@ impl ObservationRevalidationController {
             }
 
             store
-                .complete_item_with_trackers(
-                    batch_id,
-                    &persisted.key,
-                    status,
-                    retries,
-                    fairness,
-                )
+                .complete_item_with_trackers(batch_id, &persisted.key, status, retries, fairness)
                 .map_err(ObservationRevalidationPersistentError::Store)?;
 
             estimated_cost = estimated_cost.saturating_add(persisted.estimated_cost);
@@ -4639,7 +4629,10 @@ impl std::fmt::Display for ObservationRevalidationPersistentError {
             Self::Batch(error) => write!(f, "batch error: {error:?}"),
             Self::Store(error) => write!(f, "persistence error: {error}"),
             Self::UnreconciledBatch => {
-                write!(f, "batch contains an item requiring explicit reconciliation")
+                write!(
+                    f,
+                    "batch contains an item requiring explicit reconciliation"
+                )
             }
         }
     }
@@ -5427,16 +5420,10 @@ mod observation_revalidation_adapter_tests {
         };
         let mut fairness = ObservationRevalidationFairnessTracker::default();
         let mut retries = ObservationRevalidationRetryTracker::default();
-        let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
-            .unwrap();
+        let mut store =
+            crate::revalidation_store::SqliteRevalidationStore::open_in_memory().unwrap();
         store
-            .create_batch(
-                "resume-pending",
-                1_000,
-                2,
-                1_000,
-                &[(key.clone(), 2)],
-            )
+            .create_batch("resume-pending", 1_000, 2, 1_000, &[(key.clone(), 2)])
             .unwrap();
 
         let report = controller
@@ -5490,13 +5477,7 @@ mod observation_revalidation_adapter_tests {
         let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
             .unwrap();
         store
-            .create_batch(
-                "resume-blocked",
-                1_000,
-                1,
-                1_000,
-                &[(key.clone(), 1)],
-            )
+            .create_batch("resume-blocked", 1_000, 1, 1_000, &[(key.clone(), 1)])
             .unwrap();
 
         let report = controller

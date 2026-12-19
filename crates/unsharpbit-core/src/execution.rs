@@ -1999,9 +1999,7 @@ pub fn revalidate_observation_with_adapter<R: ObservationRevalidator>(
             .cloned()
             .collect::<BTreeSet<_>>();
         if !missing.is_empty() {
-            return Ok(ObservationRevalidationOutcome::MissingRequiredSources {
-                sources: missing,
-            });
+            return Ok(ObservationRevalidationOutcome::MissingRequiredSources { sources: missing });
         }
     }
 
@@ -3906,13 +3904,7 @@ mod observation_revalidation_adapter_tests {
         observed_at_ms: u64,
         value: &str,
     ) -> ObservationResolution {
-        resolution_for(
-            "service.status",
-            source,
-            sequence,
-            observed_at_ms,
-            value,
-        )
+        resolution_for("service.status", source, sequence, observed_at_ms, value)
     }
 
     fn resolution_for(
@@ -4112,8 +4104,7 @@ mod observation_revalidation_adapter_tests {
         let costs = [(stale_key.clone(), 2), (urgent_key.clone(), 3)]
             .into_iter()
             .collect();
-        let schedule =
-            schedule_observation_revalidations(&knowledge, 1_010, &costs, 3);
+        let schedule = schedule_observation_revalidations(&knowledge, 1_010, &costs, 3);
 
         assert_eq!(schedule.estimated_cost, 3);
         assert_eq!(schedule.selected.len(), 1);
@@ -4195,7 +4186,10 @@ mod observation_revalidation_adapter_tests {
             report.items[1].result.as_ref(),
             Ok(ObservationRevalidationOutcome::Revalidated { .. })
         ));
-        assert!(report.items.iter().all(|item| item.audit_revision.is_some()));
+        assert!(report
+            .items
+            .iter()
+            .all(|item| item.audit_revision.is_some()));
         assert!(report.items.iter().all(|item| item.audit_error.is_none()));
         let batch_audits = ledger
             .entries()
@@ -4241,12 +4235,7 @@ mod observation_revalidation_adapter_tests {
     #[test]
     fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
         let (knowledge, _ledger, key) = setup();
-        let schedule = schedule_observation_revalidations(
-            &knowledge,
-            1_000,
-            &BTreeMap::new(),
-            100,
-        );
+        let schedule = schedule_observation_revalidations(&knowledge, 1_000, &BTreeMap::new(), 100);
 
         assert!(schedule.selected.is_empty());
         assert_eq!(schedule.deferred.len(), 1);

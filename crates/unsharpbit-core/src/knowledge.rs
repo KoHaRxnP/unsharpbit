@@ -203,7 +203,8 @@ pub struct KnowledgeBase {
     records: BTreeMap<String, EvidenceRecord>,
     current_observation_values: BTreeMap<crate::observation::ObservationKey, String>,
     observation_eligibility: BTreeMap<crate::observation::ObservationKey, ObservationEligibility>,
-    current_observation_provenance: BTreeMap<crate::observation::ObservationKey, Vec<ObservationReportProvenance>>,
+    current_observation_provenance:
+        BTreeMap<crate::observation::ObservationKey, Vec<ObservationReportProvenance>>,
 }
 
 impl KnowledgeBase {
@@ -1103,6 +1104,16 @@ mod tests {
             ledger.observation_eligibility_events()[0].current,
             ObservationEligibility::Revoked
         );
+    }
+
+    #[test]
+    fn time_bounded_projection_keeps_ordinary_observations_unchanged() {
+        let mut knowledge = KnowledgeBase::new();
+        knowledge.observe("manual inspection complete", "operator").unwrap();
+
+        assert!(knowledge
+            .planning_view_at(10_000, 0)
+            .contains_observation("manual inspection complete"));
     }
 
     #[test]

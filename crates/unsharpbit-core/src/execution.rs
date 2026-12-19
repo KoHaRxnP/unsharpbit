@@ -4265,6 +4265,10 @@ impl ObservationRevalidationController {
         fairness: &mut ObservationRevalidationFairnessTracker,
         retries: &mut ObservationRevalidationRetryTracker,
     ) -> Result<ObservationRevalidationControllerReport, ObservationRevalidationBatchError> {
+        let batch_id = batch_id.into();
+        if batch_id.trim().is_empty() {
+            return Err(ObservationRevalidationBatchError::EmptyBatchId);
+        }
         let schedule = schedule_observation_revalidations_with_policies(
             knowledge,
             fairness,
@@ -5006,6 +5010,44 @@ mod observation_revalidation_adapter_tests {
         ) -> Result<ObservationResolution, Self::Error> {
             Err("temporary provider outage")
         }
+    }
+
+    #[test]
+    fn controller_rejects_blank_batch_id_before_changing_fairness_state() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut adapter = FailingRevalidator;
+        let controller = ObservationRevalidationController {
+            retry_policy: ObservationRevalidationRetryPolicy {
+                base_delay_ms: 10,
+                max_delay_ms: 100,
+            },
+            fairness_policy: ObservationRevalidationFairnessPolicy {
+                promotion_after_ms: 50,
+            },
+        };
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let mut retries = ObservationRevalidationRetryTracker::default();
+        let costs = [(key, 1)].into_iter().collect();
+
+        assert_eq!(
+            controller.run_cycle(
+                &mut adapter,
+                "   ",
+                1_000,
+                &costs,
+                1,
+                &mut knowledge,
+                &mut ledger,
+                &mut fairness,
+                &mut retries,
+            ),
+            Err(ObservationRevalidationBatchError::EmptyBatchId)
+        );
+        assert!(fairness.snapshot().is_empty());
+        assert!(retries.snapshot().is_empty());
     }
 
     #[test]

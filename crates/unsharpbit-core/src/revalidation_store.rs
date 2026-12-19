@@ -11,7 +11,7 @@ use std::{
     path::Path,
 };
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction};
 
 use crate::{
     execution::{
@@ -277,6 +277,89 @@ impl SqliteRevalidationStore {
         Ok((retry_tracker, fairness_tracker))
     }
 
+    /// Atomically create a batch and persist the post-scheduling tracker snapshots.
+    pub fn create_batch_with_trackers(
+        &mut self,
+        batch_id: &str,
+        as_of_ms: u64,
+        budget: u64,
+        created_at_ms: u64,
+        items: &[(ObservationKey, u64)],
+        retries: &ObservationRevalidationRetryTracker,
+        fairness: &ObservationRevalidationFairnessTracker,
+    ) -> Result<(), RevalidationStoreError> {
+        if batch_id.trim().is_empty() {
+            return Err(RevalidationStoreError::InvalidData("empty batch id".into()));
+        }
+        let transaction = self.connection.transaction()?;
+        let inserted = transaction.execute(
+            "INSERT OR IGNORE INTO batches (batch_id, as_of_ms, budget, created_at_ms, status)
+             VALUES (?1, ?2, ?3, ?4, 'running')",
+            params![batch_id, to_i64(as_of_ms)?, to_i64(budget)?, to_i64(created_at_ms)?],
+        )?;
+        if inserted == 0 {
+            return Err(RevalidationStoreError::DuplicateBatch);
+        }
+        {
+            let mut statement = transaction.prepare(
+                "INSERT INTO batch_items (batch_id, observation_key, estimated_cost, status)
+                 VALUES (?1, ?2, ?3, 'pending')"
+            )?;
+            for (key, cost) in items {
+                statement.execute(params![batch_id, key.as_str(), to_i64(*cost)?])?;
+            }
+        }
+        replace_tracker_snapshots(&transaction, retries, fairness)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Atomically record an item result and the corresponding retry/fairness state.
+    /// If this transaction fails after an external call, the item remains Running
+    /// and restart recovery will classify it as OutcomeUnknown.
+    pub fn complete_item_with_trackers(
+        &mut self,
+        batch_id: &str,
+        key: &ObservationKey,
+        outcome: &str,
+        retries: &ObservationRevalidationRetryTracker,
+        fairness: &ObservationRevalidationFairnessTracker,
+    ) -> Result<(), RevalidationStoreError> {
+        let transaction = self.connection.transaction()?;
+        let changed = transaction.execute(
+            "UPDATE batch_items SET status = 'completed', outcome = ?3
+             WHERE batch_id = ?1 AND observation_key = ?2 AND status = 'running'",
+            params![batch_id, key.as_str(), outcome],
+        )?;
+        if changed != 1 {
+            return Err(RevalidationStoreError::InvalidTransition);
+        }
+        replace_tracker_snapshots(&transaction, retries, fairness)?;
+        let unknown: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM batch_items WHERE batch_id = ?1 AND status = 'outcome_unknown')",
+            [batch_id],
+            |row| row.get(0),
+        )?;
+        let pending: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM batch_items WHERE batch_id = ?1 AND status IN ('pending', 'running'))",
+            [batch_id],
+            |row| row.get(0),
+        )?;
+        let status = if unknown {
+            "needs_reconciliation"
+        } else if pending {
+            "running"
+        } else {
+            "completed"
+        };
+        transaction.execute(
+            "UPDATE batches SET status = ?2 WHERE batch_id = ?1",
+            params![batch_id, status],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Create a batch and all Pending items in one transaction. Batch IDs are
     /// idempotency keys: reusing one is rejected rather than silently replayed.
     pub fn create_batch(
@@ -445,6 +528,47 @@ impl SqliteRevalidationStore {
         )?;
         Ok(())
     }
+}
+
+fn replace_tracker_snapshots(
+    transaction: &Transaction<'_>,
+    retries: &ObservationRevalidationRetryTracker,
+    fairness: &ObservationRevalidationFairnessTracker,
+) -> Result<(), RevalidationStoreError> {
+    transaction.execute("DELETE FROM retry_state", [])?;
+    transaction.execute("DELETE FROM fairness_state", [])?;
+    {
+        let mut statement = transaction.prepare(
+            "INSERT INTO retry_state
+             (observation_key, consecutive_failures, last_attempt_at_ms, retry_after_ms, reason)
+             VALUES (?1, ?2, ?3, ?4, ?5)"
+        )?;
+        for (key, state) in retries.snapshot() {
+            statement.execute(params![
+                key.as_str(),
+                i64::from(state.consecutive_failures),
+                to_i64(state.last_attempt_at_ms)?,
+                state.retry_after_ms.map(to_i64).transpose()?,
+                retry_reason_as_str(state.reason),
+            ])?;
+        }
+    }
+    {
+        let mut statement = transaction.prepare(
+            "INSERT INTO fairness_state
+             (observation_key, first_deferred_at_ms, last_deferred_at_ms, consecutive_budget_deferrals)
+             VALUES (?1, ?2, ?3, ?4)"
+        )?;
+        for (key, state) in fairness.snapshot() {
+            statement.execute(params![
+                key.as_str(),
+                to_i64(state.first_deferred_at_ms)?,
+                to_i64(state.last_deferred_at_ms)?,
+                i64::from(state.consecutive_budget_deferrals),
+            ])?;
+        }
+    }
+    Ok(())
 }
 
 fn to_i64(value: u64) -> Result<i64, RevalidationStoreError> {

@@ -831,7 +831,7 @@ mod source_trust_tests {
                 &ObservationKey::new("service.status").unwrap(),
                 1_000,
                 100,
-                policy
+                policy,
             ),
             Err(ObservationError::InvalidResolutionPolicy)
         );
@@ -845,7 +845,10 @@ mod source_trust_tests {
             minimum_correctness_percent: 80,
         };
         assert_eq!(
-            ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), invalid),
+            ledger.assess_source_trust(
+                &ObservationSourceId::new("monitor-a").unwrap(),
+                invalid,
+            ),
             Err(ObservationError::InvalidSourceTrustPolicy)
         );
     }

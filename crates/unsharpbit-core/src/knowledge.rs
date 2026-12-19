@@ -164,6 +164,43 @@ pub struct EvidenceLedger {
 }
 
 impl EvidenceLedger {
+    pub(crate) fn validate_persisted(&self) -> Result<(), String> {
+        let mut previous_revision = 0;
+        for entry in &self.entries {
+            let revision = entry.record.revision;
+            if revision == 0 || revision <= previous_revision || revision > self.revision {
+                return Err("evidence entry revisions are not strictly increasing".into());
+            }
+            if entry.record.statement.trim().is_empty() || entry.record.source.trim().is_empty() {
+                return Err("evidence entry contains an empty statement or source".into());
+            }
+            previous_revision = revision;
+        }
+        let revisions_valid = self.observation_promotions.iter().all(|event| {
+            event.knowledge_revision <= self.revision
+                && event.evidence_revision <= self.revision
+                && !event.value.trim().is_empty()
+        }) && self.observation_corrections.iter().all(|event| {
+            event.previous_knowledge_revision <= event.new_knowledge_revision
+                && event.new_knowledge_revision <= self.revision
+                && event.promotion_evidence_revision <= self.revision
+                && event.correction_evidence_revision <= self.revision
+        }) && self.observation_eligibility_events.iter().all(|event| {
+            event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
+        }) && self.observation_revalidations.iter().all(|event| {
+            event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
+        }) && self.observation_freshness_policies.iter().all(|event| {
+            event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
+        }) && self.observation_coverage_policies.iter().all(|event| {
+            event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
+        });
+        if !revisions_valid {
+            return Err("epistemic event references a future revision".into());
+        }
+        Ok(())
+    }
+}
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -283,6 +320,44 @@ pub struct KnowledgeBase {
 }
 
 impl KnowledgeBase {
+    pub(crate) fn validate_persisted(&self) -> Result<(), String> {
+        for (statement, record) in &self.records {
+            if statement != &record.statement
+                || statement.trim().is_empty()
+                || record.source.trim().is_empty()
+                || record.revision == 0
+                || record.revision > self.revision
+            {
+                return Err("knowledge record index or revision is invalid".into());
+            }
+        }
+        for (key, value) in &self.current_observation_values {
+            let statement = format!("{}={value}", key.as_str());
+            let Some(record) = self.records.get(&statement) else {
+                return Err("current observation value has no matching record".into());
+            };
+            if !Self::is_managed_observation_record(record) {
+                return Err("current observation value is not backed by a managed observation".into());
+            }
+        }
+        if self.observation_eligibility.keys().any(|key| {
+            !self.current_observation_values.contains_key(key)
+        }) || self.current_observation_provenance.keys().any(|key| {
+            !self.current_observation_values.contains_key(key)
+        }) {
+            return Err("observation metadata has no current promoted value".into());
+        }
+        if self.current_observation_provenance.values().flatten().any(|report| {
+            report.value.trim().is_empty()
+                || report.source.as_str().trim().is_empty()
+                || report.trust.source != report.source
+        }) {
+            return Err("current observation provenance is invalid".into());
+        }
+        Ok(())
+    }
+}
+
     pub fn new() -> Self {
         Self::default()
     }

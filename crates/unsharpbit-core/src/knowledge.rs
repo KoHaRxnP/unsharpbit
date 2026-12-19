@@ -1093,7 +1093,7 @@ pub struct PlanningKnowledgeView<'a> {
 
 impl<'a> PlanningKnowledgeView<'a> {
     /// Iterate over facts whose latest knowledge record is an observation.
-    pub fn observed_statements(&self) -> impl Iterator<Item = &'a str> + 'a {
+    pub fn observed_statements(&'a self) -> impl Iterator<Item = &'a str> + 'a {
         self.knowledge.records.values().filter_map(move |record| {
             if record.kind != EvidenceKind::Observation {
                 return None;

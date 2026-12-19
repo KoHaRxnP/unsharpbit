@@ -1267,7 +1267,13 @@ mod tests {
 
         let observation_key = key("service.status");
         store
-            .create_batch("atomic-batch", 100, 10, 100, &[(observation_key.clone(), 1)])
+            .create_batch(
+                "atomic-batch",
+                100,
+                10,
+                100,
+                &[(observation_key.clone(), 1)],
+            )
             .unwrap();
         assert!(store.claim_item("atomic-batch", &observation_key).unwrap());
 
@@ -1284,7 +1290,9 @@ mod tests {
                 &retries,
                 &fairness,
                 |knowledge, evidence, _| -> Result<(), ()> {
-                    knowledge.observe("service.status=ready", "test").map_err(|_| ())?;
+                    knowledge
+                        .observe("service.status=ready", "test")
+                        .map_err(|_| ())?;
                     evidence
                         .append(
                             "service.status=ready",
@@ -1320,7 +1328,13 @@ mod tests {
 
         let observation_key = key("service.status");
         store
-            .create_batch("failed-atomic-batch", 100, 10, 100, &[(observation_key.clone(), 1)])
+            .create_batch(
+                "failed-atomic-batch",
+                100,
+                10,
+                100,
+                &[(observation_key.clone(), 1)],
+            )
             .unwrap();
         assert!(store
             .claim_item("failed-atomic-batch", &observation_key)
@@ -1338,7 +1352,9 @@ mod tests {
             &retries,
             &fairness,
             |knowledge, _, _| -> Result<(), ()> {
-                knowledge.observe("service.status=ready", "test").map_err(|_| ())?;
+                knowledge
+                    .observe("service.status=ready", "test")
+                    .map_err(|_| ())?;
                 Err(())
             },
         );

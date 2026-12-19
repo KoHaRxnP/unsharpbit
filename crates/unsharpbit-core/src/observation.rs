@@ -229,7 +229,6 @@ impl ObservationLedger {
         }
         Ok(())
     }
-}
 
     pub fn new() -> Self {
         Self::default()

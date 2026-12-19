@@ -291,10 +291,11 @@ impl ObservationLedger {
             return Err(ObservationError::InvalidResolutionPolicy);
         }
         // Validate the nested policy even when there are no reports.
-        self.assess_source_trust(
-            &ObservationSourceId::new("__policy_validation__")?,
-            policy.source_trust,
-        )?;
+        if policy.source_trust.minimum_decisive_evidence == 0
+            || policy.source_trust.minimum_correctness_percent > 100
+        {
+            return Err(ObservationError::InvalidSourceTrustPolicy);
+        }
 
         let assessment = self.assess(key, as_of_ms, max_age_ms);
         let mut reports = Vec::with_capacity(assessment.reports.len());
@@ -314,9 +315,9 @@ impl ObservationLedger {
             reports.push(SourceResolutionEvidence { report, trust });
         }
 
-        let fresh_reports_disagree = all_fresh_values
-            .first()
-            .is_some_and(|first| all_fresh_values.iter().any(|value| value != first));
+        let fresh_reports_disagree = all_fresh_values.first().is_some_and(|first| {
+            all_fresh_values.iter().any(|value| value != first)
+        });
 
         let status = match assessment.status {
             ObservationAssessmentStatus::NoReports => ObservationResolutionStatus::NoReports,
@@ -330,10 +331,9 @@ impl ObservationLedger {
             ObservationAssessmentStatus::Agreed | ObservationAssessmentStatus::Conflicting => {
                 if trusted_fresh_sources.len() < policy.minimum_trusted_sources {
                     ObservationResolutionStatus::InsufficientEvidence
-                } else if trusted_values
-                    .first()
-                    .is_some_and(|first| trusted_values.iter().any(|value| value != first))
-                {
+                } else if trusted_values.first().is_some_and(|first| {
+                    trusted_values.iter().any(|value| value != first)
+                }) {
                     ObservationResolutionStatus::Conflicting
                 } else {
                     ObservationResolutionStatus::Accepted

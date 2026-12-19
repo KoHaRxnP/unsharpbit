@@ -1021,3 +1021,43 @@ The controller is a single-cycle orchestration primitive, not a background
 service. It does not own a clock, persist state, discover adapters, estimate
 costs, or schedule future invocations. The caller supplies timestamps,
 budgets, cost estimates, adapters, and storage for tracker snapshots.
+
+
+## Durable observation revalidation
+
+`SqliteRevalidationStore` provides a SQLite-backed operational store for
+retry state, fairness history, and revalidation batch item lifecycle. It enables
+WAL journaling and `synchronous=FULL` durability settings. Retry and
+fairness snapshots are replaced transactionally and validated when loaded.
+Unsigned timestamps and costs outside SQLite's signed 64-bit integer range are
+rejected rather than truncated.
+
+The durable controller entry point is
+`ObservationRevalidationController::run_cycle_persisted`. It atomically
+creates a batch, its Pending items, and the post-scheduling tracker snapshots.
+Immediately before each external adapter call it commits a Pending -> Running
+claim. After the adapter returns, the retry state and Running -> Completed item
+transition are committed in one SQLite transaction.
+
+This protocol prevents automatic duplicate execution after a crash, but it
+cannot provide exactly-once semantics for an external side effect. If the
+process stops after an adapter call but before the completion transaction
+commits, restart recovery changes Running items to OutcomeUnknown. Such items
+cannot be claimed again until an explicit reconciliation operation either
+confirms completion or authorizes a retry. Authorizing a retry is an explicit
+caller decision because the external operation may already have happened.
+
+The store persists operational retry/fairness state and batch lifecycle only.
+It does not persist the KnowledgeBase, EvidenceLedger, provider state, or
+external environment. Those remain separate persistence responsibilities.
+There is no distributed transaction across SQLite, the in-memory evidence
+ledger, the knowledge base, and an external adapter. If a knowledge update
+happens before the batch completion commit and the process then stops, the
+caller must reconcile the knowledge/evidence state together with the
+OutcomeUnknown item before resuming. SQLite durability must not be mistaken
+for epistemic durability or exactly-once execution.
+
+Batch identifiers are unique idempotency keys. Reusing a batch identifier is
+rejected, not interpreted as permission to replay. Empty schedules are stored
+as completed batches. The store is synchronous and caller-owned; it does not
+create background workers or choose a database path.

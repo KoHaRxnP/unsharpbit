@@ -1061,3 +1061,21 @@ Batch identifiers are unique idempotency keys. Reusing a batch identifier is
 rejected, not interpreted as permission to replay. Empty schedules are stored
 as completed batches. The store is synchronous and caller-owned; it does not
 create background workers or choose a database path.
+
+
+On process startup, the application calls
+`SqliteRevalidationStore::restore_and_recover` to restore retry and
+fairness snapshots and quarantine interrupted Running items as OutcomeUnknown.
+The application must then reconcile each uncertain item against the external
+environment and call `resolve_unknown_item` with either a confirmed
+completion or an explicit retry authorization. The core never guesses whether
+an interrupted external operation happened.
+
+`ObservationRevalidationController::resume_batch_persisted` resumes only
+Pending items from an existing batch. It refuses to proceed while any item is
+Running or OutcomeUnknown, skips already Completed items, and rechecks retry
+eligibility using the caller's current timestamp. Timed retry waits are
+reported as `RetryBackoff`; explicit-correction blocks are reported
+separately as `RetryBlocked`. A blocked item remains Pending and is not
+sent to an adapter. Resume does not reconstruct a new schedule or change the
+original batch budget; it continues the durable batch's unstarted work.

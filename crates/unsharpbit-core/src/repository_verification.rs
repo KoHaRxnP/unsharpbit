@@ -100,7 +100,10 @@ pub fn run_repository_check<R: RepositoryCheckRunner>(
     let statement = match status {
         RepositoryCheckStatus::Passed => check.success_statement(),
         RepositoryCheckStatus::Failed { exit_code } => {
-            format!("repository check failed (exit code {exit_code}): {}", check.label())
+            format!(
+                "repository check failed (exit code {exit_code}): {}",
+                check.label()
+            )
         }
         RepositoryCheckStatus::TimedOut => {
             format!("repository check timed out: {}", check.label())
@@ -182,7 +185,10 @@ mod tests {
             context("failed-run"),
         )
         .unwrap();
-        assert!(matches!(failed_record.status, RepositoryCheckStatus::Failed { exit_code: 101 }));
+        assert!(matches!(
+            failed_record.status,
+            RepositoryCheckStatus::Failed { exit_code: 101 }
+        ));
 
         let failed_scope = VerificationScope {
             execution_id: Some("failed-run".into()),

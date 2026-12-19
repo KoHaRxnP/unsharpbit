@@ -3587,8 +3587,6 @@ mod tests {
     }
 }
 
-
-
 /// Why a currently managed observation should be reviewed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ObservationRevalidationReason {
@@ -3978,6 +3976,7 @@ mod observation_revalidation_adapter_tests {
         );
         assert!(ledger.observation_corrections().is_empty());
     }
+
     #[test]
     fn scheduler_orders_reviews_by_urgency_and_respects_cost_budget() {
         let (mut knowledge, mut ledger, stale_key) = setup();
@@ -4001,18 +4000,11 @@ mod observation_revalidation_adapter_tests {
             .mark_observation_needs_revalidation(&mut ledger, &urgent_key)
             .unwrap();
 
-        let costs = [
-            (stale_key.clone(), 2),
-            (urgent_key.clone(), 3),
-        ]
-        .into_iter()
-        .collect();
-        let schedule = schedule_observation_revalidations(
-            &knowledge,
-            1_010,
-            &costs,
-            3,
-        );
+        let costs = [(stale_key.clone(), 2), (urgent_key.clone(), 3)]
+            .into_iter()
+            .collect();
+        let schedule =
+            schedule_observation_revalidations(&knowledge, 1_010, &costs, 3);
 
         assert_eq!(schedule.estimated_cost, 3);
         assert_eq!(schedule.selected.len(), 1);

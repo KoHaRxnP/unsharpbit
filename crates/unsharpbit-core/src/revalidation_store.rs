@@ -119,6 +119,12 @@ impl<E> From<RevalidationStoreError> for EpistemicTransactionError<E> {
     }
 }
 
+impl<E> From<rusqlite::Error> for EpistemicTransactionError<E> {
+    fn from(value: rusqlite::Error) -> Self {
+        Self::Store(RevalidationStoreError::Sqlite(value))
+    }
+}
+
 pub struct SqliteRevalidationStore {
     connection: Connection,
 }

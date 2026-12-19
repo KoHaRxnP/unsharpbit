@@ -166,7 +166,7 @@ impl SqliteRevalidationStore {
                     observation_json TEXT NOT NULL
                  );
                  PRAGMA user_version = 2;
-                 COMMIT;"
+                 COMMIT;",
             )?;
         }
         if version == 1 {
@@ -831,7 +831,9 @@ mod tests {
         assert!(store.load_epistemic_state().unwrap().is_none());
 
         let mut knowledge = KnowledgeBase::new();
-        knowledge.observe("repository.status=clean", "test").unwrap();
+        knowledge
+            .observe("repository.status=clean", "test")
+            .unwrap();
         let mut evidence = EvidenceLedger::new();
         evidence
             .append(

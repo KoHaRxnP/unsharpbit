@@ -1125,3 +1125,10 @@ This boundary atomically groups the three epistemic ledgers. It does not yet com
 
 
 The SQLite store also exposes durable wrappers for observation promotion, explicit correction, and same-value revalidation. These delegate to the existing KnowledgeBase validation rules inside `transact_epistemic_state`, so the knowledge index and append-only evidence history commit together. They do not silently promote a changed value during revalidation, and the raw ObservationLedger remains unchanged by these operations.
+
+
+### Atomic batch and epistemic completion
+
+`SqliteRevalidationStore::complete_item_with_epistemic_state` extends the durable boundary across a running revalidation item, the complete epistemic snapshot (KnowledgeBase, EvidenceLedger, and ObservationLedger), and retry/fairness snapshots. It requires an existing persisted epistemic snapshot and rejects caller state that differs from that snapshot. The mutation closure runs on private clones; one SQLite `BEGIN IMMEDIATE` transaction validates and writes the epistemic replacement, marks the batch item complete, updates the parent batch status, and replaces tracker snapshots. The caller's epistemic values are published only after commit.
+
+This API is the commit phase after an external adapter operation. The adapter must run before this transaction and must not run inside its closure. If the process crashes after the adapter call but before this commit, the item remains Running and recovery classifies it as OutcomeUnknown. If this transaction fails, the caller's epistemic values remain unchanged and the batch item remains Running, allowing the same explicit reconciliation path. This is not exactly-once external execution; it is an atomic local commit boundary with conservative recovery.

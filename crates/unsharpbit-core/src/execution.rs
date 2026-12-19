@@ -3799,8 +3799,24 @@ mod observation_revalidation_adapter_tests {
         observed_at_ms: u64,
         value: &str,
     ) -> ObservationResolution {
+        resolution_for(
+            "service.status",
+            source,
+            sequence,
+            observed_at_ms,
+            value,
+        )
+    }
+
+    fn resolution_for(
+        key_name: &str,
+        source: &str,
+        sequence: u64,
+        observed_at_ms: u64,
+        value: &str,
+    ) -> ObservationResolution {
         let source = ObservationSourceId::new(source).unwrap();
-        let key = ObservationKey::new("service.status").unwrap();
+        let key = ObservationKey::new(key_name).unwrap();
         let trust = SourceTrustAssessment {
             source: source.clone(),
             counts: SourceTrustCounts {
@@ -3962,4 +3978,74 @@ mod observation_revalidation_adapter_tests {
         );
         assert!(ledger.observation_corrections().is_empty());
     }
+    #[test]
+    fn scheduler_orders_reviews_by_urgency_and_respects_cost_budget() {
+        let (mut knowledge, mut ledger, stale_key) = setup();
+        knowledge
+            .set_observation_freshness_policy(
+                &mut ledger,
+                &stale_key,
+                Some(ObservationFreshnessPolicy { max_age_ms: 5 }),
+            )
+            .unwrap();
+
+        let urgent_key = ObservationKey::new("database.status").unwrap();
+        knowledge
+            .promote_observation_resolution(
+                &mut ledger,
+                &urgent_key,
+                &resolution_for("database.status", "monitor-b", 1, 1_000, "healthy"),
+            )
+            .unwrap();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &urgent_key)
+            .unwrap();
+
+        let costs = [
+            (stale_key.clone(), 2),
+            (urgent_key.clone(), 3),
+        ]
+        .into_iter()
+        .collect();
+        let schedule = schedule_observation_revalidations(
+            &knowledge,
+            1_010,
+            &costs,
+            3,
+        );
+
+        assert_eq!(schedule.estimated_cost, 3);
+        assert_eq!(schedule.selected.len(), 1);
+        assert_eq!(schedule.selected[0].key, urgent_key);
+        assert_eq!(
+            schedule.selected[0].reasons,
+            vec![ObservationRevalidationReason::NeedsRevalidation]
+        );
+        assert_eq!(schedule.deferred.len(), 1);
+        assert_eq!(schedule.deferred[0].key, stale_key);
+        assert_eq!(
+            schedule.deferred[0].deferral,
+            ObservationRevalidationDeferral::BudgetExceeded
+        );
+    }
+
+    #[test]
+    fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
+        let (knowledge, _ledger, key) = setup();
+        let schedule = schedule_observation_revalidations(
+            &knowledge,
+            1_000,
+            &BTreeMap::new(),
+            100,
+        );
+
+        assert!(schedule.selected.is_empty());
+        assert_eq!(schedule.deferred.len(), 1);
+        assert_eq!(schedule.deferred[0].key, key);
+        assert_eq!(
+            schedule.deferred[0].deferral,
+            ObservationRevalidationDeferral::CostNotProvided
+        );
+    }
+
 }

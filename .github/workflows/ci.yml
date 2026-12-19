@@ -10,26 +10,14 @@ permissions:
 
 jobs:
   format:
-    name: Format Rust sources
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Check Rust formatting
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - name: Apply and commit formatting
-        run: |
-          cargo fmt --all
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -- '*.rs'
-            git commit -m "Apply Rust formatting" -m "Co-authored-by: OpenAI Codex <noreply@openai.com>"
-            git push
-          fi
+      - run: cargo fmt --all -- --check
 
   rust:
     name: Rust

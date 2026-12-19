@@ -487,6 +487,20 @@ impl KnowledgeBase {
         })
     }
 
+    /// Assess every currently managed promoted observation in stable key order.
+    ///
+    /// This is a read-only inventory; it does not infer missing observations or
+    /// mutate eligibility. The BTreeMap-backed key index makes the result deterministic.
+    pub fn assess_observations_for_planning(
+        &self,
+        as_of_ms: u64,
+    ) -> Vec<ObservationPlanningAssessment> {
+        self.current_observation_values
+            .keys()
+            .filter_map(|key| self.assess_observation_for_planning(key, as_of_ms))
+            .collect()
+    }
+
     /// Assess the age of the latest accepted provenance for the current value.
     /// Every supporting report must be within the caller's freshness window.
     pub fn current_observation_freshness_at(

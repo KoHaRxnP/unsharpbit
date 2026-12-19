@@ -4493,6 +4493,185 @@ impl ObservationRevalidationController {
         })
     }
 
+    /// Persisted revalidation path that commits epistemic state, batch
+    /// completion, and retry/fairness snapshots in one SQLite transaction.
+    ///
+    /// Unlike the compatibility method above, this requires the caller to load
+    /// and pass the complete persisted epistemic state, including the raw
+    /// ObservationLedger. Adapter calls run against private copies; caller
+    /// state is published only after the atomic completion transaction commits.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_cycle_persisted_with_epistemic_state<R: ObservationRevalidator>(
+        &self,
+        revalidator: &mut R,
+        batch_id: impl Into<String>,
+        as_of_ms: u64,
+        estimated_costs: &BTreeMap<crate::observation::ObservationKey, u64>,
+        budget: u64,
+        knowledge: &mut KnowledgeBase,
+        ledger: &mut EvidenceLedger,
+        observations: &mut crate::observation::ObservationLedger,
+        fairness: &mut ObservationRevalidationFairnessTracker,
+        retries: &mut ObservationRevalidationRetryTracker,
+        store: &mut crate::revalidation_store::SqliteRevalidationStore,
+    ) -> Result<ObservationRevalidationControllerReport, ObservationRevalidationPersistentError>
+    {
+        use crate::revalidation_store::{
+            EpistemicTransactionError, RevalidationStoreError,
+        };
+
+        let batch_id = batch_id.into();
+        if batch_id.trim().is_empty() {
+            return Err(ObservationRevalidationPersistentError::Batch(
+                ObservationRevalidationBatchError::EmptyBatchId,
+            ));
+        }
+
+        let persisted = store
+            .load_epistemic_state()
+            .map_err(ObservationRevalidationPersistentError::Store)?
+            .ok_or(ObservationRevalidationPersistentError::Store(
+                RevalidationStoreError::EpistemicSnapshotConflict,
+            ))?;
+        if persisted.0 != *knowledge
+            || persisted.1 != *ledger
+            || persisted.2 != *observations
+        {
+            return Err(ObservationRevalidationPersistentError::Store(
+                RevalidationStoreError::EpistemicSnapshotConflict,
+            ));
+        }
+
+        let mut next_fairness = fairness.clone();
+        let schedule = schedule_observation_revalidations_with_policies(
+            knowledge,
+            &mut next_fairness,
+            retries,
+            as_of_ms,
+            estimated_costs,
+            budget,
+            self.fairness_policy,
+        );
+        let persisted_items = schedule
+            .selected
+            .iter()
+            .map(|candidate| (candidate.key.clone(), candidate.estimated_cost))
+            .collect::<Vec<_>>();
+        store
+            .create_batch_with_trackers(
+                &batch_id,
+                as_of_ms,
+                budget,
+                as_of_ms,
+                &persisted_items,
+                retries,
+                &next_fairness,
+            )
+            .map_err(ObservationRevalidationPersistentError::Store)?;
+        *fairness = next_fairness;
+
+        let mut items = Vec::with_capacity(schedule.selected.len());
+        let mut retry_audit_errors = Vec::new();
+        for candidate in schedule.selected {
+            let claimed = store
+                .claim_item(&batch_id, &candidate.key)
+                .map_err(ObservationRevalidationPersistentError::Store)?;
+            if !claimed {
+                return Err(ObservationRevalidationPersistentError::Store(
+                    RevalidationStoreError::InvalidTransition,
+                ));
+            }
+
+            // Never let an adapter's local mutations escape before the
+            // database has committed the matching epistemic and batch state.
+            let mut next_knowledge = knowledge.clone();
+            let mut next_ledger = ledger.clone();
+            let mut next_observations = observations.clone();
+            let result = revalidate_observation_with_adapter(
+                revalidator,
+                &candidate.key,
+                as_of_ms,
+                &mut next_knowledge,
+                &mut next_ledger,
+            );
+            let status = observation_revalidation_status(&result);
+            let statement = format!(
+                "observation-revalidation-batch:{}:{}:{}",
+                batch_id,
+                candidate.key.as_str(),
+                status
+            );
+            let audit = next_ledger.append(
+                statement,
+                EvidenceKind::Unknown,
+                "observation-revalidation-batch",
+                EvidenceContext {
+                    execution_id: Some(batch_id.clone()),
+                    resource: Some(candidate.key.as_str().to_owned()),
+                },
+            );
+            let (audit_revision, audit_error) = match audit {
+                Ok(revision) => (Some(revision), None),
+                Err(error) => (None, Some(error)),
+            };
+
+            let mut next_retries = retries.clone();
+            if let Err(error) = next_retries.record_result_with_audit(
+                candidate.key.clone(),
+                as_of_ms,
+                result.as_ref(),
+                self.retry_policy,
+                &mut next_ledger,
+            ) {
+                retry_audit_errors.push((candidate.key.clone(), error));
+            }
+
+            store
+                .complete_item_with_epistemic_state(
+                    &batch_id,
+                    &candidate.key,
+                    status,
+                    knowledge,
+                    ledger,
+                    observations,
+                    &next_retries,
+                    fairness,
+                    move |knowledge, ledger, observations| -> Result<(), std::convert::Infallible> {
+                        *knowledge = next_knowledge;
+                        *ledger = next_ledger;
+                        *observations = next_observations;
+                        Ok(())
+                    },
+                )
+                .map_err(|error| match error {
+                    EpistemicTransactionError::Store(error) => {
+                        ObservationRevalidationPersistentError::Store(error)
+                    }
+                    EpistemicTransactionError::Operation(never) => match never {},
+                })?;
+            *retries = next_retries;
+
+            items.push(ObservationRevalidationBatchItem {
+                key: candidate.key,
+                estimated_cost: candidate.estimated_cost,
+                result,
+                audit_revision,
+                audit_error,
+            });
+        }
+
+        Ok(ObservationRevalidationControllerReport {
+            batch: ObservationRevalidationBatchReport {
+                batch_id,
+                budget: schedule.budget,
+                estimated_cost: schedule.estimated_cost,
+                items,
+                deferred: schedule.deferred,
+            },
+            retry_audit_errors,
+        })
+    }
+
     /// Resume only never-started items from an existing durable batch.
     /// Running/OutcomeUnknown items require explicit reconciliation first.
     // Explicit references make the durable resume operation's state ownership

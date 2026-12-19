@@ -671,12 +671,7 @@ where
                 None
             };
         model
-            .record_attempt(
-                &action.name,
-                relational_before,
-                relational_after,
-                observed,
-            )
+            .record_attempt(&action.name, relational_before, relational_after, observed)
             .map_err(RelationalGoalRunError::Learning)?;
         model
             .record_attribute_attempt(

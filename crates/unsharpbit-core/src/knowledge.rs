@@ -199,7 +199,6 @@ impl EvidenceLedger {
         }
         Ok(())
     }
-}
 
     pub fn new() -> Self {
         Self::default()

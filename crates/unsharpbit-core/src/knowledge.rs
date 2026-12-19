@@ -74,6 +74,17 @@ pub struct ObservationFreshnessPolicy {
     pub max_age_ms: u64,
 }
 
+/// Read-only explanation of whether a managed observation can seed planning.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationPlanningAssessment {
+    pub key: crate::observation::ObservationKey,
+    pub value: String,
+    pub policy: Option<ObservationFreshnessPolicy>,
+    pub freshness: Option<crate::observation::ObservationFreshness>,
+    pub eligibility: ObservationEligibility,
+    pub eligible_for_planning: bool,
+}
+
 /// Append-only record of an explicit per-key freshness-policy change.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservationFreshnessPolicyRecord {
@@ -299,6 +310,34 @@ impl KnowledgeBase {
             key: key.clone(), previous, current: policy, knowledge_revision, evidence_revision,
         });
         Ok(knowledge_revision)
+    }
+
+    /// Explain the current planning eligibility of a promoted observation.
+    ///
+    /// With no per-key policy, freshness is not additionally restricted.
+    /// A missing managed observation returns None; this never treats absence
+    /// from a partial observation stream as evidence that the proposition is false.
+    pub fn assess_observation_for_planning(
+        &self,
+        key: &crate::observation::ObservationKey,
+        as_of_ms: u64,
+    ) -> Option<ObservationPlanningAssessment> {
+        let value = self.current_observation_value(key)?.to_owned();
+        let eligibility = self.observation_eligibility(key)?;
+        let policy = self.observation_freshness_policy(key);
+        let freshness = policy.and_then(|policy| {
+            self.current_observation_freshness_at(key, as_of_ms, policy.max_age_ms)
+        });
+        let fresh_enough = policy.is_none()
+            || freshness == Some(crate::observation::ObservationFreshness::Fresh);
+        Some(ObservationPlanningAssessment {
+            key: key.clone(),
+            value,
+            policy,
+            freshness,
+            eligibility,
+            eligible_for_planning: eligibility == ObservationEligibility::Active && fresh_enough,
+        })
     }
 
     /// Assess the age of the latest accepted provenance for the current value.
@@ -865,21 +904,20 @@ impl<'a> PlanningKnowledgeView<'a> {
                 .find(|(key, value)| record.statement == format!("{}={}", key.as_str(), value));
             if let Some((key, _)) = matching_key {
                 if self.knowledge.current_observation_value(key).is_some() {
-                    let active = self.knowledge.observation_eligibility.get(key)
-                        == Some(&ObservationEligibility::Active);
-                    let fresh = self.freshness.map_or(true, |(as_of_ms, fallback_age)| {
-                        let max_age_ms = if self.use_key_policies {
-                            self.knowledge.observation_freshness_policy(key)
-                                .map(|policy| policy.max_age_ms)
-                        } else {
-                            Some(fallback_age)
-                        };
-                        max_age_ms.map_or(true, |max_age_ms| {
+                    let eligible = if self.use_key_policies {
+                        self.knowledge
+                            .assess_observation_for_planning(key, self.freshness.unwrap().0)
+                            .is_some_and(|assessment| assessment.eligible_for_planning)
+                    } else {
+                        let active = self.knowledge.observation_eligibility.get(key)
+                            == Some(&ObservationEligibility::Active);
+                        let fresh = self.freshness.map_or(true, |(as_of_ms, max_age_ms)| {
                             self.knowledge.current_observation_freshness_at(key, as_of_ms, max_age_ms)
                                 == Some(crate::observation::ObservationFreshness::Fresh)
-                        })
-                    });
-                    return (active && fresh).then_some(record.statement.as_str());
+                        });
+                        active && fresh
+                    };
+                    return eligible.then_some(record.statement.as_str());
                 }
             }
             Some(record.statement.as_str())

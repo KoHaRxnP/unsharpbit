@@ -1079,3 +1079,11 @@ reported as `RetryBackoff`; explicit-correction blocks are reported
 separately as `RetryBlocked`. A blocked item remains Pending and is not
 sent to an adapter. Resume does not reconstruct a new schedule or change the
 original batch budget; it continues the durable batch's unstarted work.
+
+
+The SQLite store currently assumes one active controller writer per database.
+SQLite transactions protect individual claims and commits, but tracker snapshots
+are whole-state replacements; multiple independently loaded controller
+processes could otherwise overwrite each other's newer retry/fairness state.
+Applications must enforce a single-writer ownership boundary until a
+revision-checked multi-writer protocol is implemented.

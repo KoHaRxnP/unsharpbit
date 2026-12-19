@@ -4459,6 +4459,78 @@ mod observation_revalidation_adapter_tests {
     }
 
     #[test]
+    fn retry_snapshot_round_trips_in_stable_key_order() {
+        let first = ObservationKey::new("alpha.status").unwrap();
+        let second = ObservationKey::new("zeta.status").unwrap();
+        let mut tracker = ObservationRevalidationRetryTracker::default();
+        let policy = ObservationRevalidationRetryPolicy {
+            base_delay_ms: 10,
+            max_delay_ms: 40,
+        };
+        let error = ObservationRevalidationError::Adapter("offline".to_owned());
+        tracker.record_result(second.clone(), 50, Err(&error), policy);
+        tracker.record_result(first.clone(), 20, Err(&error), policy);
+
+        let snapshot = tracker.snapshot();
+        assert_eq!(snapshot[0].0, first);
+        assert_eq!(snapshot[1].0, second);
+        let restored = ObservationRevalidationRetryTracker::from_snapshot(snapshot).unwrap();
+        assert_eq!(restored, tracker);
+    }
+
+    #[test]
+    fn retry_snapshot_rejects_duplicate_keys_and_invalid_timing() {
+        let key = ObservationKey::new("service.status").unwrap();
+        let state = ObservationRevalidationRetryState {
+            consecutive_failures: 1,
+            last_attempt_at_ms: 100,
+            retry_after_ms: Some(99),
+            reason: ObservationRevalidationRetryReason::AdapterFailure,
+        };
+        assert_eq!(
+            ObservationRevalidationRetryTracker::from_snapshot(vec![(key.clone(), state.clone())]),
+            Err(ObservationRevalidationRetrySnapshotError::RetryBeforeAttempt)
+        );
+
+        let valid = ObservationRevalidationRetryState {
+            retry_after_ms: Some(101),
+            ..state
+        };
+        assert_eq!(
+            ObservationRevalidationRetryTracker::from_snapshot(vec![
+                (key.clone(), valid.clone()),
+                (key, valid),
+            ]),
+            Err(ObservationRevalidationRetrySnapshotError::DuplicateKey)
+        );
+    }
+
+    #[test]
+    fn retry_audit_is_unknown_metadata_and_does_not_become_a_planner_fact() {
+        let key = ObservationKey::new("service.status").unwrap();
+        let mut tracker = ObservationRevalidationRetryTracker::default();
+        let mut ledger = EvidenceLedger::new();
+        let policy = ObservationRevalidationRetryPolicy {
+            base_delay_ms: 10,
+            max_delay_ms: 20,
+        };
+        let error = ObservationRevalidationError::Adapter("offline".to_owned());
+
+        let revision = tracker
+            .record_result_with_audit(key.clone(), 500, Err(&error), policy, &mut ledger)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(revision, ledger.revision());
+        assert_eq!(ledger.entries().last().unwrap().record.kind, EvidenceKind::Unknown);
+        assert_eq!(
+            ledger.entries().last().unwrap().record.source,
+            "observation-revalidation-retry"
+        );
+        assert!(tracker.state(&key).is_some());
+    }
+
+    #[test]
     fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
         let (knowledge, _ledger, key) = setup();
         let schedule = schedule_observation_revalidations(&knowledge, 1_000, &BTreeMap::new(), 100);

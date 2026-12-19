@@ -49,6 +49,25 @@ pub struct ObservationPromotionRecord {
     pub reports: Vec<ObservationReportProvenance>,
 }
 
+/// Whether a promoted observation may currently seed real-world planning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationEligibility {
+    Active,
+    NeedsRevalidation,
+    Revoked,
+}
+
+/// Append-only record of an explicit eligibility transition.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationEligibilityRecord {
+    pub key: crate::observation::ObservationKey,
+    pub value: String,
+    pub previous: ObservationEligibility,
+    pub current: ObservationEligibility,
+    pub knowledge_revision: u64,
+    pub evidence_revision: u64,
+}
+
 /// Append-only link between a superseded promotion and its explicit correction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservationCorrectionRecord {
@@ -68,6 +87,7 @@ pub struct EvidenceLedger {
     entries: Vec<EvidenceEntry>,
     observation_promotions: Vec<ObservationPromotionRecord>,
     observation_corrections: Vec<ObservationCorrectionRecord>,
+    observation_eligibility_events: Vec<ObservationEligibilityRecord>,
 }
 
 impl EvidenceLedger {
@@ -89,6 +109,10 @@ impl EvidenceLedger {
     /// Append-only explicit correction history.
     pub fn observation_corrections(&self) -> &[ObservationCorrectionRecord] {
         &self.observation_corrections
+    }
+
+    pub fn observation_eligibility_events(&self) -> &[ObservationEligibilityRecord] {
+        &self.observation_eligibility_events
     }
 
     pub fn append(
@@ -151,6 +175,7 @@ pub enum KnowledgeError {
     ObservationAlreadyPromoted,
     NoCurrentObservation,
     ObservationCorrectionNotCandidate,
+    ObservationEligibilityUnchanged,
 }
 
 /// Current-state index. Historical events belong in EvidenceLedger.
@@ -159,6 +184,7 @@ pub struct KnowledgeBase {
     revision: u64,
     records: BTreeMap<String, EvidenceRecord>,
     current_observation_values: BTreeMap<crate::observation::ObservationKey, String>,
+    observation_eligibility: BTreeMap<crate::observation::ObservationKey, ObservationEligibility>,
 }
 
 impl KnowledgeBase {
@@ -328,6 +354,8 @@ impl KnowledgeBase {
         self.records.insert(statement, record);
         self.current_observation_values
             .insert(key.clone(), value.clone());
+        self.observation_eligibility
+            .insert(key.clone(), ObservationEligibility::Active);
         self.revision = knowledge_revision;
         evidence_ledger.entries.push(entry);
         evidence_ledger.revision = evidence_revision;
@@ -415,6 +443,78 @@ impl KnowledgeBase {
         Ok(new_knowledge_revision)
     }
 
+    /// Current planning eligibility for a promoted observation.
+    pub fn observation_eligibility(
+        &self,
+        key: &crate::observation::ObservationKey,
+    ) -> Option<ObservationEligibility> {
+        self.current_observation_value(key)?;
+        self.observation_eligibility.get(key).copied()
+    }
+
+    /// Explicitly suspend a promoted value from planning pending fresh validation.
+    pub fn mark_observation_needs_revalidation(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+    ) -> Result<u64, KnowledgeError> {
+        self.set_observation_eligibility(
+            evidence_ledger,
+            key,
+            ObservationEligibility::NeedsRevalidation,
+        )
+    }
+
+    /// Explicitly revoke a promoted value from planning. This does not erase its history.
+    pub fn revoke_observation(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+    ) -> Result<u64, KnowledgeError> {
+        self.set_observation_eligibility(evidence_ledger, key, ObservationEligibility::Revoked)
+    }
+
+    fn set_observation_eligibility(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+        current: ObservationEligibility,
+    ) -> Result<u64, KnowledgeError> {
+        let value = self
+            .current_observation_value(key)
+            .map(str::to_owned)
+            .ok_or(KnowledgeError::NoCurrentObservation)?;
+        let previous = self
+            .observation_eligibility(key)
+            .ok_or(KnowledgeError::NoCurrentObservation)?;
+        if previous == current {
+            return Err(KnowledgeError::ObservationEligibilityUnchanged);
+        }
+        let knowledge_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let evidence_revision = evidence_ledger
+            .revision
+            .checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+
+        self.observation_eligibility.insert(key.clone(), current);
+        self.revision = knowledge_revision;
+        evidence_ledger.revision = evidence_revision;
+        evidence_ledger
+            .observation_eligibility_events
+            .push(ObservationEligibilityRecord {
+                key: key.clone(),
+                value,
+                previous,
+                current,
+                knowledge_revision,
+                evidence_revision,
+            });
+        Ok(knowledge_revision)
+    }
+
     pub fn observe(
         &mut self,
         s: impl Into<String>,
@@ -478,7 +578,20 @@ impl<'a> PlanningKnowledgeView<'a> {
     /// Iterate over facts whose latest knowledge record is an observation.
     pub fn observed_statements(&self) -> impl Iterator<Item = &'a str> + 'a {
         self.knowledge.records.values().filter_map(|record| {
-            (record.kind == EvidenceKind::Observation).then_some(record.statement.as_str())
+            if record.kind != EvidenceKind::Observation {
+                return None;
+            }
+            let matching_key = self
+                .knowledge
+                .current_observation_values
+                .iter()
+                .find(|(key, value)| record.statement == format!("{}={}", key.as_str(), value));
+            if let Some((key, _)) = matching_key {
+                return (self.knowledge.observation_eligibility.get(key)
+                    == Some(&ObservationEligibility::Active))
+                    .then_some(record.statement.as_str());
+            }
+            Some(record.statement.as_str())
         })
     }
 

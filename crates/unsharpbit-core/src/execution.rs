@@ -3880,9 +3880,7 @@ impl ObservationRevalidationFairnessTracker {
             if state.consecutive_budget_deferrals == 0
                 || state.last_deferred_at_ms < state.first_deferred_at_ms
             {
-                return Err(
-                    ObservationRevalidationFairnessSnapshotError::InvalidTimingOrCount,
-                );
+                return Err(ObservationRevalidationFairnessSnapshotError::InvalidTimingOrCount);
             }
             if states.insert(key, state).is_some() {
                 return Err(ObservationRevalidationFairnessSnapshotError::DuplicateKey);
@@ -4353,10 +4351,7 @@ impl ObservationRevalidationController {
         fairness: &mut ObservationRevalidationFairnessTracker,
         retries: &mut ObservationRevalidationRetryTracker,
         store: &mut crate::revalidation_store::SqliteRevalidationStore,
-    ) -> Result<
-        ObservationRevalidationControllerReport,
-        ObservationRevalidationPersistentError,
-    > {
+    ) -> Result<ObservationRevalidationControllerReport, ObservationRevalidationPersistentError> {
         use crate::revalidation_store::RevalidationStoreError;
 
         let batch_id = batch_id.into();
@@ -4448,13 +4443,7 @@ impl ObservationRevalidationController {
             }
 
             store
-                .complete_item_with_trackers(
-                    &batch_id,
-                    &candidate.key,
-                    status,
-                    retries,
-                    fairness,
-                )
+                .complete_item_with_trackers(&batch_id, &candidate.key, status, retries, fairness)
                 .map_err(ObservationRevalidationPersistentError::Store)?;
 
             items.push(ObservationRevalidationBatchItem {
@@ -5277,8 +5266,8 @@ mod observation_revalidation_adapter_tests {
         };
         let mut fairness = ObservationRevalidationFairnessTracker::default();
         let mut retries = ObservationRevalidationRetryTracker::default();
-        let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
-            .unwrap();
+        let mut store =
+            crate::revalidation_store::SqliteRevalidationStore::open_in_memory().unwrap();
         let costs = [(key.clone(), 1)].into_iter().collect();
 
         let report = controller
@@ -5353,7 +5342,9 @@ mod observation_revalidation_adapter_tests {
             Some(1_010)
         );
         assert_eq!(
-            store.batch_items("durable-failure").unwrap()[0].outcome.as_deref(),
+            store.batch_items("durable-failure").unwrap()[0]
+                .outcome
+                .as_deref(),
             Some("adapter-error")
         );
     }

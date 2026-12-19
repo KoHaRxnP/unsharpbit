@@ -747,3 +747,30 @@ is withheld pending new evidence; `Revoked` means an explicit decision has
 withdrawn its planning eligibility. Neither state erases history or proves
 the underlying proposition false. The lifecycle remains in-memory and does
 not authenticate the caller's decision or external evidence.
+
+
+## Explicit observation revalidation
+
+`KnowledgeBase::revalidate_observation_resolution` restores a promoted
+observation to planning eligibility only when a new resolution is Accepted,
+its supporting reports pass the same fresh/trusted/source-identity/provenance
+checks as initial promotion, and its value exactly matches the current
+promoted value. The operation records the new reports and both store revisions
+in an append-only `ObservationRevalidationRecord`, adds an evidence-ledger
+event, and transitions either `NeedsRevalidation` or `Revoked` to `Active`.
+
+A different accepted value is rejected by revalidation. It must instead pass
+through `correct_observation_resolution`, which creates a new promotion and
+correction link. This distinction prevents a changed proposition from being
+silently treated as confirmation of the old one. A value that appeared in an
+earlier promotion may be accepted again later, but only as a new explicit
+correction event; the intervening promotion and correction history remains
+intact.
+
+The revalidation method reuses promotion validation against isolated copies
+before changing live state, so rejected evidence and revision overflow leave
+both stores unchanged. Revalidation is an explicit caller-authorized action;
+it does not automatically run when source trust changes or a value ages. The
+source identities, timestamps, and external verification records remain
+unauthenticated, and the ledger is still in-memory rather than durable or
+tamper-proof.

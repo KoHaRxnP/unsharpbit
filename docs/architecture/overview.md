@@ -909,3 +909,30 @@ This is a single-key orchestration primitive, not an autonomous monitoring
 service. It does not schedule recurring checks, discover providers, or decide
 which external sources are authoritative. A caller controls when to request
 revalidation and supplies the adapter that can gather the relevant evidence.
+
+
+## Budgeted observation revalidation scheduling
+
+`KnowledgeBase::assess_observations_for_planning(as_of_ms)` provides a
+read-only inventory of current managed observations in stable key order.
+`schedule_observation_revalidations` turns that inventory into a bounded
+review schedule. Each candidate retains its explicit reasons: revoked or
+suspended eligibility, stale or future-dated evidence, missing freshness
+provenance, untrusted sources, and missing caller-declared required sources.
+
+The scheduler requires a caller-supplied estimated cost for each candidate.
+It does not invent provider costs or assume that all sources have equal
+latency, monetary cost, or operational risk. A candidate with no cost estimate
+is deferred as `CostNotProvided`. Candidates are ordered by urgency and then
+by observation key, making ties deterministic. The scheduler admits a
+candidate only when its estimated cost fits the caller's budget; candidates
+that do not fit are reported as `BudgetExceeded`. A later cheaper candidate
+may still fit, so the result is a deterministic bounded greedy schedule, not
+a claim of globally optimal knapsack selection.
+
+Scheduling is read-only. It does not call external providers, suspend
+observations, alter evidence, or guarantee that the estimate equals actual
+execution cost. The caller remains responsible for choosing estimates and
+deciding when to execute the selected reviews. Each selected item can then be
+passed through `revalidate_observation_with_adapter`, which retains the
+existing same-value-only revalidation and explicit-correction boundary.

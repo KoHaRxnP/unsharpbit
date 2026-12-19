@@ -821,3 +821,26 @@ Policy configuration does not itself make evidence fresh, revalidate a value,
 or change its eligibility. Expiration is evaluated read-only when constructing
 the planning projection; it does not automatically revoke or delete knowledge.
 
+## Explaining per-key planning eligibility
+
+`KnowledgeBase::assess_observation_for_planning(key, as_of_ms)` returns a
+read-only `ObservationPlanningAssessment` for the current managed value. It
+includes the current value, configured policy, evaluated freshness (when a
+policy exists), explicit eligibility state, and the final
+`eligible_for_planning` decision. This makes it possible for callers to
+distinguish stale evidence from an explicitly suspended or revoked value
+without inspecting internal maps or inferring a reason from a missing planner
+fact.
+
+No configured per-key policy means no additional age restriction; it does not
+mean the observation has been freshly verified. A configured policy requires
+all current supporting reports to be Fresh. `NeedsRevalidation` and
+`Revoked` values remain ineligible regardless of freshness. If there is no
+current managed promoted value, the method returns `None`; absence is not
+interpreted as a negative observation.
+
+The assessment is explanatory and read-only. It does not refresh timestamps,
+change eligibility, or authorize execution. Planning still uses the
+`PlanningKnowledgeView` projection and the normal observe/execute/verify
+loop.
+

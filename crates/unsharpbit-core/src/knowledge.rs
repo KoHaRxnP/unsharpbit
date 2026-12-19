@@ -433,8 +433,7 @@ mod tests {
         use crate::observation::{
             AssessedObservation, ObservationFreshness, ObservationKey, ObservationRecord,
             ObservationResolution, ObservationResolutionStatus, ObservationSourceId,
-            SourceResolutionEvidence, SourceTrustAssessment, SourceTrustCounts,
-            SourceTrustStatus,
+            SourceResolutionEvidence, SourceTrustAssessment, SourceTrustCounts, SourceTrustStatus,
         };
 
         let source = ObservationSourceId::new("monitor-a").unwrap();
@@ -493,19 +492,13 @@ mod tests {
         assert_eq!(promotion.reports[0].source.as_str(), "monitor-a");
         assert_eq!(promotion.reports[0].source_sequence, 7);
         assert_eq!(promotion.reports[0].observed_at_ms, 950);
-        assert_eq!(
-            ledger.entries()[0].record.kind,
-            EvidenceKind::Observation
-        );
-        assert_eq!(
-            ledger.entries()[0].record.source,
-            "observation-resolution"
-        );
+        assert_eq!(ledger.entries()[0].record.kind, EvidenceKind::Observation);
+        assert_eq!(ledger.entries()[0].record.source, "observation-resolution");
     }
 
     #[test]
     fn rejected_resolution_cannot_be_promoted_or_mutate_either_store() {
-        use crate::observation::{ObservationResolutionStatus};
+        use crate::observation::ObservationResolutionStatus;
 
         let (key, mut resolution) = accepted_resolution_fixture();
         resolution.status = ObservationResolutionStatus::Conflicting;

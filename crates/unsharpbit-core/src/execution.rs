@@ -4334,6 +4334,181 @@ impl ObservationRevalidationController {
             retry_audit_errors,
         })
     }
+
+    /// Run a cycle with durable batch claims and tracker snapshots.
+    ///
+    /// Each adapter call is preceded by a committed Pending -> Running claim.
+    /// Each result and updated tracker snapshot are committed together. A crash
+    /// between the external call and result commit is recovered as OutcomeUnknown,
+    /// never automatically replayed.
+    pub fn run_cycle_persisted<R: ObservationRevalidator>(
+        &self,
+        revalidator: &mut R,
+        batch_id: impl Into<String>,
+        as_of_ms: u64,
+        estimated_costs: &BTreeMap<crate::observation::ObservationKey, u64>,
+        budget: u64,
+        knowledge: &mut KnowledgeBase,
+        ledger: &mut EvidenceLedger,
+        fairness: &mut ObservationRevalidationFairnessTracker,
+        retries: &mut ObservationRevalidationRetryTracker,
+        store: &mut crate::revalidation_store::SqliteRevalidationStore,
+    ) -> Result<
+        ObservationRevalidationControllerReport,
+        ObservationRevalidationPersistentError,
+    > {
+        use crate::revalidation_store::RevalidationStoreError;
+
+        let batch_id = batch_id.into();
+        if batch_id.trim().is_empty() {
+            return Err(ObservationRevalidationPersistentError::Batch(
+                ObservationRevalidationBatchError::EmptyBatchId,
+            ));
+        }
+
+        let schedule = schedule_observation_revalidations_with_policies(
+            knowledge,
+            fairness,
+            retries,
+            as_of_ms,
+            estimated_costs,
+            budget,
+            self.fairness_policy,
+        );
+        let persisted_items = schedule
+            .selected
+            .iter()
+            .map(|candidate| (candidate.key.clone(), candidate.estimated_cost))
+            .collect::<Vec<_>>();
+        store
+            .create_batch_with_trackers(
+                &batch_id,
+                as_of_ms,
+                budget,
+                as_of_ms,
+                &persisted_items,
+                retries,
+                fairness,
+            )
+            .map_err(ObservationRevalidationPersistentError::Store)?;
+
+        let mut items = Vec::with_capacity(schedule.selected.len());
+        let mut retry_audit_errors = Vec::new();
+        for candidate in schedule.selected {
+            let claimed = store
+                .claim_item(&batch_id, &candidate.key)
+                .map_err(ObservationRevalidationPersistentError::Store)?;
+            if !claimed {
+                return Err(ObservationRevalidationPersistentError::Store(
+                    RevalidationStoreError::InvalidTransition,
+                ));
+            }
+
+            let result = revalidate_observation_with_adapter(
+                revalidator,
+                &candidate.key,
+                as_of_ms,
+                knowledge,
+                ledger,
+            );
+            let status = observation_revalidation_status(&result);
+            let statement = format!(
+                "observation-revalidation-batch:{}:{}:{}",
+                batch_id,
+                candidate.key.as_str(),
+                status
+            );
+            let audit = ledger.append(
+                statement,
+                EvidenceKind::Unknown,
+                "observation-revalidation-batch",
+                EvidenceContext {
+                    execution_id: Some(batch_id.clone()),
+                    resource: Some(candidate.key.as_str().to_owned()),
+                },
+            );
+            let (audit_revision, audit_error) = match audit {
+                Ok(revision) => (Some(revision), None),
+                Err(error) => (None, Some(error)),
+            };
+
+            let retry_result = result.as_ref().map_err(|error| error);
+            if let Err(error) = retries.record_result_with_audit(
+                candidate.key.clone(),
+                as_of_ms,
+                retry_result,
+                self.retry_policy,
+                ledger,
+            ) {
+                retry_audit_errors.push((candidate.key.clone(), error));
+            }
+
+            store
+                .complete_item_with_trackers(
+                    &batch_id,
+                    &candidate.key,
+                    status,
+                    retries,
+                    fairness,
+                )
+                .map_err(ObservationRevalidationPersistentError::Store)?;
+
+            items.push(ObservationRevalidationBatchItem {
+                key: candidate.key,
+                estimated_cost: candidate.estimated_cost,
+                result,
+                audit_revision,
+                audit_error,
+            });
+        }
+
+        Ok(ObservationRevalidationControllerReport {
+            batch: ObservationRevalidationBatchReport {
+                batch_id,
+                budget: schedule.budget,
+                estimated_cost: schedule.estimated_cost,
+                items,
+                deferred: schedule.deferred,
+            },
+            retry_audit_errors,
+        })
+    }
+}
+
+/// Error raised by the durable controller boundary.
+#[derive(Debug)]
+pub enum ObservationRevalidationPersistentError {
+    Batch(ObservationRevalidationBatchError),
+    Store(crate::revalidation_store::RevalidationStoreError),
+}
+
+impl std::fmt::Display for ObservationRevalidationPersistentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Batch(error) => write!(f, "batch error: {error:?}"),
+            Self::Store(error) => write!(f, "persistence error: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ObservationRevalidationPersistentError {}
+
+fn observation_revalidation_status(
+    result: &Result<ObservationRevalidationOutcome, ObservationRevalidationError>,
+) -> &'static str {
+    match result {
+        Ok(ObservationRevalidationOutcome::AlreadyEligible) => "already-eligible",
+        Ok(ObservationRevalidationOutcome::Revalidated { .. }) => "revalidated",
+        Ok(ObservationRevalidationOutcome::RequiresExplicitCorrection { .. }) => {
+            "requires-explicit-correction"
+        }
+        Ok(ObservationRevalidationOutcome::Unresolved { .. }) => "unresolved",
+        Ok(ObservationRevalidationOutcome::MissingRequiredSources { .. }) => {
+            "missing-required-sources"
+        }
+        Err(ObservationRevalidationError::Adapter(_)) => "adapter-error",
+        Err(ObservationRevalidationError::Knowledge(_)) => "knowledge-error",
+    }
 }
 
 /// Outcome of one item in a scheduled revalidation batch.

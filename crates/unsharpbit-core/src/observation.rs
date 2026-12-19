@@ -30,10 +30,15 @@ pub struct ObservationKey(String);
 impl ObservationKey {
     pub fn new(value: impl Into<String>) -> Result<Self, ObservationError> {
         let value = value.into();
-        if value.trim().is_empty() { return Err(ObservationError::EmptyIdentifier); }
+        if value.trim().is_empty() {
+            return Err(ObservationError::EmptyIdentifier);
+        }
         Ok(Self(value))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// One immutable report made by one source.
@@ -257,7 +262,11 @@ mod tests {
         ledger
             .append(record("monitor-b", 1, 950, "healthy"))
             .unwrap();
-        let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 200);
+        let assessment = ledger.assess(
+            &ObservationKey::new("service.status").unwrap(),
+            1_000,
+            200,
+        );
         assert_eq!(assessment.status, ObservationAssessmentStatus::Agreed);
         assert_eq!(assessment.agreed_value.as_deref(), Some("healthy"));
     }
@@ -265,8 +274,12 @@ mod tests {
     #[test]
     fn conflicting_fresh_sources_remain_conflicting() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 900, "healthy")).unwrap();
-        ledger.append(record("monitor-b", 1, 950, "degraded")).unwrap();
+        ledger
+            .append(record("monitor-a", 1, 900, "healthy"))
+            .unwrap();
+        ledger
+            .append(record("monitor-b", 1, 950, "degraded"))
+            .unwrap();
         let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 200);
         assert_eq!(assessment.status, ObservationAssessmentStatus::Conflicting);
         assert_eq!(assessment.agreed_value, None);
@@ -275,9 +288,17 @@ mod tests {
     #[test]
     fn stale_report_does_not_override_fresh_report() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 100, "degraded")).unwrap();
-        ledger.append(record("monitor-b", 1, 950, "healthy")).unwrap();
-        let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 100);
+        ledger
+            .append(record("monitor-a", 1, 100, "degraded"))
+            .unwrap();
+        ledger
+            .append(record("monitor-b", 1, 950, "healthy"))
+            .unwrap();
+        let assessment = ledger.assess(
+            &ObservationKey::new("service.status").unwrap(),
+            1_000,
+            100,
+        );
         assert_eq!(assessment.status, ObservationAssessmentStatus::Agreed);
         assert_eq!(assessment.agreed_value.as_deref(), Some("healthy"));
         assert!(assessment

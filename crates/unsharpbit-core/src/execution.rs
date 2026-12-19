@@ -5254,6 +5254,107 @@ mod observation_revalidation_adapter_tests {
     }
 
     #[test]
+    fn persisted_controller_claims_and_completes_item_with_tracker_state() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut adapter = FixedRevalidator {
+            resolution: resolution("monitor-a", 2, 1_010, "healthy"),
+        };
+        let controller = ObservationRevalidationController {
+            retry_policy: ObservationRevalidationRetryPolicy {
+                base_delay_ms: 10,
+                max_delay_ms: 100,
+            },
+            fairness_policy: ObservationRevalidationFairnessPolicy {
+                promotion_after_ms: 50,
+            },
+        };
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let mut retries = ObservationRevalidationRetryTracker::default();
+        let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
+            .unwrap();
+        let costs = [(key.clone(), 1)].into_iter().collect();
+
+        let report = controller
+            .run_cycle_persisted(
+                &mut adapter,
+                "durable-success",
+                1_010,
+                &costs,
+                1,
+                &mut knowledge,
+                &mut ledger,
+                &mut fairness,
+                &mut retries,
+                &mut store,
+            )
+            .unwrap();
+
+        assert_eq!(report.batch.items.len(), 1);
+        assert_eq!(
+            store.batch_items("durable-success").unwrap()[0].status,
+            crate::revalidation_store::PersistedBatchItemStatus::Completed
+        );
+        let (persisted_retries, persisted_fairness) = store.load_trackers().unwrap();
+        assert!(persisted_retries.state(&key).is_none());
+        assert!(persisted_fairness.snapshot().is_empty());
+    }
+
+    #[test]
+    fn persisted_controller_commits_retry_backoff_with_item_completion() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut adapter = FailingRevalidator;
+        let controller = ObservationRevalidationController {
+            retry_policy: ObservationRevalidationRetryPolicy {
+                base_delay_ms: 10,
+                max_delay_ms: 100,
+            },
+            fairness_policy: ObservationRevalidationFairnessPolicy {
+                promotion_after_ms: 50,
+            },
+        };
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let mut retries = ObservationRevalidationRetryTracker::default();
+        let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
+            .unwrap();
+        let costs = [(key.clone(), 1)].into_iter().collect();
+
+        let report = controller
+            .run_cycle_persisted(
+                &mut adapter,
+                "durable-failure",
+                1_000,
+                &costs,
+                1,
+                &mut knowledge,
+                &mut ledger,
+                &mut fairness,
+                &mut retries,
+                &mut store,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            &report.batch.items[0].result,
+            Err(ObservationRevalidationError::Adapter(_))
+        ));
+        let (persisted_retries, _) = store.load_trackers().unwrap();
+        assert_eq!(
+            persisted_retries.state(&key).unwrap().retry_after_ms,
+            Some(1_010)
+        );
+        assert_eq!(
+            store.batch_items("durable-failure").unwrap()[0].outcome.as_deref(),
+            Some("adapter-error")
+        );
+    }
+
+    #[test]
     fn controller_runs_cycle_and_clears_retry_state_on_success() {
         let (mut knowledge, mut ledger, key) = setup();
         knowledge

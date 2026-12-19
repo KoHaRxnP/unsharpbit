@@ -689,6 +689,9 @@ impl SqliteRevalidationStore {
     /// The update closure runs on private clones. Caller-owned epistemic state
     /// is published only after the batch item, batch status, trackers, and
     /// epistemic snapshot have committed together.
+    // Keep the persisted state and tracker owners explicit so the atomic
+    // boundary is auditable at call sites.
+    #[allow(clippy::too_many_arguments)]
     pub fn complete_item_with_epistemic_state<R, E, F>(
         &mut self,
         batch_id: &str,

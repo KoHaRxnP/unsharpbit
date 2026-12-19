@@ -960,3 +960,35 @@ usage. This primitive does not retry failures, discover alternative providers,
 or guarantee durable/tamper-proof audit storage. If an audit append itself
 fails after an item has run, the item result is retained and the audit failure
 is reported separately; callers should treat that as an observability gap.
+
+
+## Revalidation retry and starvation control
+
+`ObservationRevalidationRetryTracker` keeps operational retry state separate
+from source trust. Adapter failures, knowledge failures, unresolved evidence,
+and missing required sources receive bounded exponential backoff using
+caller-supplied timestamps and policy. A result requiring explicit correction
+has no automatic retry time; it must be handled through the correction workflow.
+Successful revalidation clears the retry state. These operational outcomes
+never increase or decrease epistemic source trust.
+
+`schedule_observation_revalidations_with_retries` excludes candidates whose
+retry time has not arrived. Retry state can be exported as a deterministic
+snapshot and restored with basic duplicate-key and timing validation. The
+tracker remains in-memory unless an external persistence adapter stores those
+snapshots. Retry audit events are appended as `EvidenceKind::Unknown`
+metadata, not as planner facts.
+
+`ObservationRevalidationFairnessTracker` records repeated budget deferrals.
+The fairness-aware scheduler promotes candidates that have waited beyond the
+configured `promotion_after_ms` threshold, ordering promoted candidates by
+oldest waiting time before normal urgency and key tie-breakers. Selected
+candidates have their waiting history cleared. Only `BudgetExceeded`
+deferrals contribute to starvation history; missing cost estimates are not
+treated as evidence that a candidate is cheap or safe to run.
+
+Aging improves fairness but does not override the hard budget. If the
+candidate's estimated cost exceeds the entire available budget, it remains
+deferred. The scheduler reports estimated rather than measured cost, and
+fairness history is in-memory operational metadata. It does not establish
+causality, source reliability, or observation truth.

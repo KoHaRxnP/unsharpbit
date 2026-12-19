@@ -365,7 +365,8 @@ impl RepositoryAdapter {
             Ok(bytes) => {
                 if bytes.len() as u64 > self.limits.max_file_bytes {
                     return Err(RepositoryError::FileTooLarge {
-                        path: relative.clone(), size: bytes.len() as u64,
+                        path: relative.clone(),
+                        size: bytes.len() as u64,
                         limit: self.limits.max_file_bytes,
                     });
                 }
@@ -386,7 +387,8 @@ impl RepositoryAdapter {
         };
 
         if let Some(replacement) = &change.replacement_content {
-            let parent = target.parent()
+            let parent = target
+                .parent()
                 .ok_or_else(|| RepositoryError::InvalidChange(relative.clone()))?;
             let temporary = parent.join(format!(
                 ".unsharpbit-write-{}-{}",
@@ -396,12 +398,22 @@ impl RepositoryAdapter {
             let write_result = (|| {
                 let mut file = fs::OpenOptions::new().write(true).create_new(true)
                     .open(&temporary)
-                    .map_err(|source| RepositoryError::Io { path: temporary.clone(), source })?;
+                    .map_err(|source| RepositoryError::Io {
+                        path: temporary.clone(),
+                        source,
+                    })?;
                 use std::io::Write;
-                file.write_all(replacement).and_then(|_| file.sync_all())
-                    .map_err(|source| RepositoryError::Io { path: temporary.clone(), source })?;
+                file.write_all(replacement)
+                    .and_then(|_| file.sync_all())
+                    .map_err(|source| RepositoryError::Io {
+                        path: temporary.clone(),
+                        source,
+                    })?;
                 fs::rename(&temporary, &target)
-                    .map_err(|source| RepositoryError::Io { path: target.clone(), source })?;
+                    .map_err(|source| RepositoryError::Io {
+                        path: target.clone(),
+                        source,
+                    })?;
                 Ok::<(), RepositoryError>(())
             })();
             if write_result.is_err() {
@@ -796,12 +808,17 @@ mod tests {
         let temp = TempDir::new();
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let create = RepositoryFileChange {
-            path: PathBuf::from("new.txt"), expected_content: None,
+            path: PathBuf::from("new.txt"),
+            expected_content: None,
             replacement_content: Some(b"created".to_vec()),
         };
-        assert_eq!(adapter.apply_file_change(&create).unwrap().status, RepositoryChangeStatus::Created);
+        assert_eq!(
+            adapter.apply_file_change(&create).unwrap().status,
+            RepositoryChangeStatus::Created
+        );
         let delete = RepositoryFileChange {
-            path: PathBuf::from("new.txt"), expected_content: Some(b"created".to_vec()),
+            path: PathBuf::from("new.txt"),
+            expected_content: Some(b"created".to_vec()),
             replacement_content: None,
         };
         let outcome = adapter.apply_file_change(&delete).unwrap();
@@ -818,10 +835,14 @@ mod tests {
         symlink(temp.0.join("real.txt"), temp.0.join("link.txt")).unwrap();
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let change = RepositoryFileChange {
-            path: PathBuf::from("link.txt"), expected_content: Some(b"safe".to_vec()),
+            path: PathBuf::from("link.txt"),
+            expected_content: Some(b"safe".to_vec()),
             replacement_content: Some(b"unsafe".to_vec()),
         };
-        assert!(matches!(adapter.apply_file_change(&change), Err(RepositoryError::SymlinkNotAllowed(_))));
+        assert!(matches!(
+            adapter.apply_file_change(&change),
+            Err(RepositoryError::SymlinkNotAllowed(_))
+        ));
         assert_eq!(fs::read(temp.0.join("real.txt")).unwrap(), b"safe");
     }
 

@@ -86,7 +86,8 @@ pub struct ObservationCoverageAssessment {
     pub policy: Option<ObservationCoveragePolicy>,
     pub present_sources: BTreeSet<crate::observation::ObservationSourceId>,
     pub missing_sources: BTreeSet<crate::observation::ObservationSourceId>,
-    pub complete: bool,
+    /// None means no completeness contract was declared.
+    pub complete: Option<bool>,
 }
 
 /// Read-only explanation of whether a managed observation can seed planning.
@@ -422,7 +423,7 @@ impl KnowledgeBase {
             || freshness == Some(crate::observation::ObservationFreshness::Fresh);
         let (sources_trusted, coverage) =
             self.assess_observation_sources_and_coverage(key, &value);
-        let coverage_complete = coverage.complete;
+        let coverage_complete = coverage.complete != Some(false);
         Some(ObservationPlanningAssessment {
             key: key.clone(),
             value,
@@ -518,7 +519,7 @@ impl KnowledgeBase {
                 .cloned()
                 .collect()
         });
-        let complete = policy.is_none() || missing_sources.is_empty();
+        let complete = policy.as_ref().map(|_| missing_sources.is_empty());
         (
             sources_trusted,
             ObservationCoverageAssessment {
@@ -1500,7 +1501,7 @@ mod tests {
 
         let assessment = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
         assert!(assessment.sources_trusted);
-        assert!(!assessment.coverage.complete);
+        assert_eq!(assessment.coverage.complete, Some(false));
         assert_eq!(assessment.coverage.present_sources.len(), 1);
         assert_eq!(assessment.coverage.missing_sources.iter().next().unwrap().as_str(), "monitor-b");
         assert!(!assessment.eligible_for_planning);
@@ -1533,7 +1534,7 @@ mod tests {
 
         let assessment = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
         assert!(assessment.sources_trusted);
-        assert!(assessment.coverage.complete);
+        assert_eq!(assessment.coverage.complete, Some(true));
         assert!(assessment.coverage.missing_sources.is_empty());
         assert!(assessment.eligible_for_planning);
     }

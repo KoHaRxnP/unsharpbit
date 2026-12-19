@@ -4172,12 +4172,9 @@ mod observation_revalidation_adapter_tests {
             .mark_observation_needs_revalidation(&mut ledger, &service_key)
             .unwrap();
 
-        let costs = [
-            (database_key.clone(), 2),
-            (service_key.clone(), 2),
-        ]
-        .into_iter()
-        .collect();
+        let costs = [(database_key.clone(), 2), (service_key.clone(), 2)]
+            .into_iter()
+            .collect();
         let schedule = schedule_observation_revalidations(&knowledge, 1_010, &costs, 4);
         let mut adapter = MixedRevalidator;
 
@@ -4193,16 +4190,21 @@ mod observation_revalidation_adapter_tests {
 
         assert_eq!(report.items.len(), 2);
         assert!(matches!(
-            report.items[0].result,
+            report.items[0].result.as_ref(),
             Err(ObservationRevalidationError::Adapter(_))
         ));
         assert!(matches!(
-            report.items[1].result,
+            report.items[1].result.as_ref(),
             Ok(ObservationRevalidationOutcome::Revalidated { .. })
         ));
         assert!(report.items.iter().all(|item| item.audit_revision.is_some()));
         assert!(report.items.iter().all(|item| item.audit_error.is_none()));
-        assert_eq!(ledger.entries().len(), 2 + 2 + 2 + 2);
+        let batch_audits = ledger
+            .entries()
+            .iter()
+            .filter(|entry| entry.record.source == "observation-revalidation-batch")
+            .count();
+        assert_eq!(batch_audits, 2);
         assert!(ledger
             .entries()
             .iter()

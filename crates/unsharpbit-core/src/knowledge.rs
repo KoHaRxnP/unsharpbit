@@ -1158,7 +1158,9 @@ mod tests {
         let (key, initial) = accepted_resolution_fixture();
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
-        knowledge.promote_observation_resolution(&mut ledger, &key, &initial).unwrap();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &initial)
+            .unwrap();
         knowledge
             .revoke_observation(&mut ledger, &key)
             .unwrap();

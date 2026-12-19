@@ -956,9 +956,8 @@ impl KnowledgeBase {
         resolution: &crate::observation::ObservationResolution,
     ) -> Result<u64, KnowledgeError> {
         let previous_value = self
-            .current_observation_values
-            .get(key)
-            .cloned()
+            .current_observation_value(key)
+            .map(str::to_owned)
             .ok_or(KnowledgeError::NoCurrentObservation)?;
         let reassessment = crate::observation_reassessment::reassess_observation(
             Some(&previous_value),
@@ -1643,7 +1642,7 @@ mod tests {
             .unwrap();
 
         let fresh = knowledge
-            .assess_observation_for_planning(&key, 1_025)
+            .assess_observation_for_planning(&key, 975)
             .unwrap();
         assert_eq!(
             fresh.freshness,

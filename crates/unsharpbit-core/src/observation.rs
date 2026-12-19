@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 /// Stable caller-defined identity for an observation source.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ObservationSourceId(String);
 
 impl ObservationSourceId {
@@ -24,7 +24,7 @@ impl ObservationSourceId {
 }
 
 /// Stable caller-defined identity for an observed proposition or field.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ObservationKey(String);
 
 impl ObservationKey {
@@ -42,7 +42,7 @@ impl ObservationKey {
 }
 
 /// One immutable report made by one source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationRecord {
     pub source: ObservationSourceId,
     /// Strictly increasing within a source; not comparable across sources.
@@ -61,14 +61,14 @@ pub enum ObservationError {
     InvalidResolutionPolicy,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ObservationFreshness {
     Fresh,
     Stale,
     FutureDated,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ObservationAssessmentStatus {
     NoReports,
     Agreed,
@@ -78,13 +78,13 @@ pub enum ObservationAssessmentStatus {
     NoFreshReport,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AssessedObservation {
     pub record: ObservationRecord,
     pub freshness: ObservationFreshness,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationAssessment {
     pub status: ObservationAssessmentStatus,
     /// Latest report per source, including stale and future-dated reports.
@@ -94,7 +94,7 @@ pub struct ObservationAssessment {
 }
 
 /// An independently supplied assessment of one source report.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SourceEvidenceOutcome {
     ConfirmedCorrect,
     ConfirmedIncorrect,
@@ -103,7 +103,7 @@ pub enum SourceEvidenceOutcome {
 
 /// Append-only evidence about a source. The evidence reference identifies
 /// the external review or verification record; this module does not validate it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceEvidenceRecord {
     pub source: ObservationSourceId,
     /// Strictly increasing within a source.
@@ -112,20 +112,20 @@ pub struct SourceEvidenceRecord {
     pub outcome: SourceEvidenceOutcome,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceTrustPolicy {
     pub minimum_decisive_evidence: u64,
     pub minimum_correctness_percent: u8,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SourceTrustStatus {
     InsufficientEvidence,
     Trusted,
     NotTrusted,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceTrustCounts {
     pub confirmed_correct: u64,
     pub confirmed_incorrect: u64,
@@ -139,7 +139,7 @@ impl SourceTrustCounts {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceTrustAssessment {
     pub source: ObservationSourceId,
     pub counts: SourceTrustCounts,
@@ -147,13 +147,13 @@ pub struct SourceTrustAssessment {
 }
 
 /// Policy for resolving fresh reports using independently verified source trust.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationResolutionPolicy {
     pub source_trust: SourceTrustPolicy,
     pub minimum_trusted_sources: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ObservationResolutionStatus {
     NoReports,
     Stale,
@@ -165,14 +165,14 @@ pub enum ObservationResolutionStatus {
 }
 
 /// Trust and freshness information for one retained source report.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceResolutionEvidence {
     pub report: AssessedObservation,
     pub trust: SourceTrustAssessment,
 }
 
 /// A decision view over raw reports. The ledger itself is never modified.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationResolution {
     pub status: ObservationResolutionStatus,
     pub accepted_value: Option<String>,
@@ -183,7 +183,7 @@ pub struct ObservationResolution {
 
 /// Append-only observation history. Source sequence numbers are checked
 /// independently. Timestamps are caller-supplied and are not authenticated.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationLedger {
     records: Vec<ObservationRecord>,
     last_sequence_by_source: BTreeMap<ObservationSourceId, u64>,

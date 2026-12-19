@@ -5915,4 +5915,69 @@ mod observation_revalidation_adapter_tests {
             ObservationRevalidationDeferral::CostNotProvided
         );
     }
+    #[test]
+    fn persisted_epistemic_controller_commits_revalidation_and_batch_together() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut observations = crate::observation::ObservationLedger::default();
+        let mut store =
+            crate::revalidation_store::SqliteRevalidationStore::open_in_memory().unwrap();
+        store
+            .save_epistemic_state(&knowledge, &ledger, &observations)
+            .unwrap();
+
+        let mut adapter = FixedRevalidator {
+            resolution: resolution("monitor-a", 2, 1_010, "healthy"),
+        };
+        let controller = ObservationRevalidationController {
+            retry_policy: ObservationRevalidationRetryPolicy {
+                base_delay_ms: 10,
+                max_delay_ms: 100,
+            },
+            fairness_policy: ObservationRevalidationFairnessPolicy {
+                promotion_after_ms: 50,
+            },
+        };
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let mut retries = ObservationRevalidationRetryTracker::default();
+        let costs = [(key.clone(), 1)].into_iter().collect();
+
+        let report = controller
+            .run_cycle_persisted_with_epistemic_state(
+                &mut adapter,
+                "atomic-controller",
+                1_010,
+                &costs,
+                1,
+                &mut knowledge,
+                &mut ledger,
+                &mut observations,
+                &mut fairness,
+                &mut retries,
+                &mut store,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            report.batch.items[0].result,
+            Ok(ObservationRevalidationOutcome::Revalidated { .. })
+        ));
+        assert_eq!(
+            knowledge.observation_eligibility(&key),
+            Some(ObservationEligibility::Active)
+        );
+        let (persisted_knowledge, persisted_ledger, persisted_observations) =
+            store.load_epistemic_state().unwrap().unwrap();
+        assert_eq!(persisted_knowledge, knowledge);
+        assert_eq!(persisted_ledger, ledger);
+        assert_eq!(persisted_observations, observations);
+        let persisted_items = store.batch_items("atomic-controller").unwrap();
+        assert_eq!(
+            persisted_items[0].status,
+            crate::revalidation_store::PersistedBatchItemStatus::Completed
+        );
+    }
+
 }

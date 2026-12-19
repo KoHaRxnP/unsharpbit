@@ -798,3 +798,26 @@ only means that the caller's freshness policy no longer permits that evidence
 to seed this particular planning view. A later explicit revalidation can
 refresh the provenance timestamps and restore eligibility. The caller remains
 responsible for supplying a trustworthy clock and a suitable maximum age.
+
+## Per-key observation freshness policies
+
+`KnowledgeBase::set_observation_freshness_policy` explicitly configures or clears a
+maximum age for promoted observation evidence under one observation key.
+Policy changes update the current knowledge revision and append a typed
+`ObservationFreshnessPolicyRecord` to the evidence ledger, including the
+previous and new policy and both revisions. Repeating the current policy is
+rejected without mutating either store. A maximum age of zero is valid and
+permits only reports observed at the exact reference time.
+
+`planning_view_with_policies_at(as_of_ms)` applies each key's configured
+maximum age independently. Every report supporting the current promoted value
+must satisfy that key's policy. A key without a configured policy receives no
+additional time restriction in this projection; active eligibility still
+applies. Ordinary observations remain unaffected. The existing
+`planning_view_at(as_of_ms, max_age_ms)` API remains available for callers
+that want one explicit window across all managed promoted observations.
+
+Policy configuration does not itself make evidence fresh, revalidate a value,
+or change its eligibility. Expiration is evaluated read-only when constructing
+the planning projection; it does not automatically revoke or delete knowledge.
+

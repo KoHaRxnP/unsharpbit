@@ -26,7 +26,9 @@ impl ObservationSourceId {
 }
 
 /// Stable caller-defined identity for an observed proposition or field.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ObservationKey(String);
 
 impl ObservationKey {

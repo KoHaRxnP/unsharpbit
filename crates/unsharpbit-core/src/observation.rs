@@ -192,6 +192,45 @@ pub struct ObservationLedger {
 }
 
 impl ObservationLedger {
+    pub(crate) fn validate_persisted(&self) -> Result<(), String> {
+        let mut observed_sequences = BTreeMap::new();
+        for record in &self.records {
+            if record.source.as_str().trim().is_empty()
+                || record.key.as_str().trim().is_empty()
+                || record.value.trim().is_empty()
+            {
+                return Err("observation record contains an empty field".into());
+            }
+            let previous = observed_sequences.entry(record.source.clone()).or_insert(0);
+            if record.source_sequence <= *previous {
+                return Err("observation source sequence is not strictly increasing".into());
+            }
+            *previous = record.source_sequence;
+        }
+        if observed_sequences != self.last_sequence_by_source {
+            return Err("observation source sequence index does not match history".into());
+        }
+
+        let mut evidence_sequences = BTreeMap::new();
+        for evidence in &self.source_evidence {
+            if evidence.source.as_str().trim().is_empty()
+                || evidence.evidence_reference.trim().is_empty()
+            {
+                return Err("source evidence contains an empty field".into());
+            }
+            let previous = evidence_sequences.entry(evidence.source.clone()).or_insert(0);
+            if evidence.source_sequence <= *previous {
+                return Err("source evidence sequence is not strictly increasing".into());
+            }
+            *previous = evidence.source_sequence;
+        }
+        if evidence_sequences != self.last_evidence_sequence_by_source {
+            return Err("source evidence sequence index does not match history".into());
+        }
+        Ok(())
+    }
+}
+
     pub fn new() -> Self {
         Self::default()
     }

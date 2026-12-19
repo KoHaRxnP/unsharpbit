@@ -7,7 +7,7 @@
 
 use std::{error::Error, fmt, path::Path};
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::{
     execution::{
@@ -253,7 +253,9 @@ impl SqliteRevalidationStore {
     where
         F: FnOnce(&mut KnowledgeBase, &mut EvidenceLedger, &mut ObservationLedger) -> Result<R, E>,
     {
-        let transaction = self.connection.transaction()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let persisted = transaction
             .query_row(
                 "SELECT knowledge_json, evidence_json, observation_json
@@ -678,6 +680,131 @@ impl SqliteRevalidationStore {
         )?;
         transaction.commit()?;
         Ok(())
+    }
+
+    /// Complete a running item while atomically committing the epistemic
+    /// snapshot and retry/fairness snapshots. The supplied in-memory state must
+    /// exactly match the currently persisted epistemic snapshot.
+    ///
+    /// The update closure runs on private clones. Caller-owned epistemic state
+    /// is published only after the batch item, batch status, trackers, and
+    /// epistemic snapshot have committed together.
+    pub fn complete_item_with_epistemic_state<R, E, F>(
+        &mut self,
+        batch_id: &str,
+        key: &ObservationKey,
+        outcome: &str,
+        knowledge: &mut KnowledgeBase,
+        evidence: &mut EvidenceLedger,
+        observations: &mut ObservationLedger,
+        retries: &ObservationRevalidationRetryTracker,
+        fairness: &ObservationRevalidationFairnessTracker,
+        update: F,
+    ) -> Result<R, EpistemicTransactionError<E>>
+    where
+        F: FnOnce(&mut KnowledgeBase, &mut EvidenceLedger, &mut ObservationLedger) -> Result<R, E>,
+    {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let persisted = transaction
+            .query_row(
+                "SELECT knowledge_json, evidence_json, observation_json
+                 FROM epistemic_snapshots WHERE snapshot_id = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(RevalidationStoreError::EpistemicSnapshotConflict)?;
+
+        let stored_knowledge: KnowledgeBase = serde_json::from_str(&persisted.0)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let stored_evidence: EvidenceLedger = serde_json::from_str(&persisted.1)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let stored_observations: ObservationLedger = serde_json::from_str(&persisted.2)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        if &stored_knowledge != knowledge
+            || &stored_evidence != evidence
+            || &stored_observations != observations
+        {
+            return Err(RevalidationStoreError::EpistemicSnapshotConflict.into());
+        }
+
+        let mut next_knowledge = knowledge.clone();
+        let mut next_evidence = evidence.clone();
+        let mut next_observations = observations.clone();
+        let result = update(
+            &mut next_knowledge,
+            &mut next_evidence,
+            &mut next_observations,
+        )
+        .map_err(EpistemicTransactionError::Operation)?;
+
+        next_knowledge
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        next_evidence
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        next_observations
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+
+        let knowledge_json = serde_json::to_string(&next_knowledge)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let evidence_json = serde_json::to_string(&next_evidence)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let observation_json = serde_json::to_string(&next_observations)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+
+        let changed = transaction.execute(
+            "UPDATE batch_items SET status = 'completed', outcome = ?3
+             WHERE batch_id = ?1 AND observation_key = ?2 AND status = 'running'",
+            params![batch_id, key.as_str(), outcome],
+        )?;
+        if changed != 1 {
+            return Err(RevalidationStoreError::InvalidTransition.into());
+        }
+        replace_tracker_snapshots(&transaction, retries, fairness)?;
+        let unknown: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM batch_items WHERE batch_id = ?1 AND status = 'outcome_unknown')",
+            [batch_id],
+            |row| row.get(0),
+        )?;
+        let pending: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM batch_items WHERE batch_id = ?1 AND status IN ('pending', 'running'))",
+            [batch_id],
+            |row| row.get(0),
+        )?;
+        let batch_status = if unknown {
+            "needs_reconciliation"
+        } else if pending {
+            "running"
+        } else {
+            "completed"
+        };
+        transaction.execute(
+            "UPDATE batches SET status = ?2 WHERE batch_id = ?1",
+            params![batch_id, batch_status],
+        )?;
+        transaction.execute(
+            "UPDATE epistemic_snapshots
+             SET knowledge_json = ?1, evidence_json = ?2, observation_json = ?3
+             WHERE snapshot_id = 1",
+            params![knowledge_json, evidence_json, observation_json],
+        )?;
+        transaction.commit()?;
+
+        *knowledge = next_knowledge;
+        *evidence = next_evidence;
+        *observations = next_observations;
+        Ok(result)
     }
 
     /// Create a batch and all Pending items in one transaction. Batch IDs are

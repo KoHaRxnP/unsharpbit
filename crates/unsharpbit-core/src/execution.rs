@@ -3896,6 +3896,9 @@ impl ObservationRevalidationFairnessTracker {
         let mut current_keys = BTreeSet::new();
         for candidate in &schedule.selected {
             current_keys.insert(candidate.key.clone());
+            // A selected candidate has received its scheduling opportunity; clear
+            // its accumulated wait so a later deferral starts a new aging period.
+            self.states.remove(&candidate.key);
         }
         for deferred in &schedule.deferred {
             current_keys.insert(deferred.key.clone());

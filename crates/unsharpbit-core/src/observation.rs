@@ -12,10 +12,15 @@ pub struct ObservationSourceId(String);
 impl ObservationSourceId {
     pub fn new(value: impl Into<String>) -> Result<Self, ObservationError> {
         let value = value.into();
-        if value.trim().is_empty() { return Err(ObservationError::EmptyIdentifier); }
+        if value.trim().is_empty() {
+            return Err(ObservationError::EmptyIdentifier);
+        }
         Ok(Self(value))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Stable caller-defined identity for an observed proposition or field.
@@ -90,19 +95,27 @@ pub struct ObservationLedger {
 }
 
 impl ObservationLedger {
-    pub fn new() -> Self { Self::default() }
-    pub fn records(&self) -> &[ObservationRecord] { &self.records }
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn records(&self) -> &[ObservationRecord] {
+        &self.records
+    }
 
     pub fn append(&mut self, record: ObservationRecord) -> Result<(), ObservationError> {
         if record.key.as_str().trim().is_empty() || record.source.as_str().trim().is_empty() {
             return Err(ObservationError::EmptyIdentifier);
         }
-        if self.last_sequence_by_source.get(&record.source)
+        if self
+            .last_sequence_by_source
+            .get(&record.source)
             .is_some_and(|previous| record.source_sequence <= *previous)
         {
             return Err(ObservationError::NonMonotonicSourceSequence);
         }
-        self.last_sequence_by_source.insert(record.source.clone(), record.source_sequence);
+        self.last_sequence_by_source
+            .insert(record.source.clone(), record.source_sequence);
         self.records.push(record);
         Ok(())
     }
@@ -129,25 +142,36 @@ impl ObservationLedger {
             };
         }
 
-        let reports: Vec<_> = latest.into_values().map(|record| {
-            let freshness = if record.observed_at_ms > as_of_ms {
-                ObservationFreshness::FutureDated
-            } else if as_of_ms - record.observed_at_ms > max_age_ms {
-                ObservationFreshness::Stale
-            } else {
-                ObservationFreshness::Fresh
-            };
-            AssessedObservation { record: record.clone(), freshness }
-        }).collect();
+        let reports: Vec<_> = latest
+            .into_values()
+            .map(|record| {
+                let freshness = if record.observed_at_ms > as_of_ms {
+                    ObservationFreshness::FutureDated
+                } else if as_of_ms - record.observed_at_ms > max_age_ms {
+                    ObservationFreshness::Stale
+                } else {
+                    ObservationFreshness::Fresh
+                };
+                AssessedObservation {
+                    record: record.clone(),
+                    freshness,
+                }
+            })
+            .collect();
 
-        let fresh_values: Vec<&str> = reports.iter()
+        let fresh_values: Vec<&str> = reports
+            .iter()
             .filter(|report| report.freshness == ObservationFreshness::Fresh)
             .map(|report| report.record.value.as_str())
             .collect();
 
         let (status, agreed_value) = if fresh_values.is_empty() {
-            let has_stale = reports.iter().any(|r| r.freshness == ObservationFreshness::Stale);
-            let has_future = reports.iter().any(|r| r.freshness == ObservationFreshness::FutureDated);
+            let has_stale = reports
+                .iter()
+                .any(|r| r.freshness == ObservationFreshness::Stale);
+            let has_future = reports
+                .iter()
+                .any(|r| r.freshness == ObservationFreshness::FutureDated);
             let status = match (has_stale, has_future) {
                 (true, false) => ObservationAssessmentStatus::OnlyStaleReports,
                 (false, true) => ObservationAssessmentStatus::OnlyFutureDatedReports,
@@ -155,12 +179,19 @@ impl ObservationLedger {
             };
             (status, None)
         } else if fresh_values.iter().all(|value| *value == fresh_values[0]) {
-            (ObservationAssessmentStatus::Agreed, Some(fresh_values[0].to_owned()))
+            (
+                ObservationAssessmentStatus::Agreed,
+                Some(fresh_values[0].to_owned()),
+            )
         } else {
             (ObservationAssessmentStatus::Conflicting, None)
         };
 
-        ObservationAssessment { status, reports, agreed_value }
+        ObservationAssessment {
+            status,
+            reports,
+            agreed_value,
+        }
     }
 }
 
@@ -181,8 +212,12 @@ mod tests {
     #[test]
     fn ledger_appends_and_preserves_every_report() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 100, "healthy")).unwrap();
-        ledger.append(record("monitor-a", 2, 110, "degraded")).unwrap();
+        ledger
+            .append(record("monitor-a", 1, 100, "healthy"))
+            .unwrap();
+        ledger
+            .append(record("monitor-a", 2, 110, "degraded"))
+            .unwrap();
         assert_eq!(ledger.records().len(), 2);
         assert_eq!(ledger.records()[0].value, "healthy");
         assert_eq!(ledger.records()[1].value, "degraded");
@@ -191,25 +226,37 @@ mod tests {
     #[test]
     fn source_sequence_must_increase_strictly() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 2, 100, "healthy")).unwrap();
-        assert_eq!(ledger.append(record("monitor-a", 2, 110, "degraded")),
-            Err(ObservationError::NonMonotonicSourceSequence));
+        ledger
+            .append(record("monitor-a", 2, 100, "healthy"))
+            .unwrap();
+        assert_eq!(
+            ledger.append(record("monitor-a", 2, 110, "degraded")),
+            Err(ObservationError::NonMonotonicSourceSequence)
+        );
         assert_eq!(ledger.records().len(), 1);
     }
 
     #[test]
     fn sequence_numbers_are_independent_between_sources() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 10, 100, "healthy")).unwrap();
-        ledger.append(record("monitor-b", 1, 100, "healthy")).unwrap();
+        ledger
+            .append(record("monitor-a", 10, 100, "healthy"))
+            .unwrap();
+        ledger
+            .append(record("monitor-b", 1, 100, "healthy"))
+            .unwrap();
         assert_eq!(ledger.records().len(), 2);
     }
 
     #[test]
     fn fresh_agreement_is_reported() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 900, "healthy")).unwrap();
-        ledger.append(record("monitor-b", 1, 950, "healthy")).unwrap();
+        ledger
+            .append(record("monitor-a", 1, 900, "healthy"))
+            .unwrap();
+        ledger
+            .append(record("monitor-b", 1, 950, "healthy"))
+            .unwrap();
         let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 200);
         assert_eq!(assessment.status, ObservationAssessmentStatus::Agreed);
         assert_eq!(assessment.agreed_value.as_deref(), Some("healthy"));
@@ -233,17 +280,24 @@ mod tests {
         let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 100);
         assert_eq!(assessment.status, ObservationAssessmentStatus::Agreed);
         assert_eq!(assessment.agreed_value.as_deref(), Some("healthy"));
-        assert!(assessment.reports.iter().any(|report|
-            report.record.source.as_str() == "monitor-a"
+        assert!(assessment
+            .reports
+            .iter()
+            .any(|report| report.record.source.as_str() == "monitor-a"
                 && report.freshness == ObservationFreshness::Stale));
     }
 
     #[test]
     fn future_dated_reports_are_not_fresh() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 1_100, "healthy")).unwrap();
+        ledger
+            .append(record("monitor-a", 1, 1_100, "healthy"))
+            .unwrap();
         let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 200);
-        assert_eq!(assessment.status, ObservationAssessmentStatus::OnlyFutureDatedReports);
+        assert_eq!(
+            assessment.status,
+            ObservationAssessmentStatus::OnlyFutureDatedReports
+        );
         assert_eq!(assessment.agreed_value, None);
     }
 

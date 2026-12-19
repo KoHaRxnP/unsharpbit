@@ -292,10 +292,17 @@ impl SqliteRevalidationStore {
             return Err(RevalidationStoreError::InvalidData("empty batch id".into()));
         }
         let transaction = self.connection.transaction()?;
+        let initial_status = if items.is_empty() { "completed" } else { "running" };
         let inserted = transaction.execute(
             "INSERT OR IGNORE INTO batches (batch_id, as_of_ms, budget, created_at_ms, status)
-             VALUES (?1, ?2, ?3, ?4, 'running')",
-            params![batch_id, to_i64(as_of_ms)?, to_i64(budget)?, to_i64(created_at_ms)?],
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                batch_id,
+                to_i64(as_of_ms)?,
+                to_i64(budget)?,
+                to_i64(created_at_ms)?,
+                initial_status
+            ],
         )?;
         if inserted == 0 {
             return Err(RevalidationStoreError::DuplicateBatch);
@@ -374,10 +381,17 @@ impl SqliteRevalidationStore {
             return Err(RevalidationStoreError::InvalidData("empty batch id".into()));
         }
         let transaction = self.connection.transaction()?;
+        let initial_status = if items.is_empty() { "completed" } else { "running" };
         let inserted = transaction.execute(
             "INSERT OR IGNORE INTO batches (batch_id, as_of_ms, budget, created_at_ms, status)
-             VALUES (?1, ?2, ?3, ?4, 'running')",
-            params![batch_id, to_i64(as_of_ms)?, to_i64(budget)?, to_i64(created_at_ms)?],
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                batch_id,
+                to_i64(as_of_ms)?,
+                to_i64(budget)?,
+                to_i64(created_at_ms)?,
+                initial_status
+            ],
         )?;
         if inserted == 0 {
             return Err(RevalidationStoreError::DuplicateBatch);
@@ -624,8 +638,6 @@ mod tests {
     #[test]
     fn tracker_snapshots_round_trip_through_sqlite() {
         let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
-        let mut retries = ObservationRevalidationRetryTracker::default();
-        let mut fairness = ObservationRevalidationFairnessTracker::default();
         let retry_key = key("database.status");
         let fairness_key = key("queue.status");
 
@@ -635,11 +647,11 @@ mod tests {
             retry_after_ms: Some(140),
             reason: ObservationRevalidationRetryReason::AdapterFailure,
         };
-        retries = ObservationRevalidationRetryTracker::from_snapshot(vec![
+        let retries = ObservationRevalidationRetryTracker::from_snapshot(vec![
             (retry_key.clone(), retry),
         ])
         .unwrap();
-        fairness = ObservationRevalidationFairnessTracker::from_snapshot(vec![(
+        let fairness = ObservationRevalidationFairnessTracker::from_snapshot(vec![(
             fairness_key.clone(),
             ObservationRevalidationDeferralState {
                 first_deferred_at_ms: 10,

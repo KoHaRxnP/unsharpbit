@@ -321,7 +321,8 @@ impl KnowledgeBase {
         };
 
         self.records.insert(statement, record);
-        self.current_observation_values.insert(key.clone(), value.clone());
+        self.current_observation_values
+            .insert(key.clone(), value.clone());
         self.revision = knowledge_revision;
         evidence_ledger.entries.push(entry);
         evidence_ledger.revision = evidence_revision;
@@ -395,15 +396,17 @@ impl KnowledgeBase {
         // The previous record remains inspectable, but only the new value is
         // present in the planning projection.
         evidence_ledger.revision = correction_evidence_revision;
-        evidence_ledger.observation_corrections.push(ObservationCorrectionRecord {
-            key: key.clone(),
-            previous_value,
-            corrected_value,
-            previous_knowledge_revision: previous_record.revision,
-            new_knowledge_revision,
-            promotion_evidence_revision,
-            correction_evidence_revision,
-        });
+        evidence_ledger
+            .observation_corrections
+            .push(ObservationCorrectionRecord {
+                key: key.clone(),
+                previous_value,
+                corrected_value,
+                previous_knowledge_revision: previous_record.revision,
+                new_knowledge_revision,
+                promotion_evidence_revision,
+                correction_evidence_revision,
+            });
         Ok(new_knowledge_revision)
     }
 
@@ -676,10 +679,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(revision, 2);
-        assert_eq!(
-            knowledge.current_observation_value(&key),
-            Some("degraded")
-        );
+        assert_eq!(knowledge.current_observation_value(&key), Some("degraded"));
         assert!(!knowledge.is_observed("service.status=healthy"));
         assert!(knowledge.is_observed("service.status=degraded"));
         assert_eq!(

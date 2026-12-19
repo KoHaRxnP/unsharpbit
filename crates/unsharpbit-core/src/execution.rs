@@ -3910,7 +3910,7 @@ impl ObservationRevalidationFairnessTracker {
             self.states
                 .entry(deferred.key.clone())
                 .and_modify(|state| {
-                    state.last_deferred_at_ms = now_ms;
+                    state.last_deferred_at_ms = state.last_deferred_at_ms.max(now_ms);
                     state.consecutive_budget_deferrals =
                         state.consecutive_budget_deferrals.saturating_add(1);
                 })

@@ -992,3 +992,32 @@ candidate's estimated cost exceeds the entire available budget, it remains
 deferred. The scheduler reports estimated rather than measured cost, and
 fairness history is in-memory operational metadata. It does not establish
 causality, source reliability, or observation truth.
+
+
+## Observation revalidation controller
+
+`ObservationRevalidationController` coordinates one bounded cycle without
+merging the underlying responsibilities. The caller owns the
+`ObservationRevalidationRetryTracker` and
+`ObservationRevalidationFairnessTracker`; the controller holds only the
+retry and fairness policies. This keeps operational state inspectable and
+allows an application to persist snapshots using its own storage adapter.
+
+`run_cycle` first creates a schedule that applies retry eligibility before
+fairness ordering and budget selection. Candidates still inside backoff are
+reported as `RetryBackoff` and are not counted as budget starvation.
+Candidates that exceed the budget update fairness history. The selected
+candidates are then passed to the existing batch executor, which reassesses
+each observation before invoking its adapter.
+
+After execution, the controller records each result in the retry tracker:
+successful outcomes clear retry state, operational failures receive bounded
+backoff, and explicit-correction outcomes block automatic retry. Retry audit
+events are appended separately from per-item batch audit events. If retry
+audit append fails, the operational retry state remains updated and the
+controller report returns the audit failure separately.
+
+The controller is a single-cycle orchestration primitive, not a background
+service. It does not own a clock, persist state, discover adapters, estimate
+costs, or schedule future invocations. The caller supplies timestamps,
+budgets, cost estimates, adapters, and storage for tracker snapshots.

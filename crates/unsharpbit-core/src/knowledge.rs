@@ -322,9 +322,13 @@ impl KnowledgeBase {
         if previous == policy {
             return Err(KnowledgeError::ObservationFreshnessPolicyUnchanged);
         }
-        let knowledge_revision = self.revision.checked_add(1)
+        let knowledge_revision = self
+            .revision
+            .checked_add(1)
             .ok_or(KnowledgeError::RevisionOverflow)?;
-        let evidence_revision = evidence_ledger.revision.checked_add(1)
+        let evidence_revision = evidence_ledger
+            .revision
+            .checked_add(1)
             .ok_or(KnowledgeError::RevisionOverflow)?;
         let statement = format!("observation-freshness-policy:{}", key.as_str());
         let record = EvidenceRecord {
@@ -335,18 +339,35 @@ impl KnowledgeBase {
         };
         self.records.insert(statement, record.clone());
         match policy {
-            Some(value) => { self.observation_freshness_policies.insert(key.clone(), value); }
-            None => { self.observation_freshness_policies.remove(key); }
+            Some(value) => {
+                self.observation_freshness_policies
+                    .insert(key.clone(), value);
+            }
+            None => {
+                self.observation_freshness_policies.remove(key);
+            }
         }
         self.revision = knowledge_revision;
         evidence_ledger.entries.push(EvidenceEntry {
-            record: EvidenceRecord { revision: evidence_revision, ..record },
-            context: EvidenceContext { execution_id: None, resource: Some(key.as_str().to_owned()) },
+            record: EvidenceRecord {
+                revision: evidence_revision,
+                ..record
+            },
+            context: EvidenceContext {
+                execution_id: None,
+                resource: Some(key.as_str().to_owned()),
+            },
         });
         evidence_ledger.revision = evidence_revision;
-        evidence_ledger.observation_freshness_policies.push(ObservationFreshnessPolicyRecord {
-            key: key.clone(), previous, current: policy, knowledge_revision, evidence_revision,
-        });
+        evidence_ledger
+            .observation_freshness_policies
+            .push(ObservationFreshnessPolicyRecord {
+                key: key.clone(),
+                previous,
+                current: policy,
+                knowledge_revision,
+                evidence_revision,
+            });
         Ok(knowledge_revision)
     }
 
@@ -367,7 +388,10 @@ impl KnowledgeBase {
         key: &crate::observation::ObservationKey,
         policy: Option<ObservationCoveragePolicy>,
     ) -> Result<u64, KnowledgeError> {
-        if policy.as_ref().is_some_and(|value| value.required_sources.is_empty()) {
+        if policy
+            .as_ref()
+            .is_some_and(|value| value.required_sources.is_empty())
+        {
             return Err(KnowledgeError::InvalidObservationCoveragePolicy);
         }
         let previous = self.observation_coverage_policy(key).cloned();
@@ -387,8 +411,13 @@ impl KnowledgeBase {
         };
         self.records.insert(statement, record.clone());
         match &policy {
-            Some(value) => { self.observation_coverage_policies.insert(key.clone(), value.clone()); }
-            None => { self.observation_coverage_policies.remove(key); }
+            Some(value) => {
+                self.observation_coverage_policies
+                    .insert(key.clone(), value.clone());
+            }
+            None => {
+                self.observation_coverage_policies.remove(key);
+            }
         }
         self.revision = knowledge_revision;
         evidence_ledger.entries.push(EvidenceEntry {
@@ -396,9 +425,15 @@ impl KnowledgeBase {
             context: EvidenceContext { execution_id: None, resource: Some(key.as_str().to_owned()) },
         });
         evidence_ledger.revision = evidence_revision;
-        evidence_ledger.observation_coverage_policies.push(ObservationCoveragePolicyRecord {
-            key: key.clone(), previous, current: policy, knowledge_revision, evidence_revision,
-        });
+        evidence_ledger
+            .observation_coverage_policies
+            .push(ObservationCoveragePolicyRecord {
+                key: key.clone(),
+                previous,
+                current: policy,
+                knowledge_revision,
+                evidence_revision,
+            });
         Ok(knowledge_revision)
     }
 
@@ -419,8 +454,8 @@ impl KnowledgeBase {
         let freshness = policy.and_then(|policy| {
             self.current_observation_freshness_at(key, as_of_ms, policy.max_age_ms)
         });
-        let fresh_enough = policy.is_none()
-            || freshness == Some(crate::observation::ObservationFreshness::Fresh);
+        let fresh_enough =
+            policy.is_none() || freshness == Some(crate::observation::ObservationFreshness::Fresh);
         let (sources_trusted, coverage) =
             self.assess_observation_sources_and_coverage(key, &value);
         let coverage_complete = coverage.complete != Some(false);
@@ -448,9 +483,7 @@ impl KnowledgeBase {
         max_age_ms: u64,
     ) -> Option<crate::observation::ObservationFreshness> {
         let value = self.current_observation_value(key)?;
-        let promotion = self
-            .records
-            .get(&format!("{}={}", key.as_str(), value))?;
+        let promotion = self.records.get(&format!("{}={}", key.as_str(), value))?;
         if !Self::is_managed_observation_record(promotion) {
             return None;
         }
@@ -483,9 +516,7 @@ impl KnowledgeBase {
         key: &crate::observation::ObservationKey,
         value: &str,
     ) -> Option<Vec<&ObservationReportProvenance>> {
-        let promotion = self
-            .records
-            .get(&format!("{}={}", key.as_str(), value))?;
+        let promotion = self.records.get(&format!("{}={}", key.as_str(), value))?;
         if !Self::is_managed_observation_record(promotion) {
             return None;
         }
@@ -536,7 +567,7 @@ impl KnowledgeBase {
             return false;
         };
         let (trusted, coverage) = self.assess_observation_sources_and_coverage(key, value);
-        trusted && coverage.complete
+        trusted && coverage.complete != Some(false)
     }
 
     /// Current explicitly promoted value for an observation key.
@@ -735,11 +766,7 @@ impl KnowledgeBase {
         // source coverage, and revision capacity without mutating live stores.
         let mut probe_knowledge = self.clone();
         let mut probe_ledger = evidence_ledger.clone();
-        probe_knowledge.promote_observation_resolution_inner(
-            &mut probe_ledger,
-            key,
-            resolution,
-        )?;
+        probe_knowledge.promote_observation_resolution_inner(&mut probe_ledger, key, resolution)?;
         let promotion = probe_ledger
             .observation_promotions
             .last()
@@ -998,11 +1025,7 @@ impl KnowledgeBase {
     /// Return a planning projection that excludes promoted observations whose
     /// latest supporting reports are stale or future-dated at the supplied time.
     /// This is read-only: it does not revoke, delete, or mutate knowledge.
-    pub fn planning_view_at(
-        &self,
-        as_of_ms: u64,
-        max_age_ms: u64,
-    ) -> PlanningKnowledgeView<'_> {
+    pub fn planning_view_at(&self, as_of_ms: u64, max_age_ms: u64) -> PlanningKnowledgeView<'_> {
         PlanningKnowledgeView {
             knowledge: self,
             freshness: Some((as_of_ms, max_age_ms)),
@@ -1056,7 +1079,8 @@ impl<'a> PlanningKnowledgeView<'a> {
                         let active = self.knowledge.observation_eligibility.get(key)
                             == Some(&ObservationEligibility::Active);
                         let fresh = self.freshness.map_or(true, |(as_of_ms, max_age_ms)| {
-                            self.knowledge.current_observation_freshness_at(key, as_of_ms, max_age_ms)
+                            self.knowledge
+                                .current_observation_freshness_at(key, as_of_ms, max_age_ms)
                                 == Some(crate::observation::ObservationFreshness::Fresh)
                         });
                         active && fresh && self.knowledge.observation_sources_suitable(key)
@@ -1409,7 +1433,9 @@ mod tests {
     #[test]
     fn time_bounded_projection_keeps_ordinary_observations_unchanged() {
         let mut knowledge = KnowledgeBase::new();
-        knowledge.observe("manual inspection complete", "operator").unwrap();
+        knowledge
+            .observe("manual inspection complete", "operator")
+            .unwrap();
 
         assert!(knowledge
             .planning_view_at(10_000, 0)
@@ -1426,14 +1452,26 @@ mod tests {
         }
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
-        knowledge.promote_observation_resolution(&mut ledger, &key_a, &resolution_a).unwrap();
-        knowledge.promote_observation_resolution(&mut ledger, &key_b, &resolution_b).unwrap();
-        knowledge.set_observation_freshness_policy(
-            &mut ledger, &key_a, Some(ObservationFreshnessPolicy { max_age_ms: 10 }),
-        ).unwrap();
-        knowledge.set_observation_freshness_policy(
-            &mut ledger, &key_b, Some(ObservationFreshnessPolicy { max_age_ms: 500 }),
-        ).unwrap();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key_a, &resolution_a)
+            .unwrap();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key_b, &resolution_b)
+            .unwrap();
+        knowledge
+            .set_observation_freshness_policy(
+                &mut ledger,
+                &key_a,
+                Some(ObservationFreshnessPolicy { max_age_ms: 10 }),
+            )
+            .unwrap();
+        knowledge
+            .set_observation_freshness_policy(
+                &mut ledger,
+                &key_b,
+                Some(ObservationFreshnessPolicy { max_age_ms: 500 }),
+            )
+            .unwrap();
 
         let view = knowledge.planning_view_with_policies_at(1_100);
         assert!(!view.contains_observation("service.status=healthy"));
@@ -1446,7 +1484,10 @@ mod tests {
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
         let policy = ObservationFreshnessPolicy { max_age_ms: 250 };
-        assert_eq!(knowledge.set_observation_freshness_policy(&mut ledger, &key, Some(policy)), Ok(1));
+        assert_eq!(
+            knowledge.set_observation_freshness_policy(&mut ledger, &key, Some(policy)),
+            Ok(1)
+        );
         assert_eq!(
             knowledge.set_observation_freshness_policy(&mut ledger, &key, Some(policy)),
             Err(KnowledgeError::ObservationFreshnessPolicyUnchanged)
@@ -1456,7 +1497,10 @@ mod tests {
         assert_eq!(ledger.observation_freshness_policies().len(), 1);
         assert_eq!(knowledge.observation_freshness_policy(&key), Some(policy));
 
-        assert_eq!(knowledge.set_observation_freshness_policy(&mut ledger, &key, None), Ok(2));
+        assert_eq!(
+            knowledge.set_observation_freshness_policy(&mut ledger, &key, None),
+            Ok(2)
+        );
         assert_eq!(knowledge.observation_freshness_policy(&key), None);
         assert_eq!(ledger.observation_freshness_policies().len(), 2);
     }
@@ -1466,17 +1510,33 @@ mod tests {
         let (key, resolution) = accepted_resolution_fixture();
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
-        knowledge.promote_observation_resolution(&mut ledger, &key, &resolution).unwrap();
-        knowledge.set_observation_freshness_policy(
-            &mut ledger, &key, Some(ObservationFreshnessPolicy { max_age_ms: 25 }),
-        ).unwrap();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
+        knowledge
+            .set_observation_freshness_policy(
+                &mut ledger,
+                &key,
+                Some(ObservationFreshnessPolicy { max_age_ms: 25 }),
+            )
+            .unwrap();
 
-        let fresh = knowledge.assess_observation_for_planning(&key, 1_025).unwrap();
-        assert_eq!(fresh.freshness, Some(crate::observation::ObservationFreshness::Fresh));
+        let fresh = knowledge
+            .assess_observation_for_planning(&key, 1_025)
+            .unwrap();
+        assert_eq!(
+            fresh.freshness,
+            Some(crate::observation::ObservationFreshness::Fresh)
+        );
         assert!(fresh.eligible_for_planning);
 
-        let stale = knowledge.assess_observation_for_planning(&key, 1_026).unwrap();
-        assert_eq!(stale.freshness, Some(crate::observation::ObservationFreshness::Stale));
+        let stale = knowledge
+            .assess_observation_for_planning(&key, 1_026)
+            .unwrap();
+        assert_eq!(
+            stale.freshness,
+            Some(crate::observation::ObservationFreshness::Stale)
+        );
         assert!(!stale.eligible_for_planning);
 
         knowledge.mark_observation_needs_revalidation(&mut ledger, &key).unwrap();
@@ -1490,22 +1550,42 @@ mod tests {
         let (key, resolution) = accepted_resolution_fixture();
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
-        knowledge.promote_observation_resolution(&mut ledger, &key, &resolution).unwrap();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
         let required_sources = [
             crate::observation::ObservationSourceId::new("monitor-a").unwrap(),
             crate::observation::ObservationSourceId::new("monitor-b").unwrap(),
-        ].into_iter().collect();
-        knowledge.set_observation_coverage_policy(
-            &mut ledger, &key, Some(ObservationCoveragePolicy { required_sources }),
-        ).unwrap();
+        ]
+        .into_iter()
+        .collect();
+        knowledge
+            .set_observation_coverage_policy(
+                &mut ledger,
+                &key,
+                Some(ObservationCoveragePolicy { required_sources }),
+            )
+            .unwrap();
 
-        let assessment = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
+        let assessment = knowledge
+            .assess_observation_for_planning(&key, 1_000)
+            .unwrap();
         assert!(assessment.sources_trusted);
         assert_eq!(assessment.coverage.complete, Some(false));
         assert_eq!(assessment.coverage.present_sources.len(), 1);
-        assert_eq!(assessment.coverage.missing_sources.iter().next().unwrap().as_str(), "monitor-b");
+        assert_eq!(
+            assessment
+                .coverage
+                .missing_sources
+                .iter()
+                .next()
+                .unwrap()
+                .as_str(),
+            "monitor-b"
+        );
         assert!(!assessment.eligible_for_planning);
-        assert!(!knowledge.planning_view_with_policies_at(1_000)
+        assert!(!knowledge
+            .planning_view_with_policies_at(1_000)
             .contains_observation("service.status=healthy"));
     }
 
@@ -1513,26 +1593,37 @@ mod tests {
     fn source_coverage_becomes_complete_only_when_all_required_sources_are_present() {
         let (key, mut resolution) = accepted_resolution_fixture();
         let mut second = resolution.reports[0].clone();
-        second.report.record.source = crate::observation::ObservationSourceId::new("monitor-b").unwrap();
+        second.report.record.source =
+            crate::observation::ObservationSourceId::new("monitor-b").unwrap();
         second.trust.source = second.report.record.source.clone();
         second.report.record.source_sequence = 4;
         resolution.reports.push(second);
-        resolution.trusted_fresh_sources.push(
-            crate::observation::ObservationSourceId::new("monitor-b").unwrap(),
-        );
+        resolution
+            .trusted_fresh_sources
+            .push(crate::observation::ObservationSourceId::new("monitor-b").unwrap());
 
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
-        knowledge.promote_observation_resolution(&mut ledger, &key, &resolution).unwrap();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
         let required_sources = [
             crate::observation::ObservationSourceId::new("monitor-a").unwrap(),
             crate::observation::ObservationSourceId::new("monitor-b").unwrap(),
-        ].into_iter().collect();
-        knowledge.set_observation_coverage_policy(
-            &mut ledger, &key, Some(ObservationCoveragePolicy { required_sources }),
-        ).unwrap();
+        ]
+        .into_iter()
+        .collect();
+        knowledge
+            .set_observation_coverage_policy(
+                &mut ledger,
+                &key,
+                Some(ObservationCoveragePolicy { required_sources }),
+            )
+            .unwrap();
 
-        let assessment = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
+        let assessment = knowledge
+            .assess_observation_for_planning(&key, 1_000)
+            .unwrap();
         assert!(assessment.sources_trusted);
         assert_eq!(assessment.coverage.complete, Some(true));
         assert!(assessment.coverage.missing_sources.is_empty());
@@ -1544,16 +1635,22 @@ mod tests {
         let key = crate::observation::ObservationKey::new("service.status").unwrap();
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
-        let empty = ObservationCoveragePolicy { required_sources: BTreeSet::new() };
+        let empty = ObservationCoveragePolicy {
+            required_sources: BTreeSet::new(),
+        };
         assert_eq!(
             knowledge.set_observation_coverage_policy(&mut ledger, &key, Some(empty)),
             Err(KnowledgeError::InvalidObservationCoveragePolicy)
         );
         let policy = ObservationCoveragePolicy {
             required_sources: [crate::observation::ObservationSourceId::new("monitor-a").unwrap()]
-                .into_iter().collect(),
+                .into_iter()
+                .collect(),
         };
-        assert_eq!(knowledge.set_observation_coverage_policy(&mut ledger, &key, Some(policy.clone())), Ok(1));
+        assert_eq!(
+            knowledge.set_observation_coverage_policy(&mut ledger, &key, Some(policy.clone())),
+            Ok(1)
+        );
         assert_eq!(
             knowledge.set_observation_coverage_policy(&mut ledger, &key, Some(policy)),
             Err(KnowledgeError::ObservationCoveragePolicyUnchanged)
@@ -1568,8 +1665,11 @@ mod tests {
         let (key, resolution) = accepted_resolution_fixture();
         let mut knowledge = KnowledgeBase::new();
         let mut ledger = EvidenceLedger::new();
-        knowledge.promote_observation_resolution(&mut ledger, &key, &resolution).unwrap();
-        assert!(knowledge.planning_view_with_policies_at(10_000)
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
+        assert!(knowledge
+            .planning_view_with_policies_at(10_000)
             .contains_observation("service.status=healthy"));
     }
 

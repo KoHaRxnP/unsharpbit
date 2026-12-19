@@ -38,7 +38,9 @@ impl fmt::Display for RevalidationStoreError {
             Self::InvalidData(message) => write!(f, "invalid persisted data: {message}"),
             Self::DuplicateBatch => write!(f, "batch identifier already exists"),
             Self::InvalidTransition => write!(f, "invalid batch-item state transition"),
-            Self::EpistemicSnapshotConflict => write!(f, "epistemic snapshot changed since it was loaded"),
+            Self::EpistemicSnapshotConflict => {
+                write!(f, "epistemic snapshot changed since it was loaded")
+            }
             Self::IntegerOutOfRange => write!(f, "value cannot be represented by SQLite INTEGER"),
         }
     }
@@ -200,7 +202,7 @@ impl SqliteRevalidationStore {
                     observation_json TEXT NOT NULL
                  );
                  PRAGMA user_version = 2;
-                 COMMIT;"
+                 COMMIT;",
             )?;
         }
         Ok(Self { connection })
@@ -258,11 +260,7 @@ impl SqliteRevalidationStore {
         update: F,
     ) -> Result<R, EpistemicTransactionError<E>>
     where
-        F: FnOnce(
-            &mut KnowledgeBase,
-            &mut EvidenceLedger,
-            &mut ObservationLedger,
-        ) -> Result<R, E>,
+        F: FnOnce(&mut KnowledgeBase, &mut EvidenceLedger, &mut ObservationLedger) -> Result<R, E>,
     {
         let transaction = self.connection.transaction()?;
         let persisted = transaction
@@ -968,7 +966,9 @@ mod tests {
                 &mut evidence,
                 &mut observations,
                 |knowledge, evidence, observations| -> Result<(), ()> {
-                    knowledge.observe("service.status=ready", "test").map_err(|_| ())?;
+                    knowledge
+                        .observe("service.status=ready", "test")
+                        .map_err(|_| ())?;
                     evidence
                         .append(
                             "service.status=ready",
@@ -1011,7 +1011,9 @@ mod tests {
             &mut evidence,
             &mut observations,
             |knowledge, _, _| -> Result<(), ()> {
-                knowledge.observe("service.status=ready", "test").map_err(|_| ())?;
+                knowledge
+                    .observe("service.status=ready", "test")
+                    .map_err(|_| ())?;
                 Err(())
             },
         );
@@ -1039,7 +1041,9 @@ mod tests {
                 &mut evidence,
                 &mut observations,
                 |knowledge, _, _| -> Result<(), ()> {
-                    knowledge.observe("service.status=ready", "first").map_err(|_| ())
+                    knowledge
+                        .observe("service.status=ready", "first")
+                        .map_err(|_| ())
                 },
             )
             .unwrap();
@@ -1052,7 +1056,9 @@ mod tests {
             &mut stale_evidence,
             &mut stale_observations,
             |knowledge, _, _| -> Result<(), ()> {
-                knowledge.observe("service.status=offline", "stale").map_err(|_| ())
+                knowledge
+                    .observe("service.status=offline", "stale")
+                    .map_err(|_| ())
             },
         );
 
@@ -1063,10 +1069,7 @@ mod tests {
             ))
         ));
         assert_eq!(stale_knowledge, KnowledgeBase::default());
-        assert_eq!(
-            store.load_epistemic_state().unwrap().unwrap().0,
-            knowledge
-        );
+        assert_eq!(store.load_epistemic_state().unwrap().unwrap().0, knowledge);
     }
 
     #[test]

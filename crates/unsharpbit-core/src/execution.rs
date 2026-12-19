@@ -5959,12 +5959,12 @@ mod observation_revalidation_adapter_tests {
             .unwrap();
 
         assert!(matches!(
-            report.batch.items[0].result,
+            &report.batch.items[0].result,
             Ok(ObservationRevalidationOutcome::Revalidated { .. })
         ));
         assert_eq!(
             knowledge.observation_eligibility(&key),
-            Some(ObservationEligibility::Active)
+            Some(crate::knowledge::ObservationEligibility::Active)
         );
         let (persisted_knowledge, persisted_ledger, persisted_observations) =
             store.load_epistemic_state().unwrap().unwrap();

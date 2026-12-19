@@ -3809,6 +3809,67 @@ pub struct ObservationRevalidationSchedule {
     pub estimated_cost: u64,
 }
 
+/// Policy for detecting and promoting candidates repeatedly deferred by budget.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationFairnessPolicy {
+    /// Number of milliseconds a budget-deferred candidate may wait before aging promotion.
+    pub promotion_after_ms: u64,
+}
+
+/// History of budget-related deferrals for one observation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationDeferralState {
+    pub first_deferred_at_ms: u64,
+    pub last_deferred_at_ms: u64,
+    pub consecutive_budget_deferrals: u32,
+}
+
+/// In-memory fairness history. It is operational scheduling metadata, not evidence.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ObservationRevalidationFairnessTracker {
+    states: BTreeMap<crate::observation::ObservationKey, ObservationRevalidationDeferralState>,
+}
+
+impl ObservationRevalidationFairnessTracker {
+    pub fn state(
+        &self,
+        key: &crate::observation::ObservationKey,
+    ) -> Option<&ObservationRevalidationDeferralState> {
+        self.states.get(key)
+    }
+
+    pub fn snapshot(
+        &self,
+    ) -> Vec<(crate::observation::ObservationKey, ObservationRevalidationDeferralState)> {
+        self.states.iter().map(|(key, state)| (key.clone(), state.clone())).collect()
+    }
+
+    /// Update history after a schedule. Selected candidates reset their waiting history;
+    /// only budget deferrals count toward starvation prevention.
+    pub fn observe_schedule(&mut self, schedule: &ObservationRevalidationSchedule, now_ms: u64) {
+        for candidate in &schedule.selected {
+            self.states.remove(&candidate.key);
+        }
+        for deferred in &schedule.deferred {
+            if deferred.deferral != ObservationRevalidationDeferral::BudgetExceeded {
+                continue;
+            }
+            self.states
+                .entry(deferred.key.clone())
+                .and_modify(|state| {
+                    state.last_deferred_at_ms = now_ms;
+                    state.consecutive_budget_deferrals =
+                        state.consecutive_budget_deferrals.saturating_add(1);
+                })
+                .or_insert(ObservationRevalidationDeferralState {
+                    first_deferred_at_ms: now_ms,
+                    last_deferred_at_ms: now_ms,
+                    consecutive_budget_deferrals: 1,
+                });
+        }
+    }
+}
+
 /// Build a deterministic review schedule from all current managed observations.
 ///
 /// Costs are supplied by the caller because the core has no reliable knowledge
@@ -3937,6 +3998,81 @@ pub fn schedule_observation_revalidations(
         budget,
         estimated_cost: estimated_total,
     }
+}
+
+/// Schedule with aging-based starvation prevention.
+///
+/// The normal urgency order remains primary until a candidate has waited at least
+/// `promotion_after_ms`; aged candidates are then considered before non-aged
+/// candidates, oldest first. Budget is still a hard limit and costs are never guessed.
+pub fn schedule_observation_revalidations_with_fairness(
+    knowledge: &KnowledgeBase,
+    fairness: &mut ObservationRevalidationFairnessTracker,
+    as_of_ms: u64,
+    estimated_costs: &BTreeMap<crate::observation::ObservationKey, u64>,
+    budget: u64,
+    policy: ObservationRevalidationFairnessPolicy,
+) -> ObservationRevalidationSchedule {
+    let mut full = schedule_observation_revalidations(knowledge, as_of_ms, estimated_costs, u64::MAX);
+    let mut candidates = std::mem::take(&mut full.selected);
+
+    fn priority(reasons: &[ObservationRevalidationReason]) -> u8 {
+        reasons.iter().map(|reason| match reason {
+            ObservationRevalidationReason::Revoked => 0,
+            ObservationRevalidationReason::NeedsRevalidation => 1,
+            ObservationRevalidationReason::StaleEvidence
+            | ObservationRevalidationReason::FutureDatedEvidence
+            | ObservationRevalidationReason::MissingFreshnessEvidence => 2,
+            ObservationRevalidationReason::UntrustedSource => 3,
+            ObservationRevalidationReason::MissingRequiredSources => 4,
+        }).min().unwrap_or(u8::MAX)
+    }
+
+    candidates.sort_by(|left, right| {
+        let left_state = fairness.state(&left.key);
+        let right_state = fairness.state(&right.key);
+        let left_age = left_state
+            .map(|state| as_of_ms.saturating_sub(state.first_deferred_at_ms))
+            .unwrap_or(0);
+        let right_age = right_state
+            .map(|state| as_of_ms.saturating_sub(state.first_deferred_at_ms))
+            .unwrap_or(0);
+        let left_aged = left_state.is_some() && left_age >= policy.promotion_after_ms;
+        let right_aged = right_state.is_some() && right_age >= policy.promotion_after_ms;
+        right_aged.cmp(&left_aged)
+            .then_with(|| if left_aged && right_aged {
+                right_age.cmp(&left_age)
+            } else {
+                std::cmp::Ordering::Equal
+            })
+            .then_with(|| priority(&left.reasons).cmp(&priority(&right.reasons)))
+            .then_with(|| left.key.cmp(&right.key))
+    });
+
+    let mut selected = Vec::new();
+    let mut deferred = full.deferred;
+    let mut total = 0u64;
+    for candidate in candidates {
+        let next = total.checked_add(candidate.estimated_cost);
+        if next.is_some_and(|cost| cost <= budget) {
+            total = next.unwrap_or(total);
+            selected.push(candidate);
+        } else {
+            deferred.push(DeferredObservationRevalidation {
+                key: candidate.key,
+                reasons: candidate.reasons,
+                deferral: ObservationRevalidationDeferral::BudgetExceeded,
+            });
+        }
+    }
+    let schedule = ObservationRevalidationSchedule {
+        selected,
+        deferred,
+        budget,
+        estimated_cost: total,
+    };
+    fairness.observe_schedule(&schedule, as_of_ms);
+    schedule
 }
 
 /// Build a budgeted schedule while excluding observations whose retry is not due.

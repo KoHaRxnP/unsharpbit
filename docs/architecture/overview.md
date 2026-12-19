@@ -1122,3 +1122,6 @@ A stale process receives `EpistemicSnapshotConflict` instead of overwriting a ne
 The closure must contain only deterministic, local state mutations. Do not perform network requests, filesystem side effects, adapter calls, or other external actions inside it: SQLite can roll back its own transaction, but cannot roll back external effects. `save_epistemic_state` remains available for explicit snapshot replacement, but it does not provide stale-writer protection; use the transactional API for concurrent or long-lived processes.
 
 This boundary atomically groups the three epistemic ledgers. It does not yet combine them with revalidation batch rows, retry/fairness state, or external adapter effects. Those require a higher-level transaction protocol and reconciliation rules.
+
+
+The SQLite store also exposes durable wrappers for observation promotion, explicit correction, and same-value revalidation. These delegate to the existing KnowledgeBase validation rules inside `transact_epistemic_state`, so the knowledge index and append-only evidence history commit together. They do not silently promote a changed value during revalidation, and the raw ObservationLedger remains unchanged by these operations.

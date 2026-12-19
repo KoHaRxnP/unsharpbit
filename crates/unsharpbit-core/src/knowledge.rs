@@ -745,6 +745,29 @@ mod tests {
     }
 
     #[test]
+    fn overwriting_promoted_statement_invalidates_current_observation_projection() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
+
+        knowledge
+            .predict("service.status=healthy", "model")
+            .unwrap();
+
+        assert_eq!(knowledge.current_observation_value(&key), None);
+        assert!(!knowledge
+            .planning_view()
+            .contains_observation("service.status=healthy"));
+        assert_eq!(
+            knowledge.correct_observation_resolution(&mut ledger, &key, &resolution),
+            Err(KnowledgeError::NoCurrentObservation)
+        );
+    }
+
+    #[test]
     fn invalid_knowledge_records_are_atomic() {
         let mut k = KnowledgeBase::new();
         assert_eq!(k.observe(" ", "probe"), Err(KnowledgeError::EmptyStatement));

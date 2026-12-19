@@ -79,6 +79,32 @@ the append-only evidence ledger remains the separate historical record.
 This does not yet make validated learned transition models planner-authoritative.
 Such models remain advisory/predictive until a separate typed contract defines
 their validation criteria, applicability, and permitted influence on search.
+
+## Observation suitability and declared source coverage
+
+A managed observation's planning assessment keeps separate dimensions visible:
+eligibility state, freshness (when a per-key freshness policy exists), explicit
+source trust, and source coverage. Trust is derived only from the existing
+external verification evidence; report agreement, report count, and freshness
+do not create trust.
+
+A per-key `ObservationCoveragePolicy` is an explicit caller declaration of
+which source identities are required for that observation. The assessment
+compares that set with the source identities retained in the current accepted
+provenance and lists missing sources. Coverage is complete only when every
+declared source is present. The system does not infer an expected source set
+from whichever sources happened to report.
+
+Without a coverage policy, the assessment reports the observed source set but
+does not claim that it is complete and does not impose a coverage restriction.
+An empty required-source set is rejected. Policy changes are audited and do
+not become planner facts. The planner projection excludes managed observations
+that are stale under their configured freshness policy, have non-active
+eligibility, lack explicit trusted provenance, or fail a configured coverage
+policy. These checks are read-only: they do not promote observations, change
+eligibility, or prove that the declared source set is itself sufficient for a
+real-world decision. The caller remains responsible for defining an appropriate
+coverage contract.
 In particular, a validated prediction may eventually inform action ordering
 or expected transition costs, but must not be inserted as an observed world
 fact or satisfy an observed goal.

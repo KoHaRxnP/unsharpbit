@@ -557,3 +557,26 @@ these reports in evaluation order, including evaluations that have no recorded
 post-state snapshots yet. Such reports preserve the executor outcome and
 prediction verdict while showing an empty post-state history; missing history
 is not silently converted into an Unknown clause observation.
+
+## Append-only observation ledger
+
+The `observation` module records immutable reports with a source identity,
+source-local sequence number, caller-supplied observation timestamp, key, and
+value. Sequence numbers must increase strictly within each source; sequence
+numbers from different sources are deliberately not compared. Every accepted
+report remains in the ledger.
+
+`ObservationLedger::assess` selects the latest report per source for one key
+and classifies each report against an explicit caller-supplied reference time
+and maximum age. Fresh reports that agree produce `Agreed`; disagreement
+produces `Conflicting`. Stale and future-dated reports remain visible but
+cannot override fresh reports. Missing keys produce `NoReports`, not a
+negative observation.
+
+This layer does not authenticate timestamps or source identities, assign
+source reliability, infer truth from agreement, or update the Knowledge Base
+or relational world state. Agreement is only agreement among the currently
+fresh reports supplied to this ledger. A caller must separately decide whether
+the source, timestamp, coverage, and observation method are suitable for a
+particular decision.
+

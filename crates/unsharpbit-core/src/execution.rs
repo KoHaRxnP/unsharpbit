@@ -4298,6 +4298,9 @@ pub struct ObservationRevalidationControllerReport {
 }
 
 impl ObservationRevalidationController {
+    // The controller currently accepts explicit state owners to make mutation
+    // and persistence boundaries visible at the call site.
+    #[allow(clippy::too_many_arguments)]
     pub fn run_cycle<R: ObservationRevalidator>(
         &self,
         revalidator: &mut R,
@@ -4334,7 +4337,7 @@ impl ObservationRevalidationController {
 
         let mut retry_audit_errors = Vec::new();
         for item in &batch.items {
-            let result = item.result.as_ref().map_err(|error| error);
+            let result = item.result.as_ref();
             if let Err(error) = retries.record_result_with_audit(
                 item.key.clone(),
                 as_of_ms,
@@ -4358,6 +4361,9 @@ impl ObservationRevalidationController {
     /// Each result and updated tracker snapshot are committed together. A crash
     /// between the external call and result commit is recovered as OutcomeUnknown,
     /// never automatically replayed.
+    // The persisted variant keeps each external dependency explicit; a
+    // request/context object can replace this signature in a later API revision.
+    #[allow(clippy::too_many_arguments)]
     pub fn run_cycle_persisted<R: ObservationRevalidator>(
         &self,
         revalidator: &mut R,
@@ -4451,7 +4457,7 @@ impl ObservationRevalidationController {
                 Err(error) => (None, Some(error)),
             };
 
-            let retry_result = result.as_ref().map_err(|error| error);
+            let retry_result = result.as_ref();
             if let Err(error) = retries.record_result_with_audit(
                 candidate.key.clone(),
                 as_of_ms,
@@ -4489,6 +4495,9 @@ impl ObservationRevalidationController {
 
     /// Resume only never-started items from an existing durable batch.
     /// Running/OutcomeUnknown items require explicit reconciliation first.
+    // Explicit references make the durable resume operation's state ownership
+    // and mutation scope visible to callers.
+    #[allow(clippy::too_many_arguments)]
     pub fn resume_batch_persisted<R: ObservationRevalidator>(
         &self,
         revalidator: &mut R,
@@ -4579,7 +4588,7 @@ impl ObservationRevalidationController {
                 Err(error) => (None, Some(error)),
             };
 
-            let retry_result = result.as_ref().map_err(|error| error);
+            let retry_result = result.as_ref();
             if let Err(error) = retries.record_result_with_audit(
                 persisted.key.clone(),
                 as_of_ms,

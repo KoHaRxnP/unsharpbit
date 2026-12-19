@@ -461,6 +461,21 @@ impl SqliteRevalidationStore {
         Ok(())
     }
 
+    /// Restore operational snapshots and quarantine every interrupted Running
+    /// item before a caller resumes scheduling. OutcomeUnknown items are never
+    /// automatically returned to Pending.
+    pub fn restore_and_recover(
+        &mut self,
+        retries: &mut ObservationRevalidationRetryTracker,
+        fairness: &mut ObservationRevalidationFairnessTracker,
+    ) -> Result<usize, RevalidationStoreError> {
+        let (restored_retries, restored_fairness) = self.load_trackers()?;
+        let interrupted = self.recover_interrupted_items()?;
+        *retries = restored_retries;
+        *fairness = restored_fairness;
+        Ok(interrupted)
+    }
+
     /// After restart, Running means the adapter may have performed its side
     /// effect but the process did not durably record the result. Never replay
     /// such an item automatically.
@@ -777,6 +792,60 @@ mod tests {
             store.batch_items("batch-reconcile").unwrap()[0].status,
             PersistedBatchItemStatus::Completed
         );
+    }
+
+    #[test]
+    fn startup_recovery_restores_trackers_and_quarantines_inflight_item() {
+        let path = temporary_path();
+        let item_key = key("worker.status");
+        {
+            let mut store = SqliteRevalidationStore::open(&path).unwrap();
+            let retries = ObservationRevalidationRetryTracker::from_snapshot(vec![(
+                item_key.clone(),
+                ObservationRevalidationRetryState {
+                    consecutive_failures: 2,
+                    last_attempt_at_ms: 400,
+                    retry_after_ms: Some(420),
+                    reason: ObservationRevalidationRetryReason::AdapterFailure,
+                },
+            )])
+            .unwrap();
+            store
+                .create_batch_with_trackers(
+                    "restart-batch",
+                    400,
+                    5,
+                    400,
+                    &[(item_key.clone(), 5)],
+                    &retries,
+                    &ObservationRevalidationFairnessTracker::default(),
+                )
+                .unwrap();
+            assert!(store.claim_item("restart-batch", &item_key).unwrap());
+        }
+
+        {
+            let mut store = SqliteRevalidationStore::open(&path).unwrap();
+            let mut retries = ObservationRevalidationRetryTracker::default();
+            let mut fairness = ObservationRevalidationFairnessTracker::default();
+            assert_eq!(
+                store
+                    .restore_and_recover(&mut retries, &mut fairness)
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                retries.state(&item_key).unwrap().retry_after_ms,
+                Some(420)
+            );
+            assert_eq!(
+                store.batch_items("restart-batch").unwrap()[0].status,
+                PersistedBatchItemStatus::OutcomeUnknown
+            );
+            assert!(!store.claim_item("restart-batch", &item_key).unwrap());
+        }
+
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

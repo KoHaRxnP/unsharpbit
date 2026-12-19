@@ -235,8 +235,10 @@ impl KnowledgeBase {
         if promotion.kind != EvidenceKind::Observation {
             return None;
         }
-        let latest_promotion = self
-            .current_provenance_for(key, value)?;
+        let latest_promotion = self.current_provenance_for(key, value)?;
+        if latest_promotion.is_empty() {
+            return None;
+        }
         let mut freshness = crate::observation::ObservationFreshness::Fresh;
         for report in latest_promotion {
             let report_freshness = if report.observed_at_ms > as_of_ms {
@@ -247,7 +249,9 @@ impl KnowledgeBase {
                 crate::observation::ObservationFreshness::Fresh
             };
             match report_freshness {
-                crate::observation::ObservationFreshness::FutureDated => return Some(report_freshness),
+                crate::observation::ObservationFreshness::FutureDated => {
+                    return Some(report_freshness);
+                }
                 crate::observation::ObservationFreshness::Stale => freshness = report_freshness,
                 crate::observation::ObservationFreshness::Fresh => {}
             }
@@ -266,11 +270,11 @@ impl KnowledgeBase {
         if promotion.kind != EvidenceKind::Observation {
             return None;
         }
-        // EvidenceLedger is intentionally separate from KnowledgeBase. The
-        // latest provenance is therefore retained in the current record below.
-        self.current_observation_provenance.get(key).map(|reports| {
-            reports.iter().collect()
-        })
+        // EvidenceLedger is intentionally separate from KnowledgeBase, so the
+        // current provenance is retained in this dedicated current-state index.
+        self.current_observation_provenance
+            .get(key)
+            .map(|reports| reports.iter().collect())
     }
 
     /// Current explicitly promoted value for an observation key.
@@ -722,7 +726,10 @@ impl KnowledgeBase {
 
     /// Return a read-only projection containing only directly observed facts.
     pub fn planning_view(&self) -> PlanningKnowledgeView<'_> {
-        PlanningKnowledgeView { knowledge: self, freshness: None }
+        PlanningKnowledgeView {
+            knowledge: self,
+            freshness: None,
+        }
     }
 
     /// Return a planning projection that excludes promoted observations whose
@@ -733,7 +740,10 @@ impl KnowledgeBase {
         as_of_ms: u64,
         max_age_ms: u64,
     ) -> PlanningKnowledgeView<'_> {
-        PlanningKnowledgeView { knowledge: self, freshness: Some((as_of_ms, max_age_ms)) }
+        PlanningKnowledgeView {
+            knowledge: self,
+            freshness: Some((as_of_ms, max_age_ms)),
+        }
     }
 }
 /// Read-only projection of the knowledge base for real-world planning.
@@ -762,10 +772,15 @@ impl<'a> PlanningKnowledgeView<'a> {
             if let Some((key, _)) = matching_key {
                 let active = self.knowledge.observation_eligibility.get(key)
                     == Some(&ObservationEligibility::Active);
-                let fresh = self.freshness.map_or(true, |(as_of_ms, max_age_ms)| {
-                    self.knowledge.current_observation_freshness_at(key, as_of_ms, max_age_ms)
-                        == Some(crate::observation::ObservationFreshness::Fresh)
-                });
+                let fresh = self
+                    .freshness
+                    .map_or(true, |(as_of_ms, max_age_ms)| {
+                        self.knowledge.current_observation_freshness_at(
+                            key,
+                            as_of_ms,
+                            max_age_ms,
+                        ) == Some(crate::observation::ObservationFreshness::Fresh)
+                    });
                 return (active && fresh).then_some(record.statement.as_str());
             }
             Some(record.statement.as_str())

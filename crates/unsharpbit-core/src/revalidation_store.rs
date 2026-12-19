@@ -336,7 +336,7 @@ impl SqliteRevalidationStore {
         {
             let mut statement = transaction.prepare(
                 "INSERT INTO batch_items (batch_id, observation_key, estimated_cost, status)
-                 VALUES (?1, ?2, ?3, 'pending')",,
+                 VALUES (?1, ?2, ?3, 'pending')",
             )?;
             for (key, cost) in items {
                 statement.execute(params![batch_id, key.as_str(), to_i64(*cost)?])?;

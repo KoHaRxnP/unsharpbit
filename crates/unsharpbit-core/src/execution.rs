@@ -1945,7 +1945,7 @@ pub fn revalidate_observation_with_adapter<R: ObservationRevalidator>(
     use crate::knowledge::ObservationEligibility;
     use crate::observation::ObservationResolutionStatus;
 
-    let assessment = knowledge
+    let mut assessment = knowledge
         .assess_observation_for_planning(key, as_of_ms)
         .ok_or(ObservationRevalidationError::Knowledge(
             KnowledgeError::NoCurrentObservation,
@@ -1958,6 +1958,7 @@ pub fn revalidate_observation_with_adapter<R: ObservationRevalidator>(
         knowledge
             .mark_observation_needs_revalidation(ledger, key)
             .map_err(ObservationRevalidationError::Knowledge)?;
+        assessment.eligibility = ObservationEligibility::NeedsRevalidation;
     }
 
     let request = ObservationRevalidationRequest {

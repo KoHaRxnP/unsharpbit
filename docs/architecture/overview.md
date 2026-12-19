@@ -879,3 +879,33 @@ change eligibility, or authorize execution. Planning still uses the
 `PlanningKnowledgeView` projection and the normal observe/execute/verify
 loop.
 
+
+
+## Adapter-backed observation revalidation
+
+`revalidate_observation_with_adapter` connects the read-only suitability assessment
+to an environment-specific evidence-gathering boundary. The caller identifies
+one promoted observation key and supplies the reference time; the adapter
+receives the current value and the complete planning assessment, including
+freshness, explicit source-trust evidence, and any missing declared sources.
+The adapter is responsible for obtaining and resolving new source reports. The
+core does not invent timestamps, source identities, probes, or trust decisions.
+
+If the current observation is not eligible, an Active value is first moved to
+`NeedsRevalidation` before the adapter is called. This prevents the old value
+from remaining available to planning while its replacement evidence is being
+collected. Adapter errors, unresolved results, incomplete declared source
+coverage, and changed values leave the observation suspended. An accepted
+same-value result can restore Active eligibility only after the normal
+provenance validation succeeds.
+
+A newly accepted different value is returned as
+`RequiresExplicitCorrection`; it is never silently applied by the
+revalidation path. The caller must separately decide whether to invoke
+`correct_observation_resolution`. This keeps confirmation of an existing
+proposition distinct from changing the proposition itself.
+
+This is a single-key orchestration primitive, not an autonomous monitoring
+service. It does not schedule recurring checks, discover providers, or decide
+which external sources are authoritative. A caller controls when to request
+revalidation and supplies the adapter that can gather the relevant evidence.

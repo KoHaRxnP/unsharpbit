@@ -905,9 +905,11 @@ impl<'a> PlanningKnowledgeView<'a> {
             if let Some((key, _)) = matching_key {
                 if self.knowledge.current_observation_value(key).is_some() {
                     let eligible = if self.use_key_policies {
-                        self.knowledge
-                            .assess_observation_for_planning(key, self.freshness.unwrap().0)
-                            .is_some_and(|assessment| assessment.eligible_for_planning)
+                        self.freshness.is_some_and(|(as_of_ms, _)| {
+                            self.knowledge
+                                .assess_observation_for_planning(key, as_of_ms)
+                                .is_some_and(|assessment| assessment.eligible_for_planning)
+                        })
                     } else {
                         let active = self.knowledge.observation_eligibility.get(key)
                             == Some(&ObservationEligibility::Active);

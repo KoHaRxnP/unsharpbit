@@ -409,7 +409,7 @@ where
                 None
             };
         model
-            .record_attempt(&action.name, relational_before, relational_after, observed)
+            .record_attempt(&action.name, relational_before.clone(), relational_after, observed)
             .map_err(RelationalGoalRunError::Learning)?;
         if let Some(analysis) = refinement_analysis {
             model.retain_prediction_error_analysis(analysis);
@@ -669,7 +669,7 @@ where
             .record_attempt(&action.name, relational_before, relational_after, observed)
             .map_err(RelationalGoalRunError::Learning)?;
         model
-            .record_attribute_attempt(&action.name, attributes_before, attributes_after, observed)
+            .record_attribute_attempt(&action.name, attributes_before.clone(), attributes_after, observed)
             .map_err(RelationalGoalRunError::Learning)?;
         if let Some(analysis) = refinement_analysis {
             model.retain_prediction_error_analysis(analysis);

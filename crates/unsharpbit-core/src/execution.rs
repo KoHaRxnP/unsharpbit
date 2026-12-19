@@ -4976,6 +4976,124 @@ mod observation_revalidation_adapter_tests {
         assert!(fairness.state(&later_key).is_none());
     }
 
+    struct FailingRevalidator;
+
+    impl ObservationRevalidator for FailingRevalidator {
+        type Error = &'static str;
+
+        fn revalidate(
+            &mut self,
+            _request: &ObservationRevalidationRequest,
+        ) -> Result<ObservationResolution, Self::Error> {
+            Err("temporary provider outage")
+        }
+    }
+
+    #[test]
+    fn controller_runs_cycle_and_clears_retry_state_on_success() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut adapter = FixedRevalidator {
+            resolution: resolution("monitor-a", 2, 1_010, "healthy"),
+        };
+        let controller = ObservationRevalidationController {
+            retry_policy: ObservationRevalidationRetryPolicy {
+                base_delay_ms: 10,
+                max_delay_ms: 100,
+            },
+            fairness_policy: ObservationRevalidationFairnessPolicy {
+                promotion_after_ms: 50,
+            },
+        };
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let mut retries = ObservationRevalidationRetryTracker::default();
+        let costs = [(key.clone(), 1)].into_iter().collect();
+
+        let report = controller
+            .run_cycle(
+                &mut adapter,
+                "controller-success",
+                1_010,
+                &costs,
+                1,
+                &mut knowledge,
+                &mut ledger,
+                &mut fairness,
+                &mut retries,
+            )
+            .unwrap();
+
+        assert_eq!(report.batch.items.len(), 1);
+        assert!(matches!(
+            report.batch.items[0].result,
+            Ok(ObservationRevalidationOutcome::Revalidated { .. })
+        ));
+        assert!(retries.state(&key).is_none());
+        assert!(report.retry_audit_errors.is_empty());
+        assert_eq!(ledger.entries().last().unwrap().record.source, "observation-revalidation-retry");
+    }
+
+    #[test]
+    fn controller_records_failure_and_honors_retry_backoff_next_cycle() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut adapter = FailingRevalidator;
+        let controller = ObservationRevalidationController {
+            retry_policy: ObservationRevalidationRetryPolicy {
+                base_delay_ms: 10,
+                max_delay_ms: 100,
+            },
+            fairness_policy: ObservationRevalidationFairnessPolicy {
+                promotion_after_ms: 50,
+            },
+        };
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let mut retries = ObservationRevalidationRetryTracker::default();
+        let costs = [(key.clone(), 1)].into_iter().collect();
+
+        let failed = controller
+            .run_cycle(
+                &mut adapter,
+                "controller-failure",
+                1_000,
+                &costs,
+                1,
+                &mut knowledge,
+                &mut ledger,
+                &mut fairness,
+                &mut retries,
+            )
+            .unwrap();
+        assert!(matches!(
+            failed.batch.items[0].result,
+            Err(ObservationRevalidationError::Adapter(_))
+        ));
+        assert_eq!(
+            retries.state(&key).unwrap().retry_after_ms,
+            Some(1_010)
+        );
+
+        let waiting = schedule_observation_revalidations_with_policies(
+            &knowledge,
+            &mut fairness,
+            &retries,
+            1_005,
+            &costs,
+            1,
+            controller.fairness_policy,
+        );
+        assert!(waiting.selected.is_empty());
+        assert_eq!(
+            waiting.deferred[0].deferral,
+            ObservationRevalidationDeferral::RetryBackoff
+        );
+        assert_eq!(retries.state(&key).unwrap().consecutive_failures, 1);
+    }
+
     #[test]
     fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
         let (knowledge, _ledger, key) = setup();

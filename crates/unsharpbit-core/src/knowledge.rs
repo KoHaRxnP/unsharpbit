@@ -1015,6 +1015,120 @@ mod tests {
     }
 
     #[test]
+    fn revalidation_restores_planning_eligibility_with_new_provenance() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+
+        assert_eq!(
+            knowledge.revalidate_observation_resolution(&mut ledger, &key, &resolution),
+            Ok(3)
+        );
+        assert_eq!(knowledge.observation_eligibility(&key), Some(ObservationEligibility::Active));
+        assert!(knowledge.planning_view().contains_observation("service.status=healthy"));
+        assert_eq!(ledger.observation_revalidations().len(), 1);
+        let event = &ledger.observation_revalidations()[0];
+        assert_eq!(event.previous_eligibility, ObservationEligibility::NeedsRevalidation);
+        assert_eq!(event.current_eligibility, ObservationEligibility::Active);
+        assert_eq!(event.reports.len(), 1);
+        assert_eq!(event.reports[0].source.as_str(), "monitor-a");
+        assert_eq!(ledger.entries().last().unwrap().record.source, "observation-revalidation");
+    }
+
+    #[test]
+    fn explicit_revalidation_can_reactivate_a_revoked_value() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
+        knowledge.revoke_observation(&mut ledger, &key).unwrap();
+        assert!(!knowledge.planning_view().contains_observation("service.status=healthy"));
+
+        knowledge
+            .revalidate_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
+        assert_eq!(knowledge.observation_eligibility(&key), Some(ObservationEligibility::Active));
+        assert!(knowledge.planning_view().contains_observation("service.status=healthy"));
+        assert_eq!(ledger.observation_revalidations()[0].previous_eligibility, ObservationEligibility::Revoked);
+    }
+
+    #[test]
+    fn changed_value_requires_correction_not_revalidation() {
+        let (key, initial) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &initial)
+            .unwrap();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut changed = initial;
+        changed.accepted_value = Some("degraded".to_owned());
+        changed.reports[0].report.record.value = "degraded".to_owned();
+        let knowledge_before = knowledge.clone();
+        let ledger_before = ledger.clone();
+
+        assert_eq!(
+            knowledge.revalidate_observation_resolution(&mut ledger, &key, &changed),
+            Err(KnowledgeError::ObservationRevalidationValueChanged)
+        );
+        assert_eq!(knowledge, knowledge_before);
+        assert_eq!(ledger, ledger_before);
+    }
+
+    #[test]
+    fn correction_can_reinstate_a_historical_value_as_a_new_event() {
+        let (key, healthy) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge.promote_observation_resolution(&mut ledger, &key, &healthy).unwrap();
+
+        let mut degraded = healthy.clone();
+        degraded.accepted_value = Some("degraded".to_owned());
+        degraded.reports[0].report.record.value = "degraded".to_owned();
+        knowledge.correct_observation_resolution(&mut ledger, &key, &degraded).unwrap();
+        knowledge.correct_observation_resolution(&mut ledger, &key, &healthy).unwrap();
+
+        assert_eq!(knowledge.current_observation_value(&key), Some("healthy"));
+        assert!(knowledge.planning_view().contains_observation("service.status=healthy"));
+        assert!(!knowledge.planning_view().contains_observation("service.status=degraded"));
+        assert_eq!(ledger.observation_promotions().len(), 3);
+        assert_eq!(ledger.observation_corrections().len(), 2);
+        assert_eq!(ledger.observation_corrections()[1].previous_value, "degraded");
+        assert_eq!(ledger.observation_corrections()[1].corrected_value, "healthy");
+    }
+
+    #[test]
+    fn unresolved_revalidation_leaves_both_stores_unchanged() {
+        let (key, initial) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge.promote_observation_resolution(&mut ledger, &key, &initial).unwrap();
+        knowledge.revoke_observation(&mut ledger, &key).unwrap();
+        let mut unresolved = initial;
+        unresolved.status = crate::observation::ObservationResolutionStatus::Conflicting;
+        unresolved.accepted_value = None;
+        let knowledge_before = knowledge.clone();
+        let ledger_before = ledger.clone();
+
+        assert_eq!(
+            knowledge.revalidate_observation_resolution(&mut ledger, &key, &unresolved),
+            Err(KnowledgeError::ObservationPromotionNotAccepted)
+        );
+        assert_eq!(knowledge, knowledge_before);
+        assert_eq!(ledger, ledger_before);
+    }
+
+    #[test]
     fn unchanged_eligibility_transition_is_rejected_without_mutation() {
         let (key, resolution) = accepted_resolution_fixture();
         let mut knowledge = KnowledgeBase::new();

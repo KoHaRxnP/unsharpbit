@@ -3762,6 +3762,117 @@ pub fn schedule_observation_revalidations(
     }
 }
 
+
+/// Outcome of one item in a scheduled revalidation batch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationBatchItem {
+    pub key: crate::observation::ObservationKey,
+    pub estimated_cost: u64,
+    pub result: Result<ObservationRevalidationOutcome, ObservationRevalidationError>,
+    /// Evidence-ledger revision of the append-only batch audit event.
+    pub audit_revision: Option<u64>,
+    /// Audit failure is reported separately because revalidation may already
+    /// have changed eligibility before the audit append was attempted.
+    pub audit_error: Option<KnowledgeError>,
+}
+
+/// Aggregate result of executing a previously constructed schedule.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationBatchReport {
+    pub batch_id: String,
+    pub budget: u64,
+    pub estimated_cost: u64,
+    pub items: Vec<ObservationRevalidationBatchItem>,
+    pub deferred: Vec<DeferredObservationRevalidation>,
+}
+
+/// Errors that prevent a scheduled batch from starting.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationRevalidationBatchError {
+    EmptyBatchId,
+}
+
+/// Execute each selected review independently, continuing after item failures.
+///
+/// The caller supplies a stable batch identifier for audit correlation. Each
+/// attempted item appends an Unknown-kind event to EvidenceLedger; these events
+/// are audit metadata, never planner facts. A failure to gather evidence for
+/// one item does not stop later items. The schedule is treated as a bounded
+/// plan created earlier; this function does not silently add candidates.
+pub fn execute_observation_revalidation_schedule<R: ObservationRevalidator>(
+    revalidator: &mut R,
+    batch_id: impl Into<String>,
+    as_of_ms: u64,
+    schedule: ObservationRevalidationSchedule,
+    knowledge: &mut KnowledgeBase,
+    ledger: &mut EvidenceLedger,
+) -> Result<ObservationRevalidationBatchReport, ObservationRevalidationBatchError> {
+    let batch_id = batch_id.into();
+    if batch_id.trim().is_empty() {
+        return Err(ObservationRevalidationBatchError::EmptyBatchId);
+    }
+
+    let mut items = Vec::with_capacity(schedule.selected.len());
+    for candidate in schedule.selected {
+        let result = revalidate_observation_with_adapter(
+            revalidator,
+            &candidate.key,
+            as_of_ms,
+            knowledge,
+            ledger,
+        );
+
+        let status = match &result {
+            Ok(ObservationRevalidationOutcome::AlreadyEligible) => "already-eligible",
+            Ok(ObservationRevalidationOutcome::Revalidated { .. }) => "revalidated",
+            Ok(ObservationRevalidationOutcome::RequiresExplicitCorrection { .. }) => {
+                "requires-explicit-correction"
+            }
+            Ok(ObservationRevalidationOutcome::Unresolved { .. }) => "unresolved",
+            Ok(ObservationRevalidationOutcome::MissingRequiredSources { .. }) => {
+                "missing-required-sources"
+            }
+            Err(ObservationRevalidationError::Adapter(_)) => "adapter-error",
+            Err(ObservationRevalidationError::Knowledge(_)) => "knowledge-error",
+        };
+        let statement = format!(
+            "observation-revalidation-batch:{}:{}:{}",
+            batch_id,
+            candidate.key.as_str(),
+            status
+        );
+        let audit = ledger.append(
+            statement,
+            EvidenceKind::Unknown,
+            "observation-revalidation-batch",
+            EvidenceContext {
+                execution_id: Some(batch_id.clone()),
+                resource: Some(candidate.key.as_str().to_owned()),
+            },
+        );
+
+        let (audit_revision, audit_error) = match audit {
+            Ok(revision) => (Some(revision), None),
+            Err(error) => (None, Some(error)),
+        };
+        items.push(ObservationRevalidationBatchItem {
+            key: candidate.key,
+            estimated_cost: candidate.estimated_cost,
+            result,
+            audit_revision,
+            audit_error,
+        });
+    }
+
+    Ok(ObservationRevalidationBatchReport {
+        batch_id,
+        budget: schedule.budget,
+        estimated_cost: schedule.estimated_cost,
+        items,
+        deferred: schedule.deferred,
+    })
+}
+
 #[cfg(test)]
 mod observation_revalidation_adapter_tests {
     use super::*;

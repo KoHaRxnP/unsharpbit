@@ -1087,3 +1087,27 @@ are whole-state replacements; multiple independently loaded controller
 processes could otherwise overwrite each other's newer retry/fairness state.
 Applications must enforce a single-writer ownership boundary until a
 revision-checked multi-writer protocol is implemented.
+
+
+## Durable epistemic snapshots
+
+The SQLite schema is now version 2. It adds a single-row
+`epistemic_snapshots` record containing JSON snapshots of the
+`KnowledgeBase`, `EvidenceLedger`, and raw `ObservationLedger`.
+`save_epistemic_state` serializes all three before opening one SQLite
+transaction and replaces them together. `load_epistemic_state` returns
+`None` when no snapshot exists; it never silently substitutes empty state.
+
+The snapshot types use an explicit serde representation. Restore validates
+knowledge record indexes and revisions, current promoted-observation metadata,
+append-only evidence revision ordering, source-local observation sequences, and
+the sequence indexes derived from those histories. Malformed JSON or invalid
+invariants are rejected rather than partially loaded.
+
+This is a caller-invoked snapshot boundary, not automatic write-through
+persistence. Mutations to a KnowledgeBase, EvidenceLedger, or ObservationLedger
+are not durable until `save_epistemic_state` succeeds. The epistemic
+snapshot transaction is also separate from batch/retry transactions and
+external adapter effects; no cross-store atomicity or exactly-once guarantee
+is implied. Applications must coordinate when to save the epistemic snapshot
+and how to reconcile it with OutcomeUnknown batch items after a crash.

@@ -180,7 +180,12 @@ impl KnowledgeBase {
         &self,
         key: &crate::observation::ObservationKey,
     ) -> Option<&str> {
-        self.current_observation_values.get(key).map(String::as_str)
+        let value = self.current_observation_values.get(key)?;
+        let statement = format!("{}={}", key.as_str(), value);
+        self.records
+            .get(&statement)
+            .filter(|record| record.kind == EvidenceKind::Observation)
+            .map(|_| value.as_str())
     }
 
     pub fn record(
@@ -369,6 +374,7 @@ impl KnowledgeBase {
         let previous_record = self
             .records
             .get(&previous_statement)
+            .filter(|record| record.kind == EvidenceKind::Observation)
             .cloned()
             .ok_or(KnowledgeError::NoCurrentObservation)?;
         let next_evidence_revision = evidence_ledger

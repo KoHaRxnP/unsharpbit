@@ -18,6 +18,7 @@ pub mod feature_context_analysis;
 pub mod information_learning;
 pub mod knowledge;
 pub mod observation;
+pub mod observation_reassessment;
 pub mod relational_model;
 pub mod repository;
 pub mod repository_index;

@@ -398,9 +398,13 @@ impl KnowledgeBase {
         if previous == policy {
             return Err(KnowledgeError::ObservationCoveragePolicyUnchanged);
         }
-        let knowledge_revision = self.revision.checked_add(1)
+        let knowledge_revision = self
+            .revision
+            .checked_add(1)
             .ok_or(KnowledgeError::RevisionOverflow)?;
-        let evidence_revision = evidence_ledger.revision.checked_add(1)
+        let evidence_revision = evidence_ledger
+            .revision
+            .checked_add(1)
             .ok_or(KnowledgeError::RevisionOverflow)?;
         let statement = format!("observation-coverage-policy:{}", key.as_str());
         let record = EvidenceRecord {
@@ -421,8 +425,14 @@ impl KnowledgeBase {
         }
         self.revision = knowledge_revision;
         evidence_ledger.entries.push(EvidenceEntry {
-            record: EvidenceRecord { revision: evidence_revision, ..record },
-            context: EvidenceContext { execution_id: None, resource: Some(key.as_str().to_owned()) },
+            record: EvidenceRecord {
+                revision: evidence_revision,
+                ..record
+            },
+            context: EvidenceContext {
+                execution_id: None,
+                resource: Some(key.as_str().to_owned()),
+            },
         });
         evidence_ledger.revision = evidence_revision;
         evidence_ledger
@@ -543,13 +553,15 @@ impl KnowledgeBase {
             .map(|report| report.source.clone())
             .collect::<BTreeSet<_>>();
         let policy = self.observation_coverage_policy(key).cloned();
-        let missing_sources = policy.as_ref().map_or_else(BTreeSet::new, |coverage| {
-            coverage
-                .required_sources
-                .difference(&present_sources)
-                .cloned()
-                .collect()
-        });
+        let missing_sources = policy
+            .as_ref()
+            .map_or_else(BTreeSet::new, |coverage| {
+                coverage
+                    .required_sources
+                    .difference(&present_sources)
+                    .cloned()
+                    .collect()
+            });
         let complete = policy.as_ref().map(|_| missing_sources.is_empty());
         (
             sources_trusted,
@@ -1539,9 +1551,16 @@ mod tests {
         );
         assert!(!stale.eligible_for_planning);
 
-        knowledge.mark_observation_needs_revalidation(&mut ledger, &key).unwrap();
-        let inactive = knowledge.assess_observation_for_planning(&key, 1_000).unwrap();
-        assert_eq!(inactive.eligibility, ObservationEligibility::NeedsRevalidation);
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let inactive = knowledge
+            .assess_observation_for_planning(&key, 1_000)
+            .unwrap();
+        assert_eq!(
+            inactive.eligibility,
+            ObservationEligibility::NeedsRevalidation
+        );
         assert!(!inactive.eligible_for_planning);
     }
 

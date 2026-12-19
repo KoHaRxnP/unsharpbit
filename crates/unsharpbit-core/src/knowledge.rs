@@ -221,6 +221,14 @@ impl KnowledgeBase {
         self.records.values()
     }
 
+    fn is_managed_observation_record(record: &EvidenceRecord) -> bool {
+        record.kind == EvidenceKind::Observation
+            && matches!(
+                record.source.as_str(),
+                "observation-resolution" | "observation-revalidation"
+            )
+    }
+
     /// Assess the age of the latest accepted provenance for the current value.
     /// Every supporting report must be within the caller's freshness window.
     pub fn current_observation_freshness_at(
@@ -233,7 +241,7 @@ impl KnowledgeBase {
         let promotion = self
             .records
             .get(&format!("{}={}", key.as_str(), value))?;
-        if promotion.kind != EvidenceKind::Observation {
+        if !Self::is_managed_observation_record(promotion) {
             return None;
         }
         let latest_promotion = self.current_provenance_for(key, value)?;
@@ -287,7 +295,7 @@ impl KnowledgeBase {
         let statement = format!("{}={}", key.as_str(), value);
         self.records
             .get(&statement)
-            .filter(|record| record.kind == EvidenceKind::Observation)
+            .filter(|record| Self::is_managed_observation_record(record))
             .map(|_| value.as_str())
     }
 
@@ -771,16 +779,20 @@ impl<'a> PlanningKnowledgeView<'a> {
                 .iter()
                 .find(|(key, value)| record.statement == format!("{}={}", key.as_str(), value));
             if let Some((key, _)) = matching_key {
-                let active = self.knowledge.observation_eligibility.get(key)
-                    == Some(&ObservationEligibility::Active);
-                let fresh = self
-                    .freshness
-                    .map_or(true, |(as_of_ms, max_age_ms)| {
-                        self.knowledge
-                            .current_observation_freshness_at(key, as_of_ms, max_age_ms)
-                            == Some(crate::observation::ObservationFreshness::Fresh)
-                    });
-                return (active && fresh).then_some(record.statement.as_str());
+                if self.knowledge.current_observation_value(key).is_some() {
+                    let active = self.knowledge.observation_eligibility.get(key)
+                        == Some(&ObservationEligibility::Active);
+                    let fresh = self
+                        .freshness
+                        .map_or(true, |(as_of_ms, max_age_ms)| {
+                            self.knowledge.current_observation_freshness_at(
+                                key,
+                                as_of_ms,
+                                max_age_ms,
+                            ) == Some(crate::observation::ObservationFreshness::Fresh)
+                        });
+                    return (active && fresh).then_some(record.statement.as_str());
+                }
             }
             Some(record.statement.as_str())
         })
@@ -1104,6 +1116,24 @@ mod tests {
             ledger.observation_eligibility_events()[0].current,
             ObservationEligibility::Revoked
         );
+    }
+
+    #[test]
+    fn ordinary_observation_replacing_managed_value_uses_ordinary_projection_rules() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
+        knowledge
+            .observe("service.status=healthy", "manual-inspection")
+            .unwrap();
+
+        assert_eq!(knowledge.current_observation_value(&key), None);
+        assert!(knowledge
+            .planning_view_at(10_000, 0)
+            .contains_observation("service.status=healthy"));
     }
 
     #[test]

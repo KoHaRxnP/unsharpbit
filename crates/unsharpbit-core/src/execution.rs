@@ -3843,6 +3843,12 @@ pub struct ObservationRevalidationFairnessTracker {
     states: BTreeMap<crate::observation::ObservationKey, ObservationRevalidationDeferralState>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationRevalidationFairnessSnapshotError {
+    DuplicateKey,
+    InvalidTimingOrCount,
+}
+
 impl ObservationRevalidationFairnessTracker {
     pub fn state(
         &self,
@@ -3861,6 +3867,28 @@ impl ObservationRevalidationFairnessTracker {
             .iter()
             .map(|(key, state)| (key.clone(), state.clone()))
             .collect()
+    }
+
+    pub fn from_snapshot(
+        entries: Vec<(
+            crate::observation::ObservationKey,
+            ObservationRevalidationDeferralState,
+        )>,
+    ) -> Result<Self, ObservationRevalidationFairnessSnapshotError> {
+        let mut states = BTreeMap::new();
+        for (key, state) in entries {
+            if state.consecutive_budget_deferrals == 0
+                || state.last_deferred_at_ms < state.first_deferred_at_ms
+            {
+                return Err(
+                    ObservationRevalidationFairnessSnapshotError::InvalidTimingOrCount,
+                );
+            }
+            if states.insert(key, state).is_some() {
+                return Err(ObservationRevalidationFairnessSnapshotError::DuplicateKey);
+            }
+        }
+        Ok(Self { states })
     }
 
     /// Update history after a schedule. Selected candidates reset their waiting history;

@@ -3588,6 +3588,182 @@ mod tests {
 }
 
 
+
+/// Why a currently managed observation should be reviewed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum ObservationRevalidationReason {
+    Revoked,
+    NeedsRevalidation,
+    StaleEvidence,
+    FutureDatedEvidence,
+    MissingFreshnessEvidence,
+    UntrustedSource,
+    MissingRequiredSources,
+}
+
+/// A schedulable observation review with caller-supplied cost.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationCandidate {
+    pub key: crate::observation::ObservationKey,
+    pub value: String,
+    pub reasons: Vec<ObservationRevalidationReason>,
+    pub estimated_cost: u64,
+}
+
+/// Why an otherwise eligible review was not selected for this budget.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationRevalidationDeferral {
+    CostNotProvided,
+    BudgetExceeded,
+}
+
+/// An observation omitted from the current bounded schedule.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeferredObservationRevalidation {
+    pub key: crate::observation::ObservationKey,
+    pub reasons: Vec<ObservationRevalidationReason>,
+    pub deferral: ObservationRevalidationDeferral,
+}
+
+/// Deterministic, budget-bounded review schedule.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationSchedule {
+    pub selected: Vec<ObservationRevalidationCandidate>,
+    pub deferred: Vec<DeferredObservationRevalidation>,
+    pub budget: u64,
+    pub estimated_cost: u64,
+}
+
+/// Build a deterministic review schedule from all current managed observations.
+///
+/// Costs are supplied by the caller because the core has no reliable knowledge
+/// of provider latency, monetary cost, or operational risk. Missing costs are
+/// deferred rather than guessed. Candidates are ordered by the most urgent
+/// reason, then by key; items that do not fit are deferred while later cheaper
+/// candidates may still fit. This function is read-only and does not execute
+/// adapters or change observation eligibility.
+pub fn schedule_observation_revalidations(
+    knowledge: &KnowledgeBase,
+    as_of_ms: u64,
+    estimated_costs: &BTreeMap<crate::observation::ObservationKey, u64>,
+    budget: u64,
+) -> ObservationRevalidationSchedule {
+    use crate::knowledge::ObservationEligibility;
+    use crate::observation::ObservationFreshness;
+
+    let mut candidates = Vec::new();
+    let mut deferred = Vec::new();
+
+    for assessment in knowledge.assess_observations_for_planning(as_of_ms) {
+        if assessment.eligible_for_planning {
+            continue;
+        }
+
+        let mut reasons = Vec::new();
+        match assessment.eligibility {
+            ObservationEligibility::Revoked => {
+                reasons.push(ObservationRevalidationReason::Revoked);
+            }
+            ObservationEligibility::NeedsRevalidation => {
+                reasons.push(ObservationRevalidationReason::NeedsRevalidation);
+            }
+            ObservationEligibility::Active => {}
+        }
+        if assessment.policy.is_some() {
+            match assessment.freshness {
+                Some(ObservationFreshness::Stale) => {
+                    reasons.push(ObservationRevalidationReason::StaleEvidence);
+                }
+                Some(ObservationFreshness::FutureDated) => {
+                    reasons.push(ObservationRevalidationReason::FutureDatedEvidence);
+                }
+                Some(ObservationFreshness::Fresh) => {}
+                None => reasons.push(ObservationRevalidationReason::MissingFreshnessEvidence),
+            }
+        }
+        if !assessment.sources_trusted {
+            reasons.push(ObservationRevalidationReason::UntrustedSource);
+        }
+        if !assessment.coverage.missing_sources.is_empty() {
+            reasons.push(ObservationRevalidationReason::MissingRequiredSources);
+        }
+
+        if reasons.is_empty() {
+            // An ineligible assessment must always have an explainable reason.
+            // Keep this defensive branch explicit rather than silently dropping it.
+            reasons.push(ObservationRevalidationReason::NeedsRevalidation);
+        }
+
+        let Some(estimated_cost) = estimated_costs.get(&assessment.key).copied() else {
+            deferred.push(DeferredObservationRevalidation {
+                key: assessment.key,
+                reasons,
+                deferral: ObservationRevalidationDeferral::CostNotProvided,
+            });
+            continue;
+        };
+
+        candidates.push(ObservationRevalidationCandidate {
+            key: assessment.key,
+            value: assessment.value,
+            reasons,
+            estimated_cost,
+        });
+    }
+
+    fn priority(reasons: &[ObservationRevalidationReason]) -> u8 {
+        reasons
+            .iter()
+            .map(|reason| match reason {
+                ObservationRevalidationReason::Revoked => 0,
+                ObservationRevalidationReason::NeedsRevalidation => 1,
+                ObservationRevalidationReason::StaleEvidence
+                | ObservationRevalidationReason::FutureDatedEvidence
+                | ObservationRevalidationReason::MissingFreshnessEvidence => 2,
+                ObservationRevalidationReason::UntrustedSource => 3,
+                ObservationRevalidationReason::MissingRequiredSources => 4,
+            })
+            .min()
+            .unwrap_or(u8::MAX)
+    }
+
+    candidates.sort_by(|left, right| {
+        priority(&left.reasons)
+            .cmp(&priority(&right.reasons))
+            .then_with(|| left.key.cmp(&right.key))
+    });
+
+    let mut selected = Vec::new();
+    let mut estimated_total = 0u64;
+    for candidate in candidates {
+        let Some(next_total) = estimated_total.checked_add(candidate.estimated_cost) else {
+            deferred.push(DeferredObservationRevalidation {
+                key: candidate.key,
+                reasons: candidate.reasons,
+                deferral: ObservationRevalidationDeferral::BudgetExceeded,
+            });
+            continue;
+        };
+        if next_total > budget {
+            deferred.push(DeferredObservationRevalidation {
+                key: candidate.key,
+                reasons: candidate.reasons,
+                deferral: ObservationRevalidationDeferral::BudgetExceeded,
+            });
+            continue;
+        }
+        estimated_total = next_total;
+        selected.push(candidate);
+    }
+
+    ObservationRevalidationSchedule {
+        selected,
+        deferred,
+        budget,
+        estimated_cost: estimated_total,
+    }
+}
+
 #[cfg(test)]
 mod observation_revalidation_adapter_tests {
     use super::*;

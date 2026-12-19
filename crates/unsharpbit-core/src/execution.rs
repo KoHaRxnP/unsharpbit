@@ -4366,9 +4366,12 @@ impl ObservationRevalidationController {
             ));
         }
 
+        // Schedule against a private copy so a duplicate batch ID or failed
+        // persistence transaction cannot mutate the caller's fairness state.
+        let mut next_fairness = fairness.clone();
         let schedule = schedule_observation_revalidations_with_policies(
             knowledge,
-            fairness,
+            &mut next_fairness,
             retries,
             as_of_ms,
             estimated_costs,
@@ -4388,9 +4391,10 @@ impl ObservationRevalidationController {
                 as_of_ms,
                 &persisted_items,
                 retries,
-                fairness,
+                &next_fairness,
             )
             .map_err(ObservationRevalidationPersistentError::Store)?;
+        *fairness = next_fairness;
 
         let mut items = Vec::with_capacity(schedule.selected.len());
         let mut retry_audit_errors = Vec::new();

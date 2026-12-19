@@ -4738,6 +4738,60 @@ mod observation_revalidation_adapter_tests {
     }
 
     #[test]
+    fn fairness_aging_promotes_repeatedly_budget_deferred_candidate() {
+        let (mut knowledge, mut ledger, later_key) = setup();
+        let earlier_key = ObservationKey::new("aaa.status").unwrap();
+        knowledge
+            .promote_observation_resolution(
+                &mut ledger,
+                &earlier_key,
+                &resolution("monitor-b", 1, 1_000, "healthy"),
+            )
+            .unwrap();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &earlier_key)
+            .unwrap();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &later_key)
+            .unwrap();
+
+        let costs = [(earlier_key.clone(), 1), (later_key.clone(), 1)]
+            .into_iter()
+            .collect();
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let policy = ObservationRevalidationFairnessPolicy {
+            promotion_after_ms: 50,
+        };
+
+        let first = schedule_observation_revalidations_with_fairness(
+            &knowledge,
+            &mut fairness,
+            1_000,
+            &costs,
+            1,
+            policy,
+        );
+        assert_eq!(first.selected[0].key, earlier_key);
+        assert_eq!(first.deferred[0].key, later_key);
+        assert_eq!(
+            fairness.state(&later_key).unwrap().consecutive_budget_deferrals,
+            1
+        );
+
+        let second = schedule_observation_revalidations_with_fairness(
+            &knowledge,
+            &mut fairness,
+            1_100,
+            &costs,
+            1,
+            policy,
+        );
+        assert_eq!(second.selected[0].key, later_key);
+        assert_eq!(second.deferred[0].key, earlier_key);
+        assert!(fairness.state(&later_key).is_none());
+    }
+
+    #[test]
     fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
         let (knowledge, _ledger, key) = setup();
         let schedule = schedule_observation_revalidations(&knowledge, 1_000, &BTreeMap::new(), 100);

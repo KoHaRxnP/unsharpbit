@@ -4336,6 +4336,59 @@ mod observation_revalidation_adapter_tests {
     }
 
     #[test]
+    fn retry_tracker_uses_bounded_backoff_and_success_resets_state() {
+        let key = ObservationKey::new("service.status").unwrap();
+        let mut tracker = ObservationRevalidationRetryTracker::default();
+        let policy = ObservationRevalidationRetryPolicy {
+            base_delay_ms: 10,
+            max_delay_ms: 25,
+        };
+        let error = ObservationRevalidationError::Adapter("temporary".to_owned());
+
+        tracker.record_result(key.clone(), 100, Err(&error), policy);
+        assert_eq!(tracker.state(&key).unwrap().retry_after_ms, Some(110));
+        assert!(!tracker.retry_is_due(&key, 109));
+        assert!(tracker.retry_is_due(&key, 110));
+
+        tracker.record_result(key.clone(), 110, Err(&error), policy);
+        assert_eq!(tracker.state(&key).unwrap().consecutive_failures, 2);
+        assert_eq!(tracker.state(&key).unwrap().retry_after_ms, Some(130));
+
+        tracker.record_result(
+            key.clone(),
+            130,
+            Ok(&ObservationRevalidationOutcome::Revalidated { knowledge_revision: 7 }),
+            policy,
+        );
+        assert!(tracker.state(&key).is_none());
+        assert!(!tracker.retry_is_due(&key, 1_000));
+    }
+
+    #[test]
+    fn explicit_correction_blocks_automatic_retry_and_does_not_change_source_trust() {
+        let key = ObservationKey::new("service.status").unwrap();
+        let mut tracker = ObservationRevalidationRetryTracker::default();
+        let policy = ObservationRevalidationRetryPolicy {
+            base_delay_ms: 5,
+            max_delay_ms: 60,
+        };
+        let outcome = ObservationRevalidationOutcome::RequiresExplicitCorrection {
+            current_value: "healthy".to_owned(),
+            proposed_value: "degraded".to_owned(),
+        };
+
+        tracker.record_result(key.clone(), 200, Ok(&outcome), policy);
+        let state = tracker.state(&key).unwrap();
+        assert_eq!(state.consecutive_failures, 1);
+        assert_eq!(
+            state.reason,
+            ObservationRevalidationRetryReason::ExplicitCorrectionRequired
+        );
+        assert_eq!(state.retry_after_ms, None);
+        assert!(!tracker.retry_is_due(&key, u64::MAX));
+    }
+
+    #[test]
     fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
         let (knowledge, _ledger, key) = setup();
         let schedule = schedule_observation_revalidations(&knowledge, 1_000, &BTreeMap::new(), 100);

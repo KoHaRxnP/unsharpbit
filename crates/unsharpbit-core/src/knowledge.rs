@@ -494,14 +494,19 @@ impl KnowledgeBase {
             .checked_add(1)
             .ok_or(KnowledgeError::RevisionOverflow)?;
         let statement = format!("{}={}", key.as_str(), current_value);
-        let record = EvidenceRecord {
-            statement,
+        let knowledge_record = EvidenceRecord {
+            statement: statement.clone(),
             kind: EvidenceKind::Observation,
             source: "observation-revalidation".to_owned(),
-            revision: evidence_revision,
+            revision: knowledge_revision,
         };
+        let evidence_record = EvidenceRecord {
+            revision: evidence_revision,
+            ..knowledge_record.clone()
+        };
+        self.records.insert(statement, knowledge_record);
         evidence_ledger.entries.push(EvidenceEntry {
-            record,
+            record: evidence_record,
             context: EvidenceContext {
                 execution_id: None,
                 resource: Some(key.as_str().to_owned()),
@@ -1191,6 +1196,7 @@ mod tests {
         );
         assert_eq!(event.reports.len(), 1);
         assert_eq!(event.reports[0].source.as_str(), "monitor-a");
+        assert_eq!(knowledge.get("service.status=healthy").unwrap().revision, 3);
         assert_eq!(
             ledger.entries().last().unwrap().record.source,
             "observation-revalidation"

@@ -27,6 +27,7 @@ pub enum RevalidationStoreError {
     InvalidData(String),
     DuplicateBatch,
     InvalidTransition,
+    EpistemicSnapshotConflict,
     IntegerOutOfRange,
 }
 
@@ -37,6 +38,7 @@ impl fmt::Display for RevalidationStoreError {
             Self::InvalidData(message) => write!(f, "invalid persisted data: {message}"),
             Self::DuplicateBatch => write!(f, "batch identifier already exists"),
             Self::InvalidTransition => write!(f, "invalid batch-item state transition"),
+            Self::EpistemicSnapshotConflict => write!(f, "epistemic snapshot changed since it was loaded"),
             Self::IntegerOutOfRange => write!(f, "value cannot be represented by SQLite INTEGER"),
         }
     }
@@ -102,6 +104,19 @@ pub struct PersistedBatchItem {
 pub enum UnknownItemResolution<'a> {
     ConfirmCompleted { outcome: &'a str },
     AuthorizeRetry,
+}
+
+/// Failure from an atomic epistemic-state update.
+#[derive(Debug)]
+pub enum EpistemicTransactionError<E> {
+    Operation(E),
+    Store(RevalidationStoreError),
+}
+
+impl<E> From<RevalidationStoreError> for EpistemicTransactionError<E> {
+    fn from(value: RevalidationStoreError) -> Self {
+        Self::Store(value)
+    }
 }
 
 pub struct SqliteRevalidationStore {
@@ -223,6 +238,115 @@ impl SqliteRevalidationStore {
         )?;
         transaction.commit()?;
         Ok(())
+    }
+
+    /// Apply one epistemic mutation against the exact snapshot currently
+    /// stored in SQLite. The database lock, optimistic comparison, validation,
+    /// and replacement are one transaction. Caller-owned values are changed
+    /// only after the SQLite commit succeeds.
+    pub fn transact_epistemic_state<R, E, F>(
+        &mut self,
+        knowledge: &mut KnowledgeBase,
+        evidence: &mut EvidenceLedger,
+        observations: &mut ObservationLedger,
+        update: F,
+    ) -> Result<R, EpistemicTransactionError<E>>
+    where
+        F: FnOnce(
+            &mut KnowledgeBase,
+            &mut EvidenceLedger,
+            &mut ObservationLedger,
+        ) -> Result<R, E>,
+    {
+        let transaction = self.connection.transaction()?;
+        let persisted = transaction
+            .query_row(
+                "SELECT knowledge_json, evidence_json, observation_json
+                 FROM epistemic_snapshots WHERE snapshot_id = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+
+        match persisted {
+            Some((knowledge_json, evidence_json, observation_json)) => {
+                let stored_knowledge: KnowledgeBase = serde_json::from_str(&knowledge_json)
+                    .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+                let stored_evidence: EvidenceLedger = serde_json::from_str(&evidence_json)
+                    .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+                let stored_observations: ObservationLedger =
+                    serde_json::from_str(&observation_json)
+                        .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+                if &stored_knowledge != knowledge
+                    || &stored_evidence != evidence
+                    || &stored_observations != observations
+                {
+                    return Err(EpistemicTransactionError::Store(
+                        RevalidationStoreError::EpistemicSnapshotConflict,
+                    ));
+                }
+            }
+            None => {
+                if knowledge != &KnowledgeBase::default()
+                    || evidence != &EvidenceLedger::default()
+                    || observations != &ObservationLedger::default()
+                {
+                    return Err(EpistemicTransactionError::Store(
+                        RevalidationStoreError::EpistemicSnapshotConflict,
+                    ));
+                }
+            }
+        }
+
+        let mut next_knowledge = knowledge.clone();
+        let mut next_evidence = evidence.clone();
+        let mut next_observations = observations.clone();
+        let result = update(
+            &mut next_knowledge,
+            &mut next_evidence,
+            &mut next_observations,
+        )
+        .map_err(EpistemicTransactionError::Operation)?;
+
+        next_knowledge
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        next_evidence
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+        next_observations
+            .validate_persisted()
+            .map_err(RevalidationStoreError::InvalidData)?;
+
+        let knowledge_json = serde_json::to_string(&next_knowledge)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let evidence_json = serde_json::to_string(&next_evidence)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+        let observation_json = serde_json::to_string(&next_observations)
+            .map_err(|error| RevalidationStoreError::InvalidData(error.to_string()))?;
+
+        transaction.execute(
+            "INSERT INTO epistemic_snapshots
+             (snapshot_id, knowledge_json, evidence_json, observation_json)
+             VALUES (1, ?1, ?2, ?3)
+             ON CONFLICT(snapshot_id) DO UPDATE SET
+                knowledge_json = excluded.knowledge_json,
+                evidence_json = excluded.evidence_json,
+                observation_json = excluded.observation_json",
+            params![knowledge_json, evidence_json, observation_json],
+        )?;
+        transaction.commit()?;
+
+        *knowledge = next_knowledge;
+        *evidence = next_evidence;
+        *observations = next_observations;
+        Ok(result)
     }
 
     /// Load and validate a complete epistemic snapshot. A missing snapshot is

@@ -757,7 +757,7 @@ impl<'a> PlanningKnowledgeView<'a> {
             if let Some((key, _)) = matching_key {
                 let active = self.knowledge.observation_eligibility.get(key)
                     == Some(&ObservationEligibility::Active);
-                let fresh = self.freshness.is_none_or(|(as_of_ms, max_age_ms)| {
+                let fresh = self.freshness.map_or(true, |(as_of_ms, max_age_ms)| {
                     self.knowledge.current_observation_freshness_at(key, as_of_ms, max_age_ms)
                         == Some(crate::observation::ObservationFreshness::Fresh)
                 });
@@ -1086,6 +1086,72 @@ mod tests {
             ledger.observation_eligibility_events()[0].current,
             ObservationEligibility::Revoked
         );
+    }
+
+    #[test]
+    fn planning_projection_excludes_stale_and_future_dated_promoted_observations() {
+        let (key, resolution) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &resolution)
+            .unwrap();
+
+        assert_eq!(
+            knowledge.current_observation_freshness_at(&key, 1_000, 100),
+            Some(crate::observation::ObservationFreshness::Fresh)
+        );
+        assert!(knowledge
+            .planning_view_at(1_000, 100)
+            .contains_observation("service.status=healthy"));
+        assert_eq!(
+            knowledge.current_observation_freshness_at(&key, 1_051, 100),
+            Some(crate::observation::ObservationFreshness::Stale)
+        );
+        assert!(!knowledge
+            .planning_view_at(1_051, 100)
+            .contains_observation("service.status=healthy"));
+        assert_eq!(
+            knowledge.current_observation_freshness_at(&key, 900, 100),
+            Some(crate::observation::ObservationFreshness::FutureDated)
+        );
+        assert!(!knowledge
+            .planning_view_at(900, 100)
+            .contains_observation("service.status=healthy"));
+        assert_eq!(
+            knowledge.observation_eligibility(&key),
+            Some(ObservationEligibility::Active)
+        );
+        assert_eq!(knowledge.current_observation_value(&key), Some("healthy"));
+    }
+
+    #[test]
+    fn revalidation_refreshes_the_timestamp_used_by_planning_projection() {
+        let (key, initial) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &initial)
+            .unwrap();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut refreshed = initial;
+        refreshed.reports[0].report.record.observed_at_ms = 1_900;
+        knowledge
+            .revalidate_observation_resolution(&mut ledger, &key, &refreshed)
+            .unwrap();
+
+        assert_eq!(
+            knowledge.current_observation_freshness_at(&key, 2_000, 100),
+            Some(crate::observation::ObservationFreshness::Fresh)
+        );
+        assert!(knowledge
+            .planning_view_at(2_000, 100)
+            .contains_observation("service.status=healthy"));
+        assert!(!knowledge
+            .planning_view_at(2_051, 100)
+            .contains_observation("service.status=healthy"));
     }
 
     #[test]

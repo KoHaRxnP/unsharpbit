@@ -68,6 +68,18 @@ pub struct ObservationEligibilityRecord {
     pub evidence_revision: u64,
 }
 
+/// Append-only record that fresh trusted evidence revalidated a current value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationRecord {
+    pub key: crate::observation::ObservationKey,
+    pub value: String,
+    pub previous_eligibility: ObservationEligibility,
+    pub current_eligibility: ObservationEligibility,
+    pub knowledge_revision: u64,
+    pub evidence_revision: u64,
+    pub reports: Vec<ObservationReportProvenance>,
+}
+
 /// Append-only link between a superseded promotion and its explicit correction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservationCorrectionRecord {
@@ -88,6 +100,7 @@ pub struct EvidenceLedger {
     observation_promotions: Vec<ObservationPromotionRecord>,
     observation_corrections: Vec<ObservationCorrectionRecord>,
     observation_eligibility_events: Vec<ObservationEligibilityRecord>,
+    observation_revalidations: Vec<ObservationRevalidationRecord>,
 }
 
 impl EvidenceLedger {
@@ -113,6 +126,10 @@ impl EvidenceLedger {
 
     pub fn observation_eligibility_events(&self) -> &[ObservationEligibilityRecord] {
         &self.observation_eligibility_events
+    }
+
+    pub fn observation_revalidations(&self) -> &[ObservationRevalidationRecord] {
+        &self.observation_revalidations
     }
 
     pub fn append(
@@ -176,6 +193,7 @@ pub enum KnowledgeError {
     NoCurrentObservation,
     ObservationCorrectionNotCandidate,
     ObservationEligibilityUnchanged,
+    ObservationRevalidationValueChanged,
 }
 
 /// Current-state index. Historical events belong in EvidenceLedger.
@@ -367,6 +385,86 @@ impl KnowledgeBase {
                 key: key.clone(),
                 value: value.clone(),
                 reports,
+            });
+        Ok(knowledge_revision)
+    }
+
+    /// Revalidate the current value using a new accepted resolution.
+    ///
+    /// The value must be unchanged. A different accepted value is a correction
+    /// and must use `correct_observation_resolution` explicitly. Successful
+    /// revalidation restores planning eligibility and appends full provenance.
+    pub fn revalidate_observation_resolution(
+        &mut self,
+        evidence_ledger: &mut EvidenceLedger,
+        key: &crate::observation::ObservationKey,
+        resolution: &crate::observation::ObservationResolution,
+    ) -> Result<u64, KnowledgeError> {
+        let current_value = self
+            .current_observation_value(key)
+            .map(str::to_owned)
+            .ok_or(KnowledgeError::NoCurrentObservation)?;
+        let previous_eligibility = self
+            .observation_eligibility(key)
+            .ok_or(KnowledgeError::NoCurrentObservation)?;
+
+        // Reuse the promotion validator against isolated clones. This validates
+        // accepted status, source identities, trusted/fresh reports, declared
+        // source coverage, and revision capacity without mutating live stores.
+        let mut probe_knowledge = self.clone();
+        let mut probe_ledger = evidence_ledger.clone();
+        probe_knowledge.promote_observation_resolution_inner(
+            &mut probe_ledger,
+            key,
+            resolution,
+        )?;
+        let promotion = probe_ledger
+            .observation_promotions
+            .last()
+            .ok_or(KnowledgeError::InvalidObservationPromotionProvenance)?;
+        if promotion.value != current_value {
+            return Err(KnowledgeError::ObservationRevalidationValueChanged);
+        }
+        if previous_eligibility == ObservationEligibility::Active {
+            return Err(KnowledgeError::ObservationEligibilityUnchanged);
+        }
+
+        let knowledge_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let evidence_revision = evidence_ledger
+            .revision
+            .checked_add(1)
+            .ok_or(KnowledgeError::RevisionOverflow)?;
+        let statement = format!("{}={}", key.as_str(), current_value);
+        let record = EvidenceRecord {
+            statement,
+            kind: EvidenceKind::Observation,
+            source: "observation-revalidation".to_owned(),
+            revision: evidence_revision,
+        };
+        evidence_ledger.entries.push(EvidenceEntry {
+            record,
+            context: EvidenceContext {
+                execution_id: None,
+                resource: Some(key.as_str().to_owned()),
+            },
+        });
+        self.observation_eligibility
+            .insert(key.clone(), ObservationEligibility::Active);
+        self.revision = knowledge_revision;
+        evidence_ledger.revision = evidence_revision;
+        evidence_ledger
+            .observation_revalidations
+            .push(ObservationRevalidationRecord {
+                key: key.clone(),
+                value: current_value,
+                previous_eligibility,
+                current_eligibility: ObservationEligibility::Active,
+                knowledge_revision,
+                evidence_revision,
+                reports: promotion.reports.clone(),
             });
         Ok(knowledge_revision)
     }

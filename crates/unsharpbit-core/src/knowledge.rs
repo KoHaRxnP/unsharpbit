@@ -1,5 +1,5 @@
 //! Provenance-aware current knowledge and append-only evidence history.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EvidenceKind {
@@ -210,13 +210,21 @@ impl KnowledgeBase {
             .ok_or(KnowledgeError::EmptyObservationPromotionValue)?;
 
         let mut reports = Vec::new();
+        let mut supporting_sources = BTreeSet::new();
         for item in &resolution.reports {
-            if item.report.record.key != *key
-                || item.report.freshness != ObservationFreshness::Fresh
+            if item.report.record.key != *key {
+                continue;
+            }
+            if item.report.freshness != ObservationFreshness::Fresh
                 || item.trust.status != SourceTrustStatus::Trusted
-                || item.report.record.value != *value
             {
                 continue;
+            }
+            if item.trust.source != item.report.record.source
+                || item.report.record.value != *value
+                || !supporting_sources.insert(item.report.record.source.clone())
+            {
+                return Err(KnowledgeError::InvalidObservationPromotionProvenance);
             }
             reports.push(ObservationReportProvenance {
                 source: item.report.record.source.clone(),
@@ -227,11 +235,14 @@ impl KnowledgeBase {
             });
         }
 
+        let declared_sources = resolution
+            .trusted_fresh_sources
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>();
         if reports.is_empty()
-            || reports.len() != resolution.trusted_fresh_sources.len()
-            || reports
-                .iter()
-                .any(|report| !resolution.trusted_fresh_sources.contains(&report.source))
+            || supporting_sources != declared_sources
+            || declared_sources.len() != resolution.trusted_fresh_sources.len()
         {
             return Err(KnowledgeError::InvalidObservationPromotionProvenance);
         }
@@ -509,6 +520,22 @@ mod tests {
         assert_eq!(ledger.revision(), 0);
         assert!(ledger.entries().is_empty());
         assert!(ledger.observation_promotions().is_empty());
+    }
+
+    #[test]
+    fn promotion_rejects_forged_source_trust_identity() {
+        let (key, mut resolution) = accepted_resolution_fixture();
+        resolution.reports[0].trust.source =
+            crate::observation::ObservationSourceId::new("different-source").unwrap();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+
+        assert_eq!(
+            knowledge.promote_observation_resolution(&mut ledger, &key, &resolution),
+            Err(KnowledgeError::InvalidObservationPromotionProvenance)
+        );
+        assert_eq!(knowledge.revision(), 0);
+        assert_eq!(ledger.revision(), 0);
     }
 
     #[test]

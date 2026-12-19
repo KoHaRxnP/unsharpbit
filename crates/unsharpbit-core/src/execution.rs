@@ -3657,7 +3657,10 @@ impl ObservationRevalidationRetryTracker {
     /// The core does not choose a storage format or claim crash durability.
     pub fn snapshot(
         &self,
-    ) -> Vec<(crate::observation::ObservationKey, ObservationRevalidationRetryState)> {
+    ) -> Vec<(
+        crate::observation::ObservationKey,
+        ObservationRevalidationRetryState,
+    )> {
         self.states
             .iter()
             .map(|(key, state)| (key.clone(), state.clone()))
@@ -3666,7 +3669,10 @@ impl ObservationRevalidationRetryTracker {
 
     /// Restore a snapshot after rejecting duplicate keys and malformed timing.
     pub fn from_snapshot(
-        entries: Vec<(crate::observation::ObservationKey, ObservationRevalidationRetryState)>,
+        entries: Vec<(
+            crate::observation::ObservationKey,
+            ObservationRevalidationRetryState,
+        )>,
     ) -> Result<Self, ObservationRevalidationRetrySnapshotError> {
         let mut states = BTreeMap::new();
         for (key, state) in entries {
@@ -3704,19 +3710,23 @@ impl ObservationRevalidationRetryTracker {
                 "failure:{}:{:?}:{}",
                 state.consecutive_failures,
                 state.reason,
-                state.retry_after_ms.map_or_else(|| "blocked".to_owned(), |at| at.to_string())
+                state
+                    .retry_after_ms
+                    .map_or_else(|| "blocked".to_owned(), |at| at.to_string())
             ),
         };
         let statement = format!("observation-revalidation-retry:{}:{}", key.as_str(), status);
-        ledger.append(
-            statement,
-            EvidenceKind::Unknown,
-            "observation-revalidation-retry",
-            EvidenceContext {
-                execution_id: None,
-                resource: Some(key.as_str().to_owned()),
-            },
-        ).map(Some)
+        ledger
+            .append(
+                statement,
+                EvidenceKind::Unknown,
+                "observation-revalidation-retry",
+                EvidenceContext {
+                    execution_id: None,
+                    resource: Some(key.as_str().to_owned()),
+                },
+            )
+            .map(Some)
     }
 
     /// A retry is due only when a retry timestamp exists and has been reached.
@@ -3843,7 +3853,10 @@ impl ObservationRevalidationFairnessTracker {
 
     pub fn snapshot(
         &self,
-    ) -> Vec<(crate::observation::ObservationKey, ObservationRevalidationDeferralState)> {
+    ) -> Vec<(
+        crate::observation::ObservationKey,
+        ObservationRevalidationDeferralState,
+    )> {
         self.states
             .iter()
             .map(|(key, state)| (key.clone(), state.clone()))
@@ -4026,19 +4039,24 @@ pub fn schedule_observation_revalidations_with_fairness(
     budget: u64,
     policy: ObservationRevalidationFairnessPolicy,
 ) -> ObservationRevalidationSchedule {
-    let mut full = schedule_observation_revalidations(knowledge, as_of_ms, estimated_costs, u64::MAX);
+    let mut full =
+        schedule_observation_revalidations(knowledge, as_of_ms, estimated_costs, u64::MAX);
     let mut candidates = std::mem::take(&mut full.selected);
 
     fn priority(reasons: &[ObservationRevalidationReason]) -> u8 {
-        reasons.iter().map(|reason| match reason {
-            ObservationRevalidationReason::Revoked => 0,
-            ObservationRevalidationReason::NeedsRevalidation => 1,
-            ObservationRevalidationReason::StaleEvidence
-            | ObservationRevalidationReason::FutureDatedEvidence
-            | ObservationRevalidationReason::MissingFreshnessEvidence => 2,
-            ObservationRevalidationReason::UntrustedSource => 3,
-            ObservationRevalidationReason::MissingRequiredSources => 4,
-        }).min().unwrap_or(u8::MAX)
+        reasons
+            .iter()
+            .map(|reason| match reason {
+                ObservationRevalidationReason::Revoked => 0,
+                ObservationRevalidationReason::NeedsRevalidation => 1,
+                ObservationRevalidationReason::StaleEvidence
+                | ObservationRevalidationReason::FutureDatedEvidence
+                | ObservationRevalidationReason::MissingFreshnessEvidence => 2,
+                ObservationRevalidationReason::UntrustedSource => 3,
+                ObservationRevalidationReason::MissingRequiredSources => 4,
+            })
+            .min()
+            .unwrap_or(u8::MAX)
     }
 
     candidates.sort_by(|left, right| {
@@ -4132,12 +4150,7 @@ pub fn schedule_observation_revalidations_with_policies(
     budget: u64,
     fairness_policy: ObservationRevalidationFairnessPolicy,
 ) -> ObservationRevalidationSchedule {
-    let full = schedule_observation_revalidations(
-        knowledge,
-        as_of_ms,
-        estimated_costs,
-        u64::MAX,
-    );
+    let full = schedule_observation_revalidations(knowledge, as_of_ms, estimated_costs, u64::MAX);
     let mut candidates = Vec::new();
     let mut deferred = full.deferred;
 
@@ -4883,7 +4896,10 @@ mod observation_revalidation_adapter_tests {
             .unwrap();
 
         assert_eq!(revision, ledger.revision());
-        assert_eq!(ledger.entries().last().unwrap().record.kind, EvidenceKind::Unknown);
+        assert_eq!(
+            ledger.entries().last().unwrap().record.kind,
+            EvidenceKind::Unknown
+        );
         assert_eq!(
             ledger.entries().last().unwrap().record.source,
             "observation-revalidation-retry"
@@ -4959,7 +4975,10 @@ mod observation_revalidation_adapter_tests {
         assert_eq!(first.selected[0].key, earlier_key);
         assert_eq!(first.deferred[0].key, later_key);
         assert_eq!(
-            fairness.state(&later_key).unwrap().consecutive_budget_deferrals,
+            fairness
+                .state(&later_key)
+                .unwrap()
+                .consecutive_budget_deferrals,
             1
         );
 
@@ -5032,7 +5051,10 @@ mod observation_revalidation_adapter_tests {
         ));
         assert!(retries.state(&key).is_none());
         assert!(report.retry_audit_errors.is_empty());
-        assert_eq!(ledger.entries().last().unwrap().record.source, "observation-revalidation-retry");
+        assert_eq!(
+            ledger.entries().last().unwrap().record.source,
+            "observation-revalidation-retry"
+        );
     }
 
     #[test]
@@ -5072,10 +5094,7 @@ mod observation_revalidation_adapter_tests {
             &failed.batch.items[0].result,
             Err(ObservationRevalidationError::Adapter(_))
         ));
-        assert_eq!(
-            retries.state(&key).unwrap().retry_after_ms,
-            Some(1_010)
-        );
+        assert_eq!(retries.state(&key).unwrap().retry_after_ms, Some(1_010));
 
         let waiting = schedule_observation_revalidations_with_policies(
             &knowledge,

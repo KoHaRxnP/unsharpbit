@@ -4563,6 +4563,37 @@ mod observation_revalidation_adapter_tests {
     }
 
     #[test]
+    fn retry_aware_scheduler_defers_until_backoff_expires() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut tracker = ObservationRevalidationRetryTracker::default();
+        let policy = ObservationRevalidationRetryPolicy {
+            base_delay_ms: 10,
+            max_delay_ms: 40,
+        };
+        let error = ObservationRevalidationError::Adapter("temporary".to_owned());
+        tracker.record_result(key.clone(), 1_000, Err(&error), policy);
+        let costs = [(key.clone(), 2)].into_iter().collect();
+
+        let deferred =
+            schedule_observation_revalidations_with_retries(&knowledge, &tracker, 1_009, &costs, 2);
+        assert!(deferred.selected.is_empty());
+        assert_eq!(deferred.estimated_cost, 0);
+        assert_eq!(deferred.deferred[0].key, key);
+        assert_eq!(
+            deferred.deferred[0].deferral,
+            ObservationRevalidationDeferral::RetryBackoff
+        );
+
+        let due =
+            schedule_observation_revalidations_with_retries(&knowledge, &tracker, 1_010, &costs, 2);
+        assert_eq!(due.selected.len(), 1);
+        assert_eq!(due.selected[0].estimated_cost, 2);
+    }
+
+    #[test]
     fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
         let (knowledge, _ledger, key) = setup();
         let schedule = schedule_observation_revalidations(&knowledge, 1_000, &BTreeMap::new(), 100);

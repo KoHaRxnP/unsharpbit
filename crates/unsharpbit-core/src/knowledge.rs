@@ -420,24 +420,9 @@ impl KnowledgeBase {
         });
         let fresh_enough = policy.is_none()
             || freshness == Some(crate::observation::ObservationFreshness::Fresh);
-        let reports = self.current_provenance_for(key, &value).unwrap_or_default();
-        let sources_trusted = !reports.is_empty()
-            && reports.iter().all(|report| {
-                report.trust.status == crate::observation::SourceTrustStatus::Trusted
-                    && report.trust.source == report.source
-            });
-        let present_sources = reports.iter().map(|report| report.source.clone()).collect::<BTreeSet<_>>();
-        let coverage_policy = self.observation_coverage_policy(key).cloned();
-        let missing_sources = coverage_policy.as_ref().map_or_else(BTreeSet::new, |coverage| {
-            coverage.required_sources.difference(&present_sources).cloned().collect()
-        });
-        let coverage_complete = coverage_policy.is_none() || missing_sources.is_empty();
-        let coverage = ObservationCoverageAssessment {
-            policy: coverage_policy,
-            present_sources,
-            missing_sources,
-            complete: coverage_complete,
-        };
+        let (sources_trusted, coverage) =
+            self.assess_observation_sources_and_coverage(key, &value);
+        let coverage_complete = coverage.complete;
         Some(ObservationPlanningAssessment {
             key: key.clone(),
             value,
@@ -508,6 +493,49 @@ impl KnowledgeBase {
         self.current_observation_provenance
             .get(key)
             .map(|reports| reports.iter().collect())
+    }
+
+    fn assess_observation_sources_and_coverage(
+        &self,
+        key: &crate::observation::ObservationKey,
+        value: &str,
+    ) -> (bool, ObservationCoverageAssessment) {
+        let reports = self.current_provenance_for(key, value).unwrap_or_default();
+        let sources_trusted = !reports.is_empty()
+            && reports.iter().all(|report| {
+                report.trust.status == crate::observation::SourceTrustStatus::Trusted
+                    && report.trust.source == report.source
+            });
+        let present_sources = reports
+            .iter()
+            .map(|report| report.source.clone())
+            .collect::<BTreeSet<_>>();
+        let policy = self.observation_coverage_policy(key).cloned();
+        let missing_sources = policy.as_ref().map_or_else(BTreeSet::new, |coverage| {
+            coverage
+                .required_sources
+                .difference(&present_sources)
+                .cloned()
+                .collect()
+        });
+        let complete = policy.is_none() || missing_sources.is_empty();
+        (
+            sources_trusted,
+            ObservationCoverageAssessment {
+                policy,
+                present_sources,
+                missing_sources,
+                complete,
+            },
+        )
+    }
+
+    fn observation_sources_suitable(&self, key: &crate::observation::ObservationKey) -> bool {
+        let Some(value) = self.current_observation_value(key) else {
+            return false;
+        };
+        let (trusted, coverage) = self.assess_observation_sources_and_coverage(key, value);
+        trusted && coverage.complete
     }
 
     /// Current explicitly promoted value for an observation key.
@@ -1030,7 +1058,7 @@ impl<'a> PlanningKnowledgeView<'a> {
                             self.knowledge.current_observation_freshness_at(key, as_of_ms, max_age_ms)
                                 == Some(crate::observation::ObservationFreshness::Fresh)
                         });
-                        active && fresh
+                        active && fresh && self.knowledge.observation_sources_suitable(key)
                     };
                     return eligible.then_some(record.statement.as_str());
                 }

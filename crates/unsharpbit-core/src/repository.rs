@@ -99,7 +99,6 @@ pub struct RepositoryAdapter {
     limits: RepositoryLimits,
 }
 
-
 /// A deliberately narrow file mutation. None expected content means the target
 /// must not exist; None replacement content means delete it. Parent directories
 /// are never created and repository-defined code is never executed.

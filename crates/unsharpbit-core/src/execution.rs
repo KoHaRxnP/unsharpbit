@@ -5408,6 +5408,122 @@ mod observation_revalidation_adapter_tests {
     }
 
     #[test]
+    fn persisted_controller_resumes_only_pending_batch_items() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut adapter = FixedRevalidator {
+            resolution: resolution("monitor-a", 2, 1_010, "healthy"),
+        };
+        let controller = ObservationRevalidationController {
+            retry_policy: ObservationRevalidationRetryPolicy {
+                base_delay_ms: 10,
+                max_delay_ms: 100,
+            },
+            fairness_policy: ObservationRevalidationFairnessPolicy {
+                promotion_after_ms: 50,
+            },
+        };
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let mut retries = ObservationRevalidationRetryTracker::default();
+        let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
+            .unwrap();
+        store
+            .create_batch(
+                "resume-pending",
+                1_000,
+                2,
+                1_000,
+                &[(key.clone(), 2)],
+            )
+            .unwrap();
+
+        let report = controller
+            .resume_batch_persisted(
+                &mut adapter,
+                "resume-pending",
+                1_010,
+                &mut knowledge,
+                &mut ledger,
+                &fairness,
+                &mut retries,
+                &mut store,
+            )
+            .unwrap();
+
+        assert_eq!(report.batch.items.len(), 1);
+        assert_eq!(report.batch.items[0].estimated_cost, 2);
+        assert_eq!(
+            store.batch_items("resume-pending").unwrap()[0].status,
+            crate::revalidation_store::PersistedBatchItemStatus::Completed
+        );
+    }
+
+    #[test]
+    fn persisted_batch_resume_keeps_explicit_correction_blocked() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let mut adapter = FailingRevalidator;
+        let controller = ObservationRevalidationController {
+            retry_policy: ObservationRevalidationRetryPolicy {
+                base_delay_ms: 10,
+                max_delay_ms: 100,
+            },
+            fairness_policy: ObservationRevalidationFairnessPolicy {
+                promotion_after_ms: 50,
+            },
+        };
+        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let mut retries = ObservationRevalidationRetryTracker::from_snapshot(vec![(
+            key.clone(),
+            ObservationRevalidationRetryState {
+                consecutive_failures: 1,
+                last_attempt_at_ms: 900,
+                retry_after_ms: None,
+                reason: ObservationRevalidationRetryReason::ExplicitCorrectionRequired,
+            },
+        )])
+        .unwrap();
+        let mut store = crate::revalidation_store::SqliteRevalidationStore::open_in_memory()
+            .unwrap();
+        store
+            .create_batch(
+                "resume-blocked",
+                1_000,
+                1,
+                1_000,
+                &[(key.clone(), 1)],
+            )
+            .unwrap();
+
+        let report = controller
+            .resume_batch_persisted(
+                &mut adapter,
+                "resume-blocked",
+                1_000,
+                &mut knowledge,
+                &mut ledger,
+                &fairness,
+                &mut retries,
+                &mut store,
+            )
+            .unwrap();
+
+        assert!(report.batch.items.is_empty());
+        assert_eq!(
+            report.batch.deferred[0].deferral,
+            ObservationRevalidationDeferral::RetryBlocked
+        );
+        assert_eq!(
+            store.batch_items("resume-blocked").unwrap()[0].status,
+            crate::revalidation_store::PersistedBatchItemStatus::Pending
+        );
+    }
+
+    #[test]
     fn persisted_controller_claims_and_completes_item_with_tracker_state() {
         let (mut knowledge, mut ledger, key) = setup();
         knowledge

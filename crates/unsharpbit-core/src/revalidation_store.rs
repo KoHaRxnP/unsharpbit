@@ -178,7 +178,7 @@ impl SqliteRevalidationStore {
             let mut statement = transaction.prepare(
                 "INSERT INTO retry_state
                  (observation_key, consecutive_failures, last_attempt_at_ms, retry_after_ms, reason)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",,
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for (key, state) in retries.snapshot() {
                 statement.execute(params![
@@ -321,7 +321,7 @@ impl SqliteRevalidationStore {
         };
         let inserted = transaction.execute(
             "INSERT OR IGNORE INTO batches (batch_id, as_of_ms, budget, created_at_ms, status)
-             VALUES (?1, ?2, ?3, ?4, ?5)",,
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 batch_id,
                 to_i64(as_of_ms)?,
@@ -414,7 +414,7 @@ impl SqliteRevalidationStore {
         };
         let inserted = transaction.execute(
             "INSERT OR IGNORE INTO batches (batch_id, as_of_ms, budget, created_at_ms, status)
-             VALUES (?1, ?2, ?3, ?4, ?5)",,
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 batch_id,
                 to_i64(as_of_ms)?,

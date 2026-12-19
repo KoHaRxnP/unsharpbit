@@ -1102,7 +1102,7 @@ mod tests {
                 &mut knowledge,
                 &mut evidence,
                 &mut observations,
-                |knowledge, _, _| -> Result<(), ()> {
+                |knowledge, _, _| -> Result<u64, ()> {
                     knowledge
                         .observe("service.status=ready", "first")
                         .map_err(|_| ())
@@ -1117,7 +1117,7 @@ mod tests {
             &mut stale_knowledge,
             &mut stale_evidence,
             &mut stale_observations,
-            |knowledge, _, _| -> Result<(), ()> {
+            |knowledge, _, _| -> Result<u64, ()> {
                 knowledge
                     .observe("service.status=offline", "stale")
                     .map_err(|_| ())
@@ -1175,7 +1175,7 @@ mod tests {
 
     #[test]
     fn corrupted_epistemic_snapshot_is_rejected() {
-        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let store = SqliteRevalidationStore::open_in_memory().unwrap();
         store
             .connection
             .execute(

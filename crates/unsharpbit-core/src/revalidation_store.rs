@@ -1256,6 +1256,107 @@ mod tests {
     }
 
     #[test]
+    fn batch_completion_commits_epistemic_and_tracker_state_together() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let mut knowledge = KnowledgeBase::default();
+        let mut evidence = EvidenceLedger::default();
+        let mut observations = ObservationLedger::default();
+        store
+            .save_epistemic_state(&knowledge, &evidence, &observations)
+            .unwrap();
+
+        let observation_key = key("service.status");
+        store
+            .create_batch("atomic-batch", 100, 10, 100, &[(observation_key.clone(), 1)])
+            .unwrap();
+        assert!(store.claim_item("atomic-batch", &observation_key).unwrap());
+
+        let retries = ObservationRevalidationRetryTracker::default();
+        let fairness = ObservationRevalidationFairnessTracker::default();
+        store
+            .complete_item_with_epistemic_state(
+                "atomic-batch",
+                &observation_key,
+                "accepted",
+                &mut knowledge,
+                &mut evidence,
+                &mut observations,
+                &retries,
+                &fairness,
+                |knowledge, evidence, _| -> Result<(), ()> {
+                    knowledge.observe("service.status=ready", "test").map_err(|_| ())?;
+                    evidence
+                        .append(
+                            "service.status=ready",
+                            crate::knowledge::EvidenceKind::Observation,
+                            "test",
+                            crate::knowledge::EvidenceContext::default(),
+                        )
+                        .map_err(|_| ())?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        let (persisted_knowledge, persisted_evidence, persisted_observations) =
+            store.load_epistemic_state().unwrap().unwrap();
+        assert_eq!(persisted_knowledge, knowledge);
+        assert_eq!(persisted_evidence, evidence);
+        assert_eq!(persisted_observations, observations);
+        let items = store.batch_items("atomic-batch").unwrap();
+        assert_eq!(items[0].status, PersistedBatchItemStatus::Completed);
+        assert_eq!(items[0].outcome.as_deref(), Some("accepted"));
+    }
+
+    #[test]
+    fn failed_atomic_batch_completion_preserves_running_item_and_memory() {
+        let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
+        let mut knowledge = KnowledgeBase::default();
+        let mut evidence = EvidenceLedger::default();
+        let mut observations = ObservationLedger::default();
+        store
+            .save_epistemic_state(&knowledge, &evidence, &observations)
+            .unwrap();
+
+        let observation_key = key("service.status");
+        store
+            .create_batch("failed-atomic-batch", 100, 10, 100, &[(observation_key.clone(), 1)])
+            .unwrap();
+        assert!(store
+            .claim_item("failed-atomic-batch", &observation_key)
+            .unwrap());
+
+        let retries = ObservationRevalidationRetryTracker::default();
+        let fairness = ObservationRevalidationFairnessTracker::default();
+        let result = store.complete_item_with_epistemic_state(
+            "failed-atomic-batch",
+            &observation_key,
+            "accepted",
+            &mut knowledge,
+            &mut evidence,
+            &mut observations,
+            &retries,
+            &fairness,
+            |knowledge, _, _| -> Result<(), ()> {
+                knowledge.observe("service.status=ready", "test").map_err(|_| ())?;
+                Err(())
+            },
+        );
+
+        assert!(matches!(
+            result,
+            Err(EpistemicTransactionError::Operation(()))
+        ));
+        assert_eq!(knowledge, KnowledgeBase::default());
+        assert_eq!(evidence, EvidenceLedger::default());
+        assert_eq!(observations, ObservationLedger::default());
+        let items = store.batch_items("failed-atomic-batch").unwrap();
+        assert_eq!(items[0].status, PersistedBatchItemStatus::Running);
+        let (persisted_knowledge, _, _) = store.load_epistemic_state().unwrap().unwrap();
+        assert_eq!(persisted_knowledge, KnowledgeBase::default());
+    }
+
+    #[test]
     fn epistemic_state_round_trips_as_one_validated_snapshot() {
         let mut store = SqliteRevalidationStore::open_in_memory().unwrap();
         assert!(store.load_epistemic_state().unwrap().is_none());

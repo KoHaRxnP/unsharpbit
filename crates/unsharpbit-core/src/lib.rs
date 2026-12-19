@@ -21,9 +21,9 @@ pub mod observation;
 pub mod observation_reassessment;
 pub mod relational_model;
 pub mod repository;
-pub mod revalidation_store;
 pub mod repository_index;
 pub mod repository_model;
+pub mod revalidation_store;
 pub mod verification;
 
 /// Epistemic status of a statement recorded in a state.

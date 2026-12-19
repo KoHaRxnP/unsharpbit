@@ -3670,7 +3670,10 @@ impl ObservationRevalidationRetryTracker {
     ) -> Result<Self, ObservationRevalidationRetrySnapshotError> {
         let mut states = BTreeMap::new();
         for (key, state) in entries {
-            if state.retry_after_ms.is_some_and(|retry_after| retry_after < state.last_attempt_at_ms) {
+            if state
+                .retry_after_ms
+                .is_some_and(|retry_after| retry_after < state.last_attempt_at_ms)
+            {
                 return Err(ObservationRevalidationRetrySnapshotError::RetryBeforeAttempt);
             }
             if states.insert(key, state).is_some() {
@@ -3841,7 +3844,10 @@ impl ObservationRevalidationFairnessTracker {
     pub fn snapshot(
         &self,
     ) -> Vec<(crate::observation::ObservationKey, ObservationRevalidationDeferralState)> {
-        self.states.iter().map(|(key, state)| (key.clone(), state.clone())).collect()
+        self.states
+            .iter()
+            .map(|(key, state)| (key.clone(), state.clone()))
+            .collect()
     }
 
     /// Update history after a schedule. Selected candidates reset their waiting history;
@@ -4039,11 +4045,14 @@ pub fn schedule_observation_revalidations_with_fairness(
             .unwrap_or(0);
         let left_aged = left_state.is_some() && left_age >= policy.promotion_after_ms;
         let right_aged = right_state.is_some() && right_age >= policy.promotion_after_ms;
-        right_aged.cmp(&left_aged)
-            .then_with(|| if left_aged && right_aged {
-                right_age.cmp(&left_age)
-            } else {
-                std::cmp::Ordering::Equal
+        right_aged
+            .cmp(&left_aged)
+            .then_with(|| {
+                if left_aged && right_aged {
+                    right_age.cmp(&left_age)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
             })
             .then_with(|| priority(&left.reasons).cmp(&priority(&right.reasons)))
             .then_with(|| left.key.cmp(&right.key))

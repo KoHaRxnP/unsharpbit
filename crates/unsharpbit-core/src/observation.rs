@@ -747,9 +747,7 @@ mod source_trust_tests {
     #[test]
     fn untrusted_disagreement_is_visible_but_does_not_override_trusted_report() {
         let mut ledger = ObservationLedger::new();
-        ledger
-            .append(record("trusted", 1, 950, "healthy"))
-            .unwrap();
+        ledger.append(record("trusted", 1, 950, "healthy")).unwrap();
         ledger
             .append(record("unverified", 1, 950, "degraded"))
             .unwrap();
@@ -772,7 +770,9 @@ mod source_trust_tests {
     #[test]
     fn conflicting_trusted_sources_remain_unresolved() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 950, "healthy")).unwrap();
+        ledger
+            .append(record("monitor-a", 1, 950, "healthy"))
+            .unwrap();
         ledger
             .append(record("monitor-b", 1, 950, "degraded"))
             .unwrap();
@@ -794,7 +794,9 @@ mod source_trust_tests {
     #[test]
     fn resolution_requires_minimum_trusted_source_count() {
         let mut ledger = ObservationLedger::new();
-        ledger.append(record("monitor-a", 1, 950, "healthy")).unwrap();
+        ledger
+            .append(record("monitor-a", 1, 950, "healthy"))
+            .unwrap();
         add_trusted_source(&mut ledger, "monitor-a");
         let mut policy = resolution_policy();
         policy.minimum_trusted_sources = 2;
@@ -816,9 +818,7 @@ mod source_trust_tests {
     #[test]
     fn resolution_never_accepts_stale_or_future_reports() {
         let mut ledger = ObservationLedger::new();
-        ledger
-            .append(record("stale", 1, 100, "healthy"))
-            .unwrap();
+        ledger.append(record("stale", 1, 100, "healthy")).unwrap();
         ledger
             .append(record("future", 1, 1_100, "healthy"))
             .unwrap();

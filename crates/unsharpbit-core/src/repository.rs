@@ -1,8 +1,8 @@
-//! Bounded, read-only inspection of a local repository.
+//! Bounded repository inspection and explicitly requested file changes.
 //!
 //! The adapter never invokes Git, Cargo, a shell, or repository-defined code.
-//! It skips symlinks during traversal and only reads selected files beneath
-//! the canonical repository root.
+//! Inspection skips symlinks; selected file reads and guarded mutations are
+//! constrained to the canonical repository root.
 
 use crate::{
     execution::{ExecutionObservation, SnapshotProvider},
@@ -111,7 +111,11 @@ pub struct RepositoryFileChange {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RepositoryChangeStatus { Created, Replaced, Deleted }
+pub enum RepositoryChangeStatus {
+    Created,
+    Replaced,
+    Deleted,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryChangeOutcome {
@@ -312,7 +316,9 @@ impl RepositoryAdapter {
     ) -> Result<RepositoryChangeOutcome, RepositoryError> {
         let relative = &change.path;
         if relative.as_os_str().is_empty()
-            || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+            || relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
             || (change.expected_content.is_none() && change.replacement_content.is_none())
         {
             return Err(RepositoryError::InvalidChange(relative.clone()));
@@ -320,7 +326,8 @@ impl RepositoryAdapter {
         if let Some(replacement) = &change.replacement_content {
             if replacement.len() as u64 > self.limits.max_file_bytes {
                 return Err(RepositoryError::FileTooLarge {
-                    path: relative.clone(), size: replacement.len() as u64,
+                        path: relative.clone(),
+                    size: replacement.len() as u64,
                     limit: self.limits.max_file_bytes,
                 });
             }
@@ -397,7 +404,9 @@ impl RepositoryAdapter {
                     .map_err(|source| RepositoryError::Io { path: target.clone(), source })?;
                 Ok::<(), RepositoryError>(())
             })();
-            if write_result.is_err() { let _ = fs::remove_file(&temporary); }
+                if write_result.is_err() {
+                let _ = fs::remove_file(&temporary);
+            }
             write_result?;
         } else {
             fs::remove_file(&target)

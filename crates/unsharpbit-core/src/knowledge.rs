@@ -660,6 +660,86 @@ mod tests {
     }
 
     #[test]
+    fn explicit_correction_preserves_history_and_updates_planning_projection() {
+        let (key, initial) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &initial)
+            .unwrap();
+
+        let mut corrected = initial.clone();
+        corrected.accepted_value = Some("degraded".to_owned());
+        corrected.reports[0].report.record.value = "degraded".to_owned();
+        let revision = knowledge
+            .correct_observation_resolution(&mut ledger, &key, &corrected)
+            .unwrap();
+
+        assert_eq!(revision, 2);
+        assert_eq!(
+            knowledge.current_observation_value(&key),
+            Some("degraded")
+        );
+        assert!(!knowledge.is_observed("service.status=healthy"));
+        assert!(knowledge.is_observed("service.status=degraded"));
+        assert_eq!(
+            knowledge
+                .planning_view()
+                .observed_statements()
+                .collect::<Vec<_>>(),
+            ["service.status=degraded"]
+        );
+        assert_eq!(ledger.observation_promotions().len(), 2);
+        assert_eq!(ledger.observation_corrections().len(), 1);
+        let correction = &ledger.observation_corrections()[0];
+        assert_eq!(correction.previous_value, "healthy");
+        assert_eq!(correction.corrected_value, "degraded");
+        assert_eq!(correction.previous_knowledge_revision, 1);
+        assert_eq!(correction.new_knowledge_revision, 2);
+        assert_eq!(correction.promotion_evidence_revision, 2);
+        assert_eq!(correction.correction_evidence_revision, 3);
+        assert_eq!(ledger.revision(), 3);
+    }
+
+    #[test]
+    fn correction_rejects_unresolved_resolution_without_mutation() {
+        let (key, initial) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &initial)
+            .unwrap();
+        let mut unresolved = initial;
+        unresolved.status = crate::observation::ObservationResolutionStatus::Conflicting;
+        unresolved.accepted_value = None;
+
+        let knowledge_before = knowledge.clone();
+        let ledger_before = ledger.clone();
+        assert_eq!(
+            knowledge.correct_observation_resolution(&mut ledger, &key, &unresolved),
+            Err(KnowledgeError::ObservationCorrectionNotCandidate)
+        );
+        assert_eq!(knowledge, knowledge_before);
+        assert_eq!(ledger, ledger_before);
+    }
+
+    #[test]
+    fn ordinary_promotion_cannot_bypass_explicit_correction() {
+        let (key, initial) = accepted_resolution_fixture();
+        let mut knowledge = KnowledgeBase::new();
+        let mut ledger = EvidenceLedger::new();
+        knowledge
+            .promote_observation_resolution(&mut ledger, &key, &initial)
+            .unwrap();
+        assert_eq!(
+            knowledge.promote_observation_resolution(&mut ledger, &key, &initial),
+            Err(KnowledgeError::ObservationAlreadyPromoted)
+        );
+        assert_eq!(knowledge.current_observation_value(&key), Some("healthy"));
+        assert_eq!(ledger.observation_promotions().len(), 1);
+    }
+
+    #[test]
     fn invalid_knowledge_records_are_atomic() {
         let mut k = KnowledgeBase::new();
         assert_eq!(k.observe(" ", "probe"), Err(KnowledgeError::EmptyStatement));

@@ -280,7 +280,7 @@ impl KnowledgeBase {
         let statement = format!("observation-freshness-policy:{}", key.as_str());
         let record = EvidenceRecord {
             statement: statement.clone(),
-            kind: EvidenceKind::Observation,
+            kind: EvidenceKind::Unknown,
             source: "observation-freshness-policy".to_owned(),
             revision: knowledge_revision,
         };

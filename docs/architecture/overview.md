@@ -721,3 +721,29 @@ to changing observations. The correction event is an audit link, not proof
 that the previous value was objectively false. Persistence, authentication,
 concurrent-writer isolation, and tamper resistance are not provided by these
 in-memory structures.
+
+
+## Explicit observation eligibility and revocation
+
+A promoted observation now has a separate planning-eligibility state:
+`Active`, `NeedsRevalidation`, or `Revoked`. Promotion starts as
+`Active`. Callers can explicitly suspend it with
+`mark_observation_needs_revalidation` or revoke it with
+`revoke_observation`. Both operations preserve the promoted value and its
+source provenance while removing that value from the observation-only
+planning projection.
+
+Every eligibility transition appends an `ObservationEligibilityRecord`
+containing the key, value, prior and new eligibility, and both store revisions.
+Repeated transitions to the same state are rejected without mutation.
+Eligibility is deliberately not inferred automatically from source agreement,
+report freshness, or a changed trust assessment: a caller must explicitly
+authorize the transition after evaluating new evidence. Revalidation and
+reactivation from a fresh accepted resolution remain separate operations and
+are not implied by marking a value for review.
+
+The distinction matters operationally: `NeedsRevalidation` means the value
+is withheld pending new evidence; `Revoked` means an explicit decision has
+withdrawn its planning eligibility. Neither state erases history or proves
+the underlying proposition false. The lifecycle remains in-memory and does
+not authenticate the caller's decision or external evidence.

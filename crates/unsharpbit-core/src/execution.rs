@@ -3859,6 +3859,9 @@ impl ObservationRevalidationFairnessTracker {
         }
         for deferred in &schedule.deferred {
             current_keys.insert(deferred.key.clone());
+            if deferred.deferral == ObservationRevalidationDeferral::RetryBackoff {
+                continue;
+            }
             if deferred.deferral != ObservationRevalidationDeferral::BudgetExceeded {
                 self.states.remove(&deferred.key);
                 continue;
@@ -4117,6 +4120,175 @@ pub fn schedule_observation_revalidations_with_retries(
         total.saturating_add(candidate.estimated_cost)
     });
     schedule
+}
+
+/// Schedule using both retry eligibility and fairness aging.
+pub fn schedule_observation_revalidations_with_policies(
+    knowledge: &KnowledgeBase,
+    fairness: &mut ObservationRevalidationFairnessTracker,
+    retries: &ObservationRevalidationRetryTracker,
+    as_of_ms: u64,
+    estimated_costs: &BTreeMap<crate::observation::ObservationKey, u64>,
+    budget: u64,
+    fairness_policy: ObservationRevalidationFairnessPolicy,
+) -> ObservationRevalidationSchedule {
+    let full = schedule_observation_revalidations(
+        knowledge,
+        as_of_ms,
+        estimated_costs,
+        u64::MAX,
+    );
+    let mut candidates = Vec::new();
+    let mut deferred = full.deferred;
+
+    for candidate in full.selected {
+        if retries.state(&candidate.key).is_some()
+            && !retries.retry_is_due(&candidate.key, as_of_ms)
+        {
+            deferred.push(DeferredObservationRevalidation {
+                key: candidate.key,
+                reasons: candidate.reasons,
+                deferral: ObservationRevalidationDeferral::RetryBackoff,
+            });
+        } else {
+            candidates.push(candidate);
+        }
+    }
+
+    fn priority(reasons: &[ObservationRevalidationReason]) -> u8 {
+        reasons
+            .iter()
+            .map(|reason| match reason {
+                ObservationRevalidationReason::Revoked => 0,
+                ObservationRevalidationReason::NeedsRevalidation => 1,
+                ObservationRevalidationReason::StaleEvidence
+                | ObservationRevalidationReason::FutureDatedEvidence
+                | ObservationRevalidationReason::MissingFreshnessEvidence => 2,
+                ObservationRevalidationReason::UntrustedSource => 3,
+                ObservationRevalidationReason::MissingRequiredSources => 4,
+            })
+            .min()
+            .unwrap_or(u8::MAX)
+    }
+
+    candidates.sort_by(|left, right| {
+        let left_state = fairness.state(&left.key);
+        let right_state = fairness.state(&right.key);
+        let left_age = left_state
+            .map(|state| as_of_ms.saturating_sub(state.first_deferred_at_ms))
+            .unwrap_or(0);
+        let right_age = right_state
+            .map(|state| as_of_ms.saturating_sub(state.first_deferred_at_ms))
+            .unwrap_or(0);
+        let left_aged = left_state.is_some() && left_age >= fairness_policy.promotion_after_ms;
+        let right_aged = right_state.is_some() && right_age >= fairness_policy.promotion_after_ms;
+        right_aged
+            .cmp(&left_aged)
+            .then_with(|| {
+                if left_aged && right_aged {
+                    right_age.cmp(&left_age)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| priority(&left.reasons).cmp(&priority(&right.reasons)))
+            .then_with(|| left.key.cmp(&right.key))
+    });
+
+    let mut selected = Vec::new();
+    let mut total = 0u64;
+    for candidate in candidates {
+        if let Some(next) = total.checked_add(candidate.estimated_cost) {
+            if next <= budget {
+                total = next;
+                selected.push(candidate);
+                continue;
+            }
+        }
+        deferred.push(DeferredObservationRevalidation {
+            key: candidate.key,
+            reasons: candidate.reasons,
+            deferral: ObservationRevalidationDeferral::BudgetExceeded,
+        });
+    }
+
+    let schedule = ObservationRevalidationSchedule {
+        selected,
+        deferred,
+        budget,
+        estimated_cost: total,
+    };
+    fairness.observe_schedule(&schedule, as_of_ms);
+    schedule
+}
+
+/// Coordinates one bounded observation-revalidation cycle. The controller
+/// owns policy, while retry and fairness state remain explicit caller-owned
+/// state so callers can persist or inspect them independently.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationController {
+    pub retry_policy: ObservationRevalidationRetryPolicy,
+    pub fairness_policy: ObservationRevalidationFairnessPolicy,
+}
+
+/// Result of a controller cycle, including retry-audit failures that are
+/// separate from the batch's per-item audit failures.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationRevalidationControllerReport {
+    pub batch: ObservationRevalidationBatchReport,
+    pub retry_audit_errors: Vec<(crate::observation::ObservationKey, KnowledgeError)>,
+}
+
+impl ObservationRevalidationController {
+    pub fn run_cycle<R: ObservationRevalidator>(
+        &self,
+        revalidator: &mut R,
+        batch_id: impl Into<String>,
+        as_of_ms: u64,
+        estimated_costs: &BTreeMap<crate::observation::ObservationKey, u64>,
+        budget: u64,
+        knowledge: &mut KnowledgeBase,
+        ledger: &mut EvidenceLedger,
+        fairness: &mut ObservationRevalidationFairnessTracker,
+        retries: &mut ObservationRevalidationRetryTracker,
+    ) -> Result<ObservationRevalidationControllerReport, ObservationRevalidationBatchError> {
+        let schedule = schedule_observation_revalidations_with_policies(
+            knowledge,
+            fairness,
+            retries,
+            as_of_ms,
+            estimated_costs,
+            budget,
+            self.fairness_policy,
+        );
+        let batch = execute_observation_revalidation_schedule(
+            revalidator,
+            batch_id,
+            as_of_ms,
+            schedule,
+            knowledge,
+            ledger,
+        )?;
+
+        let mut retry_audit_errors = Vec::new();
+        for item in &batch.items {
+            let result = item.result.as_ref().map_err(|error| error);
+            if let Err(error) = retries.record_result_with_audit(
+                item.key.clone(),
+                as_of_ms,
+                result,
+                self.retry_policy,
+                ledger,
+            ) {
+                retry_audit_errors.push((item.key.clone(), error));
+            }
+        }
+
+        Ok(ObservationRevalidationControllerReport {
+            batch,
+            retry_audit_errors,
+        })
+    }
 }
 
 /// Outcome of one item in a scheduled revalidation batch.

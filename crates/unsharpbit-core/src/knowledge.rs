@@ -1,7 +1,7 @@
 //! Provenance-aware current knowledge and append-only evidence history.
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum EvidenceKind {
     Observation,
     Inference,
@@ -9,7 +9,7 @@ pub enum EvidenceKind {
     Unknown,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EvidenceRecord {
     pub statement: String,
     pub kind: EvidenceKind,
@@ -17,20 +17,20 @@ pub struct EvidenceRecord {
     pub revision: u64,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EvidenceContext {
     pub execution_id: Option<String>,
     pub resource: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EvidenceEntry {
     pub record: EvidenceRecord,
     pub context: EvidenceContext,
 }
 
 /// One trusted, fresh source report that supports a promoted value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationReportProvenance {
     pub source: crate::observation::ObservationSourceId,
     pub source_sequence: u64,
@@ -40,7 +40,7 @@ pub struct ObservationReportProvenance {
 }
 
 /// Append-only audit record for an explicit observation promotion.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationPromotionRecord {
     pub knowledge_revision: u64,
     pub evidence_revision: u64,
@@ -50,7 +50,7 @@ pub struct ObservationPromotionRecord {
 }
 
 /// Whether a promoted observation may currently seed real-world planning.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ObservationEligibility {
     Active,
     NeedsRevalidation,
@@ -58,7 +58,7 @@ pub enum ObservationEligibility {
 }
 
 /// Append-only record of an explicit eligibility transition.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationEligibilityRecord {
     pub key: crate::observation::ObservationKey,
     pub value: String,
@@ -69,19 +69,19 @@ pub struct ObservationEligibilityRecord {
 }
 
 /// Per-key maximum age for promoted observation evidence.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationFreshnessPolicy {
     pub max_age_ms: u64,
 }
 
 /// Explicitly declared source set required for a managed observation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationCoveragePolicy {
     pub required_sources: BTreeSet<crate::observation::ObservationSourceId>,
 }
 
 /// Read-only explanation of source coverage for a managed observation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationCoverageAssessment {
     pub policy: Option<ObservationCoveragePolicy>,
     pub present_sources: BTreeSet<crate::observation::ObservationSourceId>,
@@ -91,7 +91,7 @@ pub struct ObservationCoverageAssessment {
 }
 
 /// Read-only explanation of whether a managed observation can seed planning.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationPlanningAssessment {
     pub key: crate::observation::ObservationKey,
     pub value: String,
@@ -107,7 +107,7 @@ pub struct ObservationPlanningAssessment {
 }
 
 /// Append-only record of an explicit per-key freshness-policy change.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationFreshnessPolicyRecord {
     pub key: crate::observation::ObservationKey,
     pub previous: Option<ObservationFreshnessPolicy>,
@@ -117,7 +117,7 @@ pub struct ObservationFreshnessPolicyRecord {
 }
 
 /// Append-only record of an explicit per-key source-coverage policy change.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationCoveragePolicyRecord {
     pub key: crate::observation::ObservationKey,
     pub previous: Option<ObservationCoveragePolicy>,
@@ -127,7 +127,7 @@ pub struct ObservationCoveragePolicyRecord {
 }
 
 /// Append-only record that fresh trusted evidence revalidated a current value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationRevalidationRecord {
     pub key: crate::observation::ObservationKey,
     pub value: String,
@@ -139,7 +139,7 @@ pub struct ObservationRevalidationRecord {
 }
 
 /// Append-only link between a superseded promotion and its explicit correction.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservationCorrectionRecord {
     pub key: crate::observation::ObservationKey,
     pub previous_value: String,
@@ -151,7 +151,7 @@ pub struct ObservationCorrectionRecord {
 }
 
 /// Append-only in-memory event history. This is not durable or tamper-proof storage.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EvidenceLedger {
     revision: u64,
     entries: Vec<EvidenceEntry>,
@@ -268,7 +268,7 @@ pub enum KnowledgeError {
 }
 
 /// Current-state index. Historical events belong in EvidenceLedger.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KnowledgeBase {
     revision: u64,
     records: BTreeMap<String, EvidenceRecord>,

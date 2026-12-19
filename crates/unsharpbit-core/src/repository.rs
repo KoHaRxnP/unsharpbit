@@ -790,7 +790,10 @@ mod tests {
             expected_content: Some(b"stale".to_vec()),
             replacement_content: Some(b"new".to_vec()),
         };
-        assert!(matches!(adapter.apply_file_change(&stale), Err(RepositoryError::PreconditionFailed(_))));
+        assert!(matches!(
+            adapter.apply_file_change(&stale),
+            Err(RepositoryError::PreconditionFailed(_))
+        ));
         assert_eq!(fs::read(temp.0.join("source.txt")).unwrap(), b"old");
 
         let change = RepositoryFileChange {

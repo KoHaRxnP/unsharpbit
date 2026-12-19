@@ -580,3 +580,28 @@ fresh reports supplied to this ledger. A caller must separately decide whether
 the source, timestamp, coverage, and observation method are suitable for a
 particular decision.
 
+
+
+## Explicit observation source trust evidence
+
+The observation ledger can store a separate append-only stream of
+`SourceEvidenceRecord` entries. Each entry identifies a source, carries a
+strictly increasing source-local evidence sequence, points to an external
+verification record, and records one of `ConfirmedCorrect`,
+`ConfirmedIncorrect`, or `Inconclusive`. The reference is an audit pointer
+supplied by the caller; this crate does not authenticate or inspect the
+underlying review.
+
+`assess_source_trust` evaluates only these explicit verification outcomes
+against a caller-provided minimum decisive sample count and correctness
+percentage. Inconclusive evidence is counted but excluded from the decisive
+denominator. Insufficient evidence remains distinct from a source that fails
+the configured threshold. The threshold comparison uses integer arithmetic.
+
+Observation frequency, freshness, and agreement with other sources do not
+contribute to source trust. Source trust also does not change, accept, reject,
+or delete any observation, and it is not automatically applied to observation
+conflict resolution. A Trusted result means only that the supplied external
+verification records meet the supplied policy; it does not authenticate the
+source or prove future reports correct. Policy choice, evidence provenance,
+review independence, and tamper resistance remain external responsibilities.

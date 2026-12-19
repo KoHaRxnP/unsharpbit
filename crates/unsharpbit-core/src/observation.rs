@@ -138,7 +138,7 @@ impl SourceTrustCounts {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceTrustAssessment {
     pub source: ObservationSourceId,
     pub counts: SourceTrustCounts,

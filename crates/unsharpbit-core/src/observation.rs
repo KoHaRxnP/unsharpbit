@@ -57,6 +57,7 @@ pub struct ObservationRecord {
 pub enum ObservationError {
     EmptyIdentifier,
     NonMonotonicSourceSequence,
+    InvalidSourceTrustPolicy,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -91,12 +92,67 @@ pub struct ObservationAssessment {
     pub agreed_value: Option<String>,
 }
 
+/// An independently supplied assessment of one source report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SourceEvidenceOutcome {
+    ConfirmedCorrect,
+    ConfirmedIncorrect,
+    Inconclusive,
+}
+
+/// Append-only evidence about a source. The evidence reference identifies
+/// the external review or verification record; this module does not validate it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceEvidenceRecord {
+    pub source: ObservationSourceId,
+    /// Strictly increasing within a source.
+    pub source_sequence: u64,
+    pub evidence_reference: String,
+    pub outcome: SourceEvidenceOutcome,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SourceTrustPolicy {
+    pub minimum_decisive_evidence: u64,
+    pub minimum_correctness_percent: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SourceTrustStatus {
+    InsufficientEvidence,
+    Trusted,
+    NotTrusted,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SourceTrustCounts {
+    pub confirmed_correct: u64,
+    pub confirmed_incorrect: u64,
+    pub inconclusive: u64,
+}
+
+impl SourceTrustCounts {
+    pub fn decisive(&self) -> u64 {
+        self.confirmed_correct
+            .saturating_add(self.confirmed_incorrect)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SourceTrustAssessment {
+    pub source: ObservationSourceId,
+    pub counts: SourceTrustCounts,
+    pub status: SourceTrustStatus,
+}
+
 /// Append-only observation history. Source sequence numbers are checked
 /// independently. Timestamps are caller-supplied and are not authenticated.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ObservationLedger {
     records: Vec<ObservationRecord>,
     last_sequence_by_source: BTreeMap<ObservationSourceId, u64>,
+    source_evidence: Vec<SourceEvidenceRecord>,
+    last_evidence_sequence_by_source: BTreeMap<ObservationSourceId, u64>,
 }
 
 impl ObservationLedger {
@@ -106,6 +162,77 @@ impl ObservationLedger {
 
     pub fn records(&self) -> &[ObservationRecord] {
         &self.records
+    }
+
+    pub fn source_evidence(&self) -> &[SourceEvidenceRecord] {
+        &self.source_evidence
+    }
+
+    /// Append externally reviewed source evidence without changing observations.
+    pub fn append_source_evidence(
+        &mut self,
+        evidence: SourceEvidenceRecord,
+    ) -> Result<(), ObservationError> {
+        if evidence.source.as_str().trim().is_empty()
+            || evidence.evidence_reference.trim().is_empty()
+        {
+            return Err(ObservationError::EmptyIdentifier);
+        }
+        if self
+            .last_evidence_sequence_by_source
+            .get(&evidence.source)
+            .is_some_and(|previous| evidence.source_sequence <= *previous)
+        {
+            return Err(ObservationError::NonMonotonicSourceSequence);
+        }
+        self.last_evidence_sequence_by_source
+            .insert(evidence.source.clone(), evidence.source_sequence);
+        self.source_evidence.push(evidence);
+        Ok(())
+    }
+
+    /// Assess a source using only explicit external verification outcomes.
+    /// Agreement between sources and report frequency are not trust evidence.
+    pub fn assess_source_trust(
+        &self,
+        source: &ObservationSourceId,
+        policy: SourceTrustPolicy,
+    ) -> Result<SourceTrustAssessment, ObservationError> {
+        if policy.minimum_decisive_evidence == 0 || policy.minimum_correctness_percent > 100 {
+            return Err(ObservationError::InvalidSourceTrustPolicy);
+        }
+
+        let mut counts = SourceTrustCounts::default();
+        for evidence in self.source_evidence.iter().filter(|item| &item.source == source) {
+            match evidence.outcome {
+                SourceEvidenceOutcome::ConfirmedCorrect => {
+                    counts.confirmed_correct = counts.confirmed_correct.saturating_add(1);
+                }
+                SourceEvidenceOutcome::ConfirmedIncorrect => {
+                    counts.confirmed_incorrect = counts.confirmed_incorrect.saturating_add(1);
+                }
+                SourceEvidenceOutcome::Inconclusive => {
+                    counts.inconclusive = counts.inconclusive.saturating_add(1);
+                }
+            }
+        }
+
+        let decisive = counts.decisive();
+        let status = if decisive < policy.minimum_decisive_evidence {
+            SourceTrustStatus::InsufficientEvidence
+        } else if (counts.confirmed_correct as u128) * 100
+            >= (decisive as u128) * (policy.minimum_correctness_percent as u128)
+        {
+            SourceTrustStatus::Trusted
+        } else {
+            SourceTrustStatus::NotTrusted
+        };
+
+        Ok(SourceTrustAssessment {
+            source: source.clone(),
+            counts,
+            status,
+        })
     }
 
     pub fn append(&mut self, record: ObservationRecord) -> Result<(), ObservationError> {
@@ -320,5 +447,82 @@ mod tests {
         let assessment = ledger.assess(&ObservationKey::new("service.status").unwrap(), 1_000, 200);
         assert_eq!(assessment.status, ObservationAssessmentStatus::NoReports);
         assert!(assessment.reports.is_empty());
+    }
+}
+
+
+#[cfg(test)]
+mod source_trust_tests {
+    use super::*;
+
+    fn evidence(source: &str, sequence: u64, outcome: SourceEvidenceOutcome) -> SourceEvidenceRecord {
+        SourceEvidenceRecord {
+            source: ObservationSourceId::new(source).unwrap(),
+            source_sequence: sequence,
+            evidence_reference: format!("review-{sequence}"),
+            outcome,
+        }
+    }
+
+    fn policy() -> SourceTrustPolicy {
+        SourceTrustPolicy {
+            minimum_decisive_evidence: 3,
+            minimum_correctness_percent: 80,
+        }
+    }
+
+    #[test]
+    fn source_trust_requires_minimum_external_evidence() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append_source_evidence(evidence("monitor-a", 1, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
+        ledger.append_source_evidence(evidence("monitor-a", 2, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
+        let assessment = ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy()).unwrap();
+        assert_eq!(assessment.status, SourceTrustStatus::InsufficientEvidence);
+    }
+
+    #[test]
+    fn source_trust_uses_only_explicit_decisive_verification() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append_source_evidence(evidence("monitor-a", 1, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
+        ledger.append_source_evidence(evidence("monitor-a", 2, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
+        ledger.append_source_evidence(evidence("monitor-a", 3, SourceEvidenceOutcome::ConfirmedIncorrect)).unwrap();
+        ledger.append_source_evidence(evidence("monitor-a", 4, SourceEvidenceOutcome::Inconclusive)).unwrap();
+        let assessment = ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy()).unwrap();
+        assert_eq!(assessment.counts.decisive(), 3);
+        assert_eq!(assessment.counts.inconclusive, 1);
+        assert_eq!(assessment.status, SourceTrustStatus::NotTrusted);
+    }
+
+    #[test]
+    fn source_agreement_does_not_create_source_trust() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append(record("monitor-a", 1, 100, "healthy")).unwrap();
+        ledger.append(record("monitor-b", 1, 100, "healthy")).unwrap();
+        let assessment = ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), policy()).unwrap();
+        assert_eq!(assessment.status, SourceTrustStatus::InsufficientEvidence);
+    }
+
+    #[test]
+    fn source_evidence_sequence_is_independent_and_append_only() {
+        let mut ledger = ObservationLedger::new();
+        ledger.append_source_evidence(evidence("monitor-a", 5, SourceEvidenceOutcome::ConfirmedCorrect)).unwrap();
+        assert_eq!(
+            ledger.append_source_evidence(evidence("monitor-a", 5, SourceEvidenceOutcome::ConfirmedIncorrect)),
+            Err(ObservationError::NonMonotonicSourceSequence)
+        );
+        assert_eq!(ledger.source_evidence().len(), 1);
+    }
+
+    #[test]
+    fn invalid_source_trust_policy_is_rejected() {
+        let ledger = ObservationLedger::new();
+        let invalid = SourceTrustPolicy {
+            minimum_decisive_evidence: 0,
+            minimum_correctness_percent: 80,
+        };
+        assert_eq!(
+            ledger.assess_source_trust(&ObservationSourceId::new("monitor-a").unwrap(), invalid),
+            Err(ObservationError::InvalidSourceTrustPolicy)
+        );
     }
 }

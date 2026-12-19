@@ -276,7 +276,7 @@ impl KnowledgeBase {
         let promotion = self
             .records
             .get(&format!("{}={}", key.as_str(), value))?;
-        if promotion.kind != EvidenceKind::Observation {
+        if !Self::is_managed_observation_record(promotion) {
             return None;
         }
         // EvidenceLedger is intentionally separate from KnowledgeBase, so the

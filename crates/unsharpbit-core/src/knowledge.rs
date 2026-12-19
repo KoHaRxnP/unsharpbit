@@ -366,7 +366,6 @@ impl KnowledgeBase {
             .clone()
             .ok_or(KnowledgeError::ObservationCorrectionNotCandidate)?;
         let previous_statement = format!("{}={}", key.as_str(), previous_value);
-        let new_statement = format!("{}={}", key.as_str(), corrected_value);
         let previous_record = self
             .records
             .get(&previous_statement)

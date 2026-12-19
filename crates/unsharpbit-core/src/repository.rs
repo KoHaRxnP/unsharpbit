@@ -358,11 +358,11 @@ impl RepositoryAdapter {
                     }
                 }
                 Err(source) => {
-                return Err(RepositoryError::Io {
-                    path: target,
-                    source,
-                })
-            }
+                    return Err(RepositoryError::Io {
+                        path: target,
+                        source,
+                    })
+                }
             }
         }
 
@@ -378,7 +378,12 @@ impl RepositoryAdapter {
                 Some(bytes)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(source) => return Err(RepositoryError::Io { path: target.clone(), source }),
+            Err(source) => {
+                return Err(RepositoryError::Io {
+                    path: target.clone(),
+                    source,
+                })
+            }
         };
         if current != change.expected_content {
             return Err(RepositoryError::PreconditionFailed(relative.clone()));
@@ -401,7 +406,9 @@ impl RepositoryAdapter {
                 NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
             ));
             let write_result = (|| {
-                let mut file = fs::OpenOptions::new().write(true).create_new(true)
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
                     .open(&temporary)
                     .map_err(|source| RepositoryError::Io {
                         path: temporary.clone(),
@@ -414,11 +421,10 @@ impl RepositoryAdapter {
                         path: temporary.clone(),
                         source,
                     })?;
-                fs::rename(&temporary, &target)
-                    .map_err(|source| RepositoryError::Io {
-                        path: target.clone(),
-                        source,
-                    })?;
+                fs::rename(&temporary, &target).map_err(|source| RepositoryError::Io {
+                    path: target.clone(),
+                    source,
+                })?;
                 Ok::<(), RepositoryError>(())
             })();
             if write_result.is_err() {
@@ -435,7 +441,12 @@ impl RepositoryAdapter {
         let observed_content = match fs::read(&target) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(source) => return Err(RepositoryError::Io { path: target, source }),
+            Err(source) => {
+                return Err(RepositoryError::Io {
+                    path: target,
+                    source,
+                })
+            }
         };
         if observed_content != change.replacement_content {
             return Err(RepositoryError::ChangeVerificationFailed(relative.clone()));

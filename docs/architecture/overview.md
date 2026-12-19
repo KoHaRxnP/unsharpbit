@@ -637,3 +637,33 @@ state. An `Accepted` value means only that the caller's explicit freshness,
 source-trust, and trusted-source-count policies were satisfied. World-state
 promotion remains a separate operation requiring its own provenance and
 verification boundary.
+
+## Explicit observation-to-knowledge promotion
+
+An accepted `ObservationResolution` is not automatically inserted into the
+Knowledge Base. The caller must explicitly invoke
+`KnowledgeBase::promote_observation_resolution` with the matching observation
+key, the resolution result, and an `EvidenceLedger`.
+
+Promotion is rejected unless the resolution status is `Accepted`, the
+accepted value is non-empty, and every supporting source report is present in
+the resolution as fresh, explicitly trusted, and consistent with the accepted
+value. The operation records the normalized statement
+`<observation-key>=<value>` as an `Observation` in the current Knowledge
+Base. The planner's existing observation-only projection can then expose that
+statement; no inference or prediction is promoted.
+
+The append-only evidence ledger receives both a regular evidence entry and a
+typed `ObservationPromotionRecord`. The typed record preserves the
+observation key and value, the Knowledge Base and evidence-ledger revisions,
+and each supporting source's identifier, source-local sequence, observation
+timestamp, reported value, and complete source-trust assessment. A repeated
+promotion creates a new historical event rather than erasing earlier
+provenance.
+
+The update checks both revision increments and validates the complete
+supporting report set before mutating either store. A rejected promotion leaves
+both stores unchanged. This remains an in-memory provenance mechanism: source
+identifiers, timestamps, and external verification references are not
+authenticated, and promotion does not establish objective truth or provide
+durable/tamper-proof storage.

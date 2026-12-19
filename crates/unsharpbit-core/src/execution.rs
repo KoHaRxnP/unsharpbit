@@ -4132,6 +4132,112 @@ mod observation_revalidation_adapter_tests {
         );
     }
 
+    struct MixedRevalidator;
+
+    impl ObservationRevalidator for MixedRevalidator {
+        type Error = &'static str;
+
+        fn revalidate(
+            &mut self,
+            request: &ObservationRevalidationRequest,
+        ) -> Result<ObservationResolution, Self::Error> {
+            if request.key.as_str() == "database.status" {
+                return Err("temporary provider failure");
+            }
+            Ok(resolution_for(
+                request.key.as_str(),
+                "monitor-a",
+                2,
+                1_009,
+                &request.current_value,
+            ))
+        }
+    }
+
+    #[test]
+    fn batch_continues_after_item_failure_and_audits_each_attempt() {
+        let (mut knowledge, mut ledger, service_key) = setup();
+        let database_key = ObservationKey::new("database.status").unwrap();
+        knowledge
+            .promote_observation_resolution(
+                &mut ledger,
+                &database_key,
+                &resolution_for("database.status", "monitor-b", 1, 1_000, "healthy"),
+            )
+            .unwrap();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &database_key)
+            .unwrap();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &service_key)
+            .unwrap();
+
+        let costs = [
+            (database_key.clone(), 2),
+            (service_key.clone(), 2),
+        ]
+        .into_iter()
+        .collect();
+        let schedule = schedule_observation_revalidations(&knowledge, 1_010, &costs, 4);
+        let mut adapter = MixedRevalidator;
+
+        let report = execute_observation_revalidation_schedule(
+            &mut adapter,
+            "batch-2026-12-19-001",
+            1_010,
+            schedule,
+            &mut knowledge,
+            &mut ledger,
+        )
+        .unwrap();
+
+        assert_eq!(report.items.len(), 2);
+        assert!(matches!(
+            report.items[0].result,
+            Err(ObservationRevalidationError::Adapter(_))
+        ));
+        assert!(matches!(
+            report.items[1].result,
+            Ok(ObservationRevalidationOutcome::Revalidated { .. })
+        ));
+        assert!(report.items.iter().all(|item| item.audit_revision.is_some()));
+        assert!(report.items.iter().all(|item| item.audit_error.is_none()));
+        assert_eq!(ledger.entries().len(), 2 + 2 + 2 + 2);
+        assert!(ledger
+            .entries()
+            .iter()
+            .rev()
+            .take(2)
+            .all(|entry| entry.record.source == "observation-revalidation-batch"));
+    }
+
+    #[test]
+    fn batch_rejects_blank_identifier_before_mutating_state() {
+        let (mut knowledge, mut ledger, key) = setup();
+        knowledge
+            .mark_observation_needs_revalidation(&mut ledger, &key)
+            .unwrap();
+        let costs = [(key.clone(), 1)].into_iter().collect();
+        let schedule = schedule_observation_revalidations(&knowledge, 1_010, &costs, 1);
+        let knowledge_revision = knowledge.revision();
+        let ledger_revision = ledger.revision();
+        let mut adapter = MixedRevalidator;
+
+        assert_eq!(
+            execute_observation_revalidation_schedule(
+                &mut adapter,
+                "   ",
+                1_010,
+                schedule,
+                &mut knowledge,
+                &mut ledger,
+            ),
+            Err(ObservationRevalidationBatchError::EmptyBatchId)
+        );
+        assert_eq!(knowledge.revision(), knowledge_revision);
+        assert_eq!(ledger.revision(), ledger_revision);
+    }
+
     #[test]
     fn scheduler_defers_unknown_cost_instead_of_assuming_a_default() {
         let (knowledge, _ledger, key) = setup();

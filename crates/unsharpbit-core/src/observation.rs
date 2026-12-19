@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 
 /// Stable caller-defined identity for an observation source.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ObservationSourceId(String);
 
 impl ObservationSourceId {
@@ -218,7 +220,9 @@ impl ObservationLedger {
             {
                 return Err("source evidence contains an empty field".into());
             }
-            let previous = evidence_sequences.entry(evidence.source.clone()).or_insert(0);
+            let previous = evidence_sequences
+                .entry(evidence.source.clone())
+                .or_insert(0);
             if evidence.source_sequence <= *previous {
                 return Err("source evidence sequence is not strictly increasing".into());
             }

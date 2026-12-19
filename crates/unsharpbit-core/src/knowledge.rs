@@ -188,11 +188,11 @@ impl EvidenceLedger {
         }) && self.observation_eligibility_events.iter().all(|event| {
             event.knowledge_revision > 0 && event.evidence_revision <= self.revision
         }) && self.observation_revalidations.iter().all(|event| {
-            event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
+            event.knowledge_revision > 0 && event.evidence_revision <= self.revision
         }) && self.observation_freshness_policies.iter().all(|event| {
-            event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
+            event.knowledge_revision > 0 && event.evidence_revision <= self.revision
         }) && self.observation_coverage_policies.iter().all(|event| {
-            event.knowledge_revision <= self.revision && event.evidence_revision <= self.revision
+            event.knowledge_revision > 0 && event.evidence_revision <= self.revision
         });
         if !revisions_valid {
             return Err("epistemic event references a future revision".into());

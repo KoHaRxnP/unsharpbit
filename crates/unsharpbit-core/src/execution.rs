@@ -4351,7 +4351,8 @@ impl ObservationRevalidationController {
         fairness: &mut ObservationRevalidationFairnessTracker,
         retries: &mut ObservationRevalidationRetryTracker,
         store: &mut crate::revalidation_store::SqliteRevalidationStore,
-    ) -> Result<ObservationRevalidationControllerReport, ObservationRevalidationPersistentError> {
+    ) -> Result<ObservationRevalidationControllerReport, ObservationRevalidationPersistentError>
+    {
         use crate::revalidation_store::RevalidationStoreError;
 
         let batch_id = batch_id.into();

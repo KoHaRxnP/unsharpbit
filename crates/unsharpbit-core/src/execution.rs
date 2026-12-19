@@ -4201,10 +4201,11 @@ pub fn schedule_observation_revalidations_with_policies(
         if retries.state(&candidate.key).is_some()
             && !retries.retry_is_due(&candidate.key, as_of_ms)
         {
+            let deferral = retry_deferral(retries, &candidate.key);
             deferred.push(DeferredObservationRevalidation {
                 key: candidate.key,
                 reasons: candidate.reasons,
-                deferral: retry_deferral(retries, &candidate.key),
+                deferral,
             });
         } else {
             candidates.push(candidate);
@@ -5313,7 +5314,7 @@ mod observation_revalidation_adapter_tests {
         let costs = [(earlier_key.clone(), 1), (later_key.clone(), 1)]
             .into_iter()
             .collect();
-        let mut fairness = ObservationRevalidationFairnessTracker::default();
+        let fairness = ObservationRevalidationFairnessTracker::default();
         let policy = ObservationRevalidationFairnessPolicy {
             promotion_after_ms: 50,
         };

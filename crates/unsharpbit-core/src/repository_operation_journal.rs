@@ -2579,7 +2579,6 @@ mod tests {
         ));
     }
 
-
     #[test]
     fn retry_start_requires_trusted_observer_and_preserves_authorization_on_rejection() {
         use sha2::{Digest, Sha256};
@@ -2674,13 +2673,7 @@ mod tests {
         )
         .unwrap();
         journal
-            .start_authorized_retry_with_policy(
-                &retry,
-                "original",
-                "reconciliation",
-                401,
-                &trusted,
-            )
+            .start_authorized_retry_with_policy(&retry, "original", "reconciliation", 401, &trusted)
             .unwrap();
         assert!(journal
             .retry_authorization_matches(&root, "original", "reconciliation", "retry")
@@ -2753,11 +2746,9 @@ mod tests {
         let retry = coordinator
             .acquire(&root, "retry", RepositoryOperationKind::Mutation)
             .unwrap();
-        let policy = RepositoryObserverTrustPolicy::new(
-            "policy",
-            [("trusted-observer", ["1.2.0"])],
-        )
-        .unwrap();
+        let policy =
+            RepositoryObserverTrustPolicy::new("policy", [("trusted-observer", ["1.2.0"])])
+                .unwrap();
         assert!(matches!(
             journal.start_authorized_retry_with_policy(
                 &retry,

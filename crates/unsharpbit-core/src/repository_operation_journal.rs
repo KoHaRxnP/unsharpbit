@@ -158,6 +158,18 @@ pub enum RepositoryObserverTrustAssessmentOutcome {
     UntrustedObserver,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositoryObserverTrustAssessmentReason {
+    Trusted,
+    MissingProvenance,
+    InvalidProvenanceIntegrity,
+    ObserverNotAllowlisted,
+    ObserverVersionNotAllowlisted,
+    PolicySnapshotUnavailable,
+    PolicySnapshotIntegrityInvalid,
+    InconsistentStoredAssessment,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryObserverTrustAssessmentRecord {
     pub sequence: i64,
@@ -172,6 +184,56 @@ pub struct RepositoryObserverTrustAssessmentRecord {
     pub observer_version: Option<String>,
     pub outcome: RepositoryObserverTrustAssessmentOutcome,
     pub assessed_at_unix_ms: u64,
+}
+
+impl RepositoryObserverTrustAssessmentRecord {
+    /// Reconstruct the decision reason from the stored outcome, observer
+    /// identity/version, and immutable policy snapshot.
+    pub fn reason(&self) -> RepositoryObserverTrustAssessmentReason {
+        match self.outcome {
+            RepositoryObserverTrustAssessmentOutcome::MissingProvenance => {
+                RepositoryObserverTrustAssessmentReason::MissingProvenance
+            }
+            RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity => {
+                RepositoryObserverTrustAssessmentReason::InvalidProvenanceIntegrity
+            }
+            RepositoryObserverTrustAssessmentOutcome::UntrustedObserver
+            | RepositoryObserverTrustAssessmentOutcome::Trusted => {
+                if !self.policy_snapshot_integrity_valid {
+                    return if self.policy_snapshot.is_some() {
+                        RepositoryObserverTrustAssessmentReason::PolicySnapshotIntegrityInvalid
+                    } else {
+                        RepositoryObserverTrustAssessmentReason::PolicySnapshotUnavailable
+                    };
+                }
+                let Some(observer_id) = self.observer_id.as_deref() else {
+                    return RepositoryObserverTrustAssessmentReason::InconsistentStoredAssessment;
+                };
+                let Some(observer_version) = self.observer_version.as_deref() else {
+                    return RepositoryObserverTrustAssessmentReason::InconsistentStoredAssessment;
+                };
+                let Some(snapshot) = self.policy_snapshot.as_ref() else {
+                    return RepositoryObserverTrustAssessmentReason::PolicySnapshotUnavailable;
+                };
+                match snapshot.get(observer_id) {
+                    None if self.outcome == RepositoryObserverTrustAssessmentOutcome::UntrustedObserver => {
+                        RepositoryObserverTrustAssessmentReason::ObserverNotAllowlisted
+                    }
+                    Some(versions) if !versions.contains(observer_version)
+                        && self.outcome == RepositoryObserverTrustAssessmentOutcome::UntrustedObserver =>
+                    {
+                        RepositoryObserverTrustAssessmentReason::ObserverVersionNotAllowlisted
+                    }
+                    Some(versions) if versions.contains(observer_version)
+                        && self.outcome == RepositoryObserverTrustAssessmentOutcome::Trusted =>
+                    {
+                        RepositoryObserverTrustAssessmentReason::Trusted
+                    }
+                    _ => RepositoryObserverTrustAssessmentReason::InconsistentStoredAssessment,
+                }
+            }
+        }
+    }
 }
 
 struct RepositoryObserverTrustAssessmentInput<'a> {
@@ -3087,6 +3149,18 @@ mod tests {
         assert_eq!(assessments[1].policy_id, "wrong-version-policy");
         assert_eq!(assessments[2].policy_id, "trusted-policy-v1");
         assert_eq!(assessments[1].observer_version.as_deref(), Some("1.2.0"));
+        assert_eq!(
+            assessments[0].reason(),
+            RepositoryObserverTrustAssessmentReason::ObserverNotAllowlisted
+        );
+        assert_eq!(
+            assessments[1].reason(),
+            RepositoryObserverTrustAssessmentReason::ObserverVersionNotAllowlisted
+        );
+        assert_eq!(
+            assessments[2].reason(),
+            RepositoryObserverTrustAssessmentReason::Trusted
+        );
         assert_eq!(
             assessments[0].policy_snapshot.as_ref().unwrap(),
             &BTreeMap::from([(

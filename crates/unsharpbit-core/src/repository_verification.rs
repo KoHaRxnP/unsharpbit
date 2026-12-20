@@ -23,7 +23,14 @@ impl RepositoryCheck {
     fn cargo_arguments(self) -> &'static [&'static str] {
         match self {
             Self::CargoFormat => &["fmt", "--all", "--", "--check"],
-            Self::CargoClippy => &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+            Self::CargoClippy => &[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
             Self::CargoTest => &["test", "--workspace"],
             Self::CargoBuild => &["build", "--workspace"],
         }
@@ -319,7 +326,14 @@ mod tests {
         );
         assert_eq!(
             RepositoryCheck::CargoClippy.cargo_arguments(),
-            ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
+            [
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+            ]
         );
         assert_eq!(
             RepositoryCheck::CargoTest.cargo_arguments(),

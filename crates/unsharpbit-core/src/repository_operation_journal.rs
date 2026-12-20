@@ -3167,7 +3167,7 @@ mod tests {
         let root = temp("retry-state-mismatch-root");
         let database = temp("retry-state-mismatch-db").join("journal.sqlite");
         let coordinator = RepositoryOperationCoordinator::new();
-        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(database.clone()).unwrap();
 
         let original = coordinator
             .acquire(&root, "original", RepositoryOperationKind::Mutation)
@@ -3653,6 +3653,25 @@ mod tests {
         assert!(assessments.iter().all(|record| {
             record.policy_snapshot_integrity_valid && record.policy_snapshot_sha256.is_some()
         }));
+
+        // A stored outcome that contradicts its immutable policy snapshot must
+        // not be presented as a valid historical decision.
+        let tampered = rusqlite::Connection::open(&database).unwrap();
+        tampered
+            .execute(
+                "UPDATE repository_operation_observer_trust_assessments
+                 SET outcome='untrusted_observer' WHERE assessment_id=?1",
+                [assessments[2].sequence],
+            )
+            .unwrap();
+        drop(tampered);
+        let reloaded = journal
+            .observer_trust_assessments(&root, "original")
+            .unwrap();
+        assert_eq!(
+            reloaded[2].reason(),
+            RepositoryObserverTrustAssessmentReason::InconsistentStoredAssessment
+        );
 
         drop(retry);
         fs::remove_dir_all(root).unwrap();

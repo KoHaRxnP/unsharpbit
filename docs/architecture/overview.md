@@ -1356,11 +1356,11 @@ no expiry; revocation and time-bounded approval remain future work.
 ### Authorized mutation retry execution
 
 `RepositoryAdapter::apply_file_change_authorized_retry` executes an authorized
-retry as a distinct journaled mutation. The retry operation ID must be the same
-consumer ID used when consuming the original operation's one-use authorization.
-While holding the repository's exclusive operation lease, the executor checks
+retry as a distinct journaled mutation. The retry operation ID becomes the consumer ID for the one-use authorization
+inside the atomic retry-start transaction.
+While holding the repository's exclusive operation lease, the executor atomically records
 that the authorization is bound to the supplied original operation and
-reconciliation, that the original remains `OutcomeUnknown`, and that the
+reconciliation, verifies that the original remains `OutcomeUnknown`, and that the
 requested relative path plus expected/desired content digests and lengths match
 the original durable mutation intent. It then records a fresh mutation intent
 for the retry operation and applies the existing exact-byte compare-and-swap
@@ -1371,9 +1371,20 @@ The retry receives its own operation lifecycle and can itself become
 `OutcomeUnknown` if the process stops before a terminal journal record. The
 original operation remains `OutcomeUnknown`: the retry's success is recorded
 separately and does not retroactively prove which actor caused the original
-state. Recovery must reconcile the retry operation independently. Authorization
-consumption and retry execution are separate durable steps; a crash between
-them can leave an authorization consumed without a retry operation. Reusing
-the same retry operation ID is not an automatic recovery mechanism, because an
-already-started operation must first be reconciled. This protocol is not an
-exactly-once filesystem transaction and cannot exclude non-cooperating writers.
+state. Recovery must reconcile the retry operation independently.
+
+The executor uses `SqliteRepositoryOperationJournal::execute_authorized_retry`.
+Its startup transaction validates the original unknown operation, the durable
+mutation intent, and the exact reconciliation decision, then inserts the
+one-use authorization-consumption row, the new Running retry operation, and
+their audit events in one `BEGIN IMMEDIATE` transaction. Either all of those
+records commit or none do. A crash after that transaction commits leaves a
+normal Running retry operation which is recovered as OutcomeUnknown and must
+be reconciled; it is never blindly resumed. The older standalone
+`consume_retry_authorization` method remains a low-level claim API for
+compatibility, but the retry executor does not use it.
+
+This protocol is not an exactly-once filesystem transaction and cannot exclude
+non-cooperating writers. The atomic SQLite boundary closes the gap between
+authorization consumption and retry-operation creation, not the gap between
+SQLite and the filesystem.

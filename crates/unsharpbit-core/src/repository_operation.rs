@@ -212,10 +212,12 @@ impl RepositoryOperationCoordinator {
 
     fn lock_path_for(&self, root: &Path) -> PathBuf {
         let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
-        let name = digest
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let mut name = String::with_capacity(64);
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        for byte in digest {
+            name.push(HEX[(byte >> 4) as usize] as char);
+            name.push(HEX[(byte & 0x0f) as usize] as char);
+        }
         self.lock_directory.join(format!("{name}.lock"))
     }
 

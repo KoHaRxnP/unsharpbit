@@ -286,18 +286,18 @@ fn decode_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepositoryOperatio
         "inspection" => RepositoryOperationKind::Inspection,
         "mutation" => RepositoryOperationKind::Mutation,
         "verification" => RepositoryOperationKind::Verification,
-        _ => return Err(rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, "invalid operation kind".into())),
+        _ => return Err(rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(std::io::Error::other("invalid operation kind")))),
     };
     let status = match status.as_str() {
         "running" => RepositoryOperationStatus::Running,
         "succeeded" => RepositoryOperationStatus::Succeeded,
         "failed" => RepositoryOperationStatus::Failed,
         "outcome_unknown" => RepositoryOperationStatus::OutcomeUnknown,
-        _ => return Err(rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, "invalid operation status".into())),
+        _ => return Err(rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(std::io::Error::other("invalid operation status")))),
     };
-    let started = u64::try_from(started).map_err(|_| rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Integer, "negative start timestamp".into()))?;
-    let finished = finished.map(u64::try_from).transpose().map_err(|_| rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Integer, "negative finish timestamp".into()))?;
-    let process_id = u32::try_from(process_id).map_err(|_| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Integer, "invalid process id".into()))?;
+    let started = u64::try_from(started).map_err(|_| rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Integer, Box::new(std::io::Error::other("negative start timestamp"))))?;
+    let finished = finished.map(u64::try_from).transpose().map_err(|_| rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Integer, Box::new(std::io::Error::other("negative finish timestamp"))))?;
+    let process_id = u32::try_from(process_id).map_err(|_| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Integer, Box::new(std::io::Error::other("invalid process id"))))?;
     Ok(RepositoryOperationRecord {
         repository_root: PathBuf::from(root), operation_id, kind, process_id,
         started_at_unix_ms: started, finished_at_unix_ms: finished, status,

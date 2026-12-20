@@ -358,6 +358,7 @@ impl RepositoryAdapter {
     }
 
     /// Inspect the repository under a durable operation lifecycle record.
+    #[allow(clippy::result_large_err)]
     pub fn inspect_journaled(
         &self,
         coordinator: &RepositoryOperationCoordinator,
@@ -379,6 +380,7 @@ impl RepositoryAdapter {
     /// The journal's Running record is committed before the filesystem mutation.
     /// If the process exits before a terminal journal event, the next journaled
     /// owner will recover the operation as OutcomeUnknown.
+    #[allow(clippy::result_large_err)]
     pub fn apply_file_change_journaled(
         &self,
         change: &RepositoryFileChange,
@@ -499,6 +501,7 @@ impl RepositoryAdapter {
 
     /// Observe an unknown mutation and append an operator decision under the
     /// repository lease. This never executes or retries the original mutation.
+    #[allow(clippy::too_many_arguments)]
     pub fn reconcile_mutation(
         &self,
         coordinator: &RepositoryOperationCoordinator,

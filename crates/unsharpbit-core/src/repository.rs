@@ -1248,6 +1248,57 @@ mod tests {
                 .status,
             RepositoryOperationStatus::OutcomeUnknown
         );
+        let policy_history = journal
+            .observer_trust_policy_history(
+                &temp.0,
+                "unsharpbit-default-filesystem-observer-v1",
+            )
+            .unwrap();
+        assert_eq!(policy_history.len(), 1);
+        assert_eq!(
+            policy_history[0].status,
+            crate::repository_operation_journal::RepositoryObserverTrustPolicyRevisionStatus::Active
+        );
+        let trust_assessments = journal
+            .observer_trust_assessments(&temp.0, "original-mutation")
+            .unwrap();
+        assert_eq!(trust_assessments.len(), 1);
+        assert_eq!(
+            trust_assessments[0].reason(),
+            crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::Trusted
+        );
+
+        journal
+            .revoke_observer_trust_policy(
+                &temp.0,
+                "unsharpbit-default-filesystem-observer-v1",
+                1,
+                400,
+            )
+            .unwrap();
+        let revoked_retry = adapter.apply_file_change_authorized_retry(
+            &RepositoryFileChange {
+                path: PathBuf::from("config.txt"),
+                expected_content: Some(b"after".to_vec()),
+                replacement_content: Some(b"final".to_vec()),
+            },
+            &coordinator,
+            &journal,
+            "original-mutation",
+            "reconciliation-1",
+            "retry-mutation-revoked",
+        );
+        assert!(matches!(
+            revoked_retry,
+            Err(JournaledRepositoryOperationError::JournalStart(
+                RepositoryOperationJournalError::ObserverTrustPolicyRevoked
+            ))
+        ));
+        assert!(journal
+            .get(&temp.0, "retry-mutation-revoked")
+            .unwrap()
+            .is_none());
+        assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"after");
     }
 
     #[test]

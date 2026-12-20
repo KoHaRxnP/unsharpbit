@@ -179,11 +179,14 @@ mod tests {
     fn fingerprint_ignores_cargo_build_outputs_under_target() {
         let root = temporary_directory("target-output");
         fs::write(root.join("Cargo.toml"), b"[workspace]").unwrap();
-        let first = fingerprint_repository(&root, RepositoryFingerprintLimits::default()).unwrap();
+        let limits = RepositoryFingerprintLimits {
+            max_total_bytes: 32,
+        };
+        let first = fingerprint_repository(&root, limits).unwrap();
 
         fs::create_dir_all(root.join("target/debug")).unwrap();
-        fs::write(root.join("target/debug/build-output"), b"generated").unwrap();
-        let after_build_output = fingerprint_repository(&root, RepositoryFingerprintLimits::default()).unwrap();
+        fs::write(root.join("target/debug/build-output"), vec![b'x'; 1_000]).unwrap();
+        let after_build_output = fingerprint_repository(&root, limits).unwrap();
 
         assert_eq!(first.resource_id, after_build_output.resource_id);
         assert_eq!(after_build_output.file_count, 1);

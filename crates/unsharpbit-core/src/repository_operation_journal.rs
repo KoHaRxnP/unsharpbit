@@ -337,24 +337,74 @@ mod tests {
     }
 
     #[test]
-    fn next_owner_marks_abandoned_running_operation_outcome_unknown() {
-        let root = temp("recovery-root");
-        let db = temp("recovery-db").join("journal.sqlite");
-        let lock_dir = temp("recovery-locks");
-        let first = RepositoryOperationCoordinator::with_lock_directory(&lock_dir).unwrap();
-        let second = RepositoryOperationCoordinator::with_lock_directory(&lock_dir).unwrap();
-        let journal = SqliteRepositoryOperationJournal::open(db).unwrap();
-        let abandoned = first.acquire(&root, "abandoned", RepositoryOperationKind::Mutation).unwrap();
-        journal.start(&abandoned, 100, None).unwrap();
-        drop(abandoned); // Deliberately no terminal journal event.
+    fn child_process_leaves_running_journal_record() {
+        let Ok(root) = std::env::var("UNSHARPBIT_JOURNAL_TEST_ROOT") else {
+            return;
+        };
+        let database = std::env::var("UNSHARPBIT_JOURNAL_TEST_DATABASE").unwrap();
+        let lock_directory = std::env::var("UNSHARPBIT_JOURNAL_TEST_LOCKS").unwrap();
+        let ready = std::env::var("UNSHARPBIT_JOURNAL_TEST_READY").unwrap();
+        let coordinator = RepositoryOperationCoordinator::with_lock_directory(lock_directory).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+        let guard = coordinator.acquire(root, "crashed-owner", RepositoryOperationKind::Mutation).unwrap();
+        journal.start(&guard, 100, Some("source-before-crash")).unwrap();
+        fs::write(ready, b"ready").unwrap();
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 
-        let current = second.acquire(&root, "recovery", RepositoryOperationKind::Inspection).unwrap();
+    #[test]
+    fn process_termination_recovers_running_operation_as_unknown() {
+        use std::process::{Command, Stdio};
+
+        let root = temp("recovery-root");
+        let database_dir = temp("recovery-db");
+        let database = database_dir.join("journal.sqlite");
+        let lock_dir = temp("recovery-locks");
+        let ready = lock_dir.join("child-ready");
+        let current_exe = std::env::current_exe().unwrap();
+        let mut child = Command::new(current_exe)
+            .args([
+                "--exact",
+                "repository_operation_journal::tests::child_process_leaves_running_journal_record",
+                "--nocapture",
+            ])
+            .env("UNSHARPBIT_JOURNAL_TEST_ROOT", &root)
+            .env("UNSHARPBIT_JOURNAL_TEST_DATABASE", &database)
+            .env("UNSHARPBIT_JOURNAL_TEST_LOCKS", &lock_dir)
+            .env("UNSHARPBIT_JOURNAL_TEST_READY", &ready)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !ready.exists() && std::time::Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("journal child exited before recording Running: {status}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready.exists(), "child did not persist its Running record");
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        let coordinator = RepositoryOperationCoordinator::with_lock_directory(&lock_dir).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(&database).unwrap();
+        let current = coordinator.acquire(&root, "recovery", RepositoryOperationKind::Inspection).unwrap();
         let interrupted = journal.start(&current, 200, None).unwrap();
-        assert_eq!(interrupted, vec!["abandoned"]);
-        assert_eq!(journal.get(&root, "abandoned").unwrap().unwrap().status, RepositoryOperationStatus::OutcomeUnknown);
+        assert_eq!(interrupted, vec!["crashed-owner"]);
+        let previous = journal.get(&root, "crashed-owner").unwrap().unwrap();
+        assert_eq!(previous.status, RepositoryOperationStatus::OutcomeUnknown);
+        assert_eq!(previous.resource_id.as_deref(), Some("source-before-crash"));
+        assert_eq!(journal.events(&root, "crashed-owner").unwrap().len(), 2);
         assert_eq!(journal.get(&root, "recovery").unwrap().unwrap().status, RepositoryOperationStatus::Running);
         drop(current);
+
         fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(database_dir).unwrap();
         fs::remove_dir_all(lock_dir).unwrap();
     }
 }

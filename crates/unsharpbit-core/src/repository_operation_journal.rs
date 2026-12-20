@@ -196,6 +196,9 @@ pub struct RepositoryObserverTrustAssessmentRecord {
     pub original_operation_id: String,
     pub reconciliation_id: String,
     pub policy_id: String,
+    /// Exact registered immutable policy revision used for this assessment.
+    /// `None` denotes a legacy caller-supplied policy without registry binding.
+    pub policy_revision: Option<i64>,
     pub policy_snapshot: Option<BTreeMap<String, BTreeSet<String>>>,
     pub policy_snapshot_sha256: Option<String>,
     pub policy_snapshot_integrity_valid: bool,
@@ -265,6 +268,7 @@ struct RepositoryObserverTrustAssessmentInput<'a> {
     original_operation_id: &'a str,
     reconciliation_id: &'a str,
     policy_id: &'a str,
+    policy_revision: Option<i64>,
     policy_snapshot_json: &'a str,
     policy_snapshot_sha256: &'a str,
     observer_id: Option<&'a str>,
@@ -533,7 +537,20 @@ impl SqliteRepositoryOperationJournal {
             );
             CREATE INDEX IF NOT EXISTS repository_observer_trust_policy_history
                 ON repository_observer_trust_policy_revisions(repository_root, policy_id, revision);
-            PRAGMA user_version = 9;"
+            CREATE UNIQUE INDEX IF NOT EXISTS repository_operation_observer_assessment_identity
+                ON repository_operation_observer_trust_assessments(assessment_id, repository_root, policy_id);
+            CREATE TABLE IF NOT EXISTS repository_operation_observer_trust_assessment_policy_revisions (
+                assessment_id INTEGER PRIMARY KEY,
+                repository_root TEXT NOT NULL,
+                policy_id TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK(revision > 0),
+                FOREIGN KEY(assessment_id, repository_root, policy_id)
+                    REFERENCES repository_operation_observer_trust_assessments(assessment_id, repository_root, policy_id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(repository_root, policy_id, revision)
+                    REFERENCES repository_observer_trust_policy_revisions(repository_root, policy_id, revision)
+            );
+            PRAGMA user_version = 10;"
         )?;
         Ok(journal)
     }
@@ -776,12 +793,13 @@ impl SqliteRepositoryOperationJournal {
                 )
             }),
         )?;
-        self.start_authorized_retry_with_policy(
+        self.start_authorized_retry_with_policy_revision(
             guard,
             original_operation_id,
             reconciliation_id,
             started_at_unix_ms,
             &policy,
+            Some(current.revision),
         )
     }
 
@@ -1756,10 +1774,12 @@ impl SqliteRepositoryOperationJournal {
         let mut statement = connection.prepare(
             "SELECT a.assessment_id, a.retry_operation_id, a.reconciliation_id, a.policy_id,
                     a.observer_id, a.observer_version, a.outcome, a.assessed_at_unix_ms,
-                    s.policy_snapshot_json, s.policy_snapshot_sha256
+                    s.policy_snapshot_json, s.policy_snapshot_sha256, pr.revision
              FROM repository_operation_observer_trust_assessments AS a
              LEFT JOIN repository_operation_observer_trust_policy_snapshots AS s
                ON s.assessment_id=a.assessment_id
+             LEFT JOIN repository_operation_observer_trust_assessment_policy_revisions AS pr
+               ON pr.assessment_id=a.assessment_id
              WHERE a.repository_root=?1 AND a.original_operation_id=?2
              ORDER BY a.assessment_id",
         )?;
@@ -1799,6 +1819,7 @@ impl SqliteRepositoryOperationJournal {
                     row.get::<_, i64>(7)?,
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<i64>>(10)?,
                 ))
             },
         )?;
@@ -1815,6 +1836,7 @@ impl SqliteRepositoryOperationJournal {
                 assessed_at,
                 policy_snapshot_json,
                 policy_snapshot_sha256,
+                policy_revision,
             ) = row?;
             let policy_snapshot = policy_snapshot_json.as_deref().and_then(|json| {
                 serde_json::from_str::<BTreeMap<String, BTreeSet<String>>>(json).ok()
@@ -1832,6 +1854,7 @@ impl SqliteRepositoryOperationJournal {
                 original_operation_id: original_operation_id.to_owned(),
                 reconciliation_id,
                 policy_id,
+                policy_revision,
                 policy_snapshot,
                 policy_snapshot_integrity_valid,
                 policy_snapshot_sha256,
@@ -1857,6 +1880,7 @@ impl SqliteRepositoryOperationJournal {
             original_operation_id,
             reconciliation_id,
             policy_id,
+            policy_revision,
             policy_snapshot_json,
             policy_snapshot_sha256,
             observer_id,
@@ -1899,6 +1923,14 @@ impl SqliteRepositoryOperationJournal {
              VALUES (?1, ?2, ?3)",
             params![assessment_id, policy_snapshot_json, policy_snapshot_sha256],
         )?;
+        if let Some(revision) = policy_revision {
+            transaction.execute(
+                "INSERT INTO repository_operation_observer_trust_assessment_policy_revisions
+                 (assessment_id, repository_root, policy_id, revision)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![assessment_id, root_key(guard.repository_root()), policy_id, revision],
+            )?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -1933,6 +1965,25 @@ impl SqliteRepositoryOperationJournal {
         reconciliation_id: &str,
         started_at_unix_ms: u64,
         trust_policy: &RepositoryObserverTrustPolicy,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        self.start_authorized_retry_with_policy_revision(
+            guard,
+            original_operation_id,
+            reconciliation_id,
+            started_at_unix_ms,
+            trust_policy,
+            None,
+        )
+    }
+
+    fn start_authorized_retry_with_policy_revision(
+        &self,
+        guard: &RepositoryOperationGuard,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        started_at_unix_ms: u64,
+        trust_policy: &RepositoryObserverTrustPolicy,
+        policy_revision: Option<i64>,
     ) -> Result<(), RepositoryOperationJournalError> {
         if guard.kind() != RepositoryOperationKind::Mutation
             || original_operation_id.trim().is_empty()
@@ -2039,6 +2090,7 @@ impl SqliteRepositoryOperationJournal {
                 original_operation_id,
                 reconciliation_id,
                 policy_id: &trust_policy.policy_id,
+                policy_revision,
                 policy_snapshot_json: &policy_snapshot_json,
                 policy_snapshot_sha256: &policy_snapshot_sha256,
                 observer_id: observer_id.as_deref(),

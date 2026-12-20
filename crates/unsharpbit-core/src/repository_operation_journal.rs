@@ -1335,7 +1335,20 @@ pub fn start_authorized_retry_with_policy(
         let metadata=RepositoryReconciliationObserverMetadata{observer_id:provenance.0.clone(),observer_version:provenance.1.clone(),observation_run_id:provenance.2,observed_at_unix_ms:observed_at,recorded_at_unix_ms:recorded_at};
         if provenance.5 != reconciliation_provenance_digest(&root,original_operation_id,reconciliation_id,&metadata) { return Err(RepositoryOperationJournalError::MissingObserverProvenance); }
         if !trust_policy.allows(&metadata.observer_id,&metadata.observer_version) { return Err(RepositoryOperationJournalError::UntrustedObserver); }
-        transaction.execute("INSERT INTO repository_operation_events (repository_root,operation_id,event_type,occurred_at_unix_ms,detail) VALUES (?1,?2,'observer_trust_assessed',?3,?4)",params![root,original_operation_id,timestamp,format!("policy_id={}; observer_id={}; observer_version={}; decision=trusted",trust_policy.policy_id,metadata.observer_id,metadata.observer_version)])?;
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+             VALUES (?1, ?2, 'observer_trust_assessed', ?3, ?4)",
+            params![
+                root,
+                original_operation_id,
+                timestamp,
+                format!(
+                    "policy_id={}; observer_id={}; observer_version={}; decision=trusted",
+                    trust_policy.policy_id, metadata.observer_id, metadata.observer_version
+                )
+            ],
+        )?;
         let expected_length = expected_length
             .map(u64::try_from)
             .transpose()
@@ -1454,9 +1467,27 @@ pub fn start_authorized_retry_with_policy(
 
     /// Run an authorized retry after atomically consuming its authorization
     /// and creating its journal operation in one SQLite transaction.
-        pub fn execute_authorized_retry<T,E,F>(&self, coordinator:&RepositoryOperationCoordinator, repository_root:impl AsRef<Path>, retry_operation_id:impl Into<String>, original_operation_id:&str, reconciliation_id:&str, operation:F) -> Result<T,JournaledRepositoryOperationError<E>> where F:FnOnce(&RepositoryOperationGuard)->Result<T,E> {
-        let deny=RepositoryObserverTrustPolicy::new("deny-by-default",std::iter::empty::<(String,Vec<String>)>()).map_err(JournaledRepositoryOperationError::JournalStart)?;
-        self.execute_authorized_retry_with_policy(coordinator,repository_root,retry_operation_id,original_operation_id,reconciliation_id,&deny,operation)
+        pub fn execute_authorized_retry<T, E, F>(
+        &self,
+        coordinator: &RepositoryOperationCoordinator,
+        repository_root: impl AsRef<Path>,
+        retry_operation_id: impl Into<String>,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        operation: F,
+    ) -> Result<T, JournaledRepositoryOperationError<E>>
+    where
+        F: FnOnce(&RepositoryOperationGuard) -> Result<T, E>,
+    {
+        let deny = RepositoryObserverTrustPolicy::new(
+            "deny-by-default",
+            std::iter::empty::<(String, Vec<String>)>(),
+        )
+        .map_err(JournaledRepositoryOperationError::JournalStart)?;
+        self.execute_authorized_retry_with_policy(
+            coordinator, repository_root, retry_operation_id, original_operation_id,
+            reconciliation_id, &deny, operation,
+        )
     }
 
 pub fn execute_authorized_retry_with_policy<T, E, F>(
@@ -1477,8 +1508,10 @@ pub fn execute_authorized_retry_with_policy<T, E, F>(
             .map_err(JournaledRepositoryOperationError::Coordination)?;
         let started_at =
             current_unix_ms().map_err(JournaledRepositoryOperationError::JournalStart)?;
-        self.start_authorized_retry_with_policy(&guard, original_operation_id, reconciliation_id, started_at, trust_policy)
-            .map_err(JournaledRepositoryOperationError::JournalStart)?;
+        self.start_authorized_retry_with_policy(
+            &guard, original_operation_id, reconciliation_id, started_at, trust_policy,
+        )
+        .map_err(JournaledRepositoryOperationError::JournalStart)?;
 
         match operation(&guard) {
             Ok(value) => {

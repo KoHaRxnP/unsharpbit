@@ -727,6 +727,37 @@ mod tests {
     }
 
     #[test]
+    fn journaled_file_mutation_records_start_and_completion() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("config.txt"), "before").unwrap();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal_path = temp.0.join(".unsharpbit-operation-journal.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(journal_path).unwrap();
+
+        let outcome = adapter
+            .apply_file_change_journaled(
+                &RepositoryFileChange {
+                    path: PathBuf::from("config.txt"),
+                    expected_content: Some(b"before".to_vec()),
+                    replacement_content: Some(b"after".to_vec()),
+                },
+                &coordinator,
+                &journal,
+                "mutation-1",
+            )
+            .unwrap();
+
+        assert_eq!(outcome.status, RepositoryChangeStatus::Replaced);
+        assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"after");
+        let record = journal.get(&temp.0, "mutation-1").unwrap().unwrap();
+        assert_eq!(record.kind, RepositoryOperationKind::Mutation);
+        assert_eq!(record.status, crate::repository_operation_journal::RepositoryOperationStatus::Succeeded);
+        assert_eq!(journal.events(&temp.0, "mutation-1").unwrap().len(), 2);
+        assert!(coordinator.active_operation(&temp.0).unwrap().is_none());
+    }
+
+    #[test]
     fn bounded_scan_is_sorted_and_detects_cargo_section_hints() {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("src")).unwrap();

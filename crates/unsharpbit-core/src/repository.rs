@@ -95,6 +95,7 @@ pub enum RepositoryError {
     },
     Knowledge(KnowledgeError),
     Journal(crate::repository_operation_journal::RepositoryOperationJournalError),
+    Coordination(RepositoryCoordinationError),
 }
 impl From<KnowledgeError> for RepositoryError {
     fn from(value: KnowledgeError) -> Self {

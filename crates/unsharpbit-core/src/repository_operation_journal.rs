@@ -1310,14 +1310,14 @@ impl SqliteRepositoryOperationJournal {
         let rows = statement.query_map(
             params![root_key(repository_root.as_ref()), original_operation_id],
             |row| {
-                let outcome: String = row.get(5)?;
+                let outcome: String = row.get(6)?;
                 let outcome = match outcome.as_str() {
                     "trusted" => RepositoryObserverTrustAssessmentOutcome::Trusted,
                     "missing_provenance" => RepositoryObserverTrustAssessmentOutcome::MissingProvenance,
                     "invalid_provenance_integrity" => RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity,
                     "untrusted_observer" => RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,
                     _ => return Err(rusqlite::Error::FromSqlConversionFailure(
-                        5,
+                        6,
                         rusqlite::types::Type::Text,
                         Box::new(std::io::Error::other("invalid observer trust assessment outcome")),
                     )),
@@ -2924,6 +2924,21 @@ mod tests {
                 })
         }));
 
+        let assessments = journal.observer_trust_assessments(&root, "original").unwrap();
+        assert_eq!(assessments.len(), 3);
+        assert_eq!(
+            assessments.iter().map(|record| record.outcome).collect::<Vec<_>>(),
+            vec![
+                RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,
+                RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,
+                RepositoryObserverTrustAssessmentOutcome::Trusted,
+            ]
+        );
+        assert_eq!(assessments[0].policy_id, "untrusted-policy");
+        assert_eq!(assessments[1].policy_id, "wrong-version-policy");
+        assert_eq!(assessments[2].policy_id, "trusted-policy-v1");
+        assert_eq!(assessments[1].observer_version.as_deref(), Some("1.2.0"));
+
         drop(retry);
         fs::remove_dir_all(root).unwrap();
     }
@@ -2999,6 +3014,13 @@ mod tests {
             journal.get(&root, "original").unwrap().unwrap().status,
             RepositoryOperationStatus::OutcomeUnknown
         );
+        let assessments = journal.observer_trust_assessments(&root, "original").unwrap();
+        assert_eq!(assessments.len(), 1);
+        assert_eq!(
+            assessments[0].outcome,
+            RepositoryObserverTrustAssessmentOutcome::MissingProvenance
+        );
+        assert_eq!(assessments[0].policy_id, "policy");
 
         drop(retry);
         fs::remove_dir_all(root).unwrap();

@@ -101,12 +101,6 @@ impl SqliteObserverTrustCheckpointStore {
             .map_err(Into::into)
     }
 
-    /// Atomically advance the high-water mark using compare-and-swap.
-    ///
-    /// The caller must first verify the signed checkpoint against the live
-    /// journal. This method verifies its signature and enforces monotonicity,
-    /// but does not independently establish that the digest describes a real
-    /// journal prefix.
     /// Verify the signed checkpoint against the current journal before retaining it.
     ///
     /// The journal and checkpoint store should use separate persistence locations.
@@ -163,17 +157,13 @@ impl SqliteObserverTrustCheckpointStore {
         }
 
         let mut connection = self.connect()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current: Option<ObserverTrustCheckpointAnchor> = transaction
             .query_row(
                 "SELECT repository_root, original_operation_id, sequence, digest, key_id
                  FROM observer_trust_checkpoint_anchors
                  WHERE repository_root=?1 AND original_operation_id=?2",
-                params![
-                    checkpoint.repository_root,
-                    checkpoint.original_operation_id
-                ],
+                params![checkpoint.repository_root, checkpoint.original_operation_id],
                 |row| {
                     Ok(ObserverTrustCheckpointAnchor {
                         repository_root: row.get(0)?,
@@ -237,10 +227,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "unsharpbit-anchor-{}-{nonce}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("unsharpbit-anchor-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         let store =
             SqliteObserverTrustCheckpointStore::open(directory.join("anchor.sqlite")).unwrap();

@@ -926,15 +926,19 @@ impl SqliteRepositoryOperationJournal {
         let expected_length = expected_length
             .map(u64::try_from)
             .transpose()
-            .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue(
-                "negative expected mutation length".into(),
-            ))?;
+            .map_err(|_| {
+                RepositoryOperationJournalError::InvalidStoredValue(
+                    "negative expected mutation length".into(),
+                )
+            })?;
         let observed_length = observed_length
             .map(u64::try_from)
             .transpose()
-            .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue(
-                "negative observed reconciliation length".into(),
-            ))?;
+            .map_err(|_| {
+                RepositoryOperationJournalError::InvalidStoredValue(
+                    "negative observed reconciliation length".into(),
+                )
+            })?;
         let state_matches_intent = observed_present == Some(expected_present)
             && observed_sha256 == expected_sha256
             && observed_length == expected_length;
@@ -1724,12 +1728,7 @@ mod tests {
             RepositoryOperationStatus::OutcomeUnknown
         );
         assert!(!journal
-            .retry_authorization_matches(
-                &root,
-                "original",
-                "reconciliation",
-                "retry"
-            )
+            .retry_authorization_matches(&root, "original", "reconciliation", "retry")
             .unwrap());
         drop(retry);
         fs::remove_dir_all(root).unwrap();

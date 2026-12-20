@@ -442,8 +442,9 @@ impl RepositoryAdapter {
 
         let current = match self.read_file(&intent.relative_path) {
             Ok(bytes) => Some(bytes),
-            Err(RepositoryError::Io { source, .. })
-                if source.kind() == io::ErrorKind::NotFound => None,
+            Err(RepositoryError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                None
+            }
             Err(_) => {
                 return Ok(RepositoryMutationReconciliationObservation {
                     observation: RepositoryReconciliationObservation::Unavailable,

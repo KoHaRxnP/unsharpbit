@@ -1353,6 +1353,27 @@ permission to bypass those preconditions. Authorization records currently have
 no expiry; revocation and time-bounded approval remain future work.
 
 
+### Durable reconciliation observations
+
+Each mutation reconciliation now stores the concrete state observed at the
+target path alongside its decision. The append-only
+`repository_operation_reconciliation_states` table records tri-state presence
+(`true` / `false` / unknown), SHA-256 when present, and observed byte length.
+The row is inserted in the same SQLite transaction as the reconciliation
+decision and audit event, so a decision cannot commit without its associated
+observation record. Unknown/unavailable reads are represented with all three
+fields absent; observed absence records `present=false` with no digest or
+length; observed file content requires a valid 64-character hexadecimal digest
+and a length.
+
+`reconciliation_observed_state()` retrieves this durable evidence by
+operation and reconciliation ID. The existing high-level reconciliation
+observation (ExpectedStateObserved, DesiredStateObserved, Diverged, etc.) is
+retained as a classification; the persisted digest and length make the
+underlying file-state comparison auditable without storing raw file contents.
+The schema is advanced to version 5. Existing journal databases receive the
+new table through idempotent schema initialization.
+
 ### Authorized mutation retry execution
 
 `RepositoryAdapter::apply_file_change_authorized_retry` executes an authorized

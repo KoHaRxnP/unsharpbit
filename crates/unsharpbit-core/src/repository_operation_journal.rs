@@ -219,7 +219,7 @@ impl RepositoryObserverTrustAssessmentCheckpoint {
     }
 
     fn signing_payload(&self, key_id: &str) -> Vec<u8> {
-        let mut payload = b"unsharpbit-observer-trust-signed-checkpoint-v1\\0".to_vec();
+        let mut payload = b"unsharpbit-observer-trust-signed-checkpoint-v1\0".to_vec();
         for field in [
             key_id.as_bytes(),
             self.repository_root.as_bytes(),

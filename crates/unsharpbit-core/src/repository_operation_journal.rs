@@ -3147,9 +3147,17 @@ mod tests {
                 RepositoryObserverTrustAssessmentOutcome::Trusted,
             ]
         );
-        assert_eq!(assessments[0].policy_id, "untrusted-policy");
-        assert_eq!(assessments[1].policy_id, "wrong-version-policy");
-        assert_eq!(assessments[2].policy_id, "trusted-policy-v1");
+        assert!(assessments
+            .iter()
+            .all(|record| record.policy_id == "observer-policy"));
+        assert_ne!(
+            assessments[0].policy_snapshot,
+            assessments[1].policy_snapshot
+        );
+        assert_ne!(
+            assessments[1].policy_snapshot,
+            assessments[2].policy_snapshot
+        );
         assert_eq!(assessments[1].observer_version.as_deref(), Some("1.2.0"));
         assert_eq!(
             assessments[0].reason(),

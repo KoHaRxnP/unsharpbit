@@ -774,7 +774,9 @@ impl SqliteRepositoryOperationJournal {
              ORDER BY started_at_unix_ms, operation_id",
         )?;
         let interrupted = statement
-            .query_map(params![root, guard.operation_id()], |row| row.get::<_, String>(0))?
+            .query_map(params![root, guard.operation_id()], |row| {
+                row.get::<_, String>(0)
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
         for operation_id in interrupted {
@@ -824,7 +826,12 @@ impl SqliteRepositoryOperationJournal {
             "INSERT INTO repository_operations
              (repository_root, operation_id, kind, process_id, started_at_unix_ms, status)
              VALUES (?1, ?2, 'mutation', ?3, ?4, 'running')",
-            params![root, guard.operation_id(), i64::from(std::process::id()), timestamp],
+            params![
+                root,
+                guard.operation_id(),
+                i64::from(std::process::id()),
+                timestamp
+            ],
         )?;
         transaction.execute(
             "INSERT INTO repository_operation_events
@@ -865,22 +872,21 @@ impl SqliteRepositoryOperationJournal {
                 RepositoryOperationKind::Mutation,
             )
             .map_err(JournaledRepositoryOperationError::Coordination)?;
-        let started_at = current_unix_ms()
+        let started_at =
+            current_unix_ms().map_err(JournaledRepositoryOperationError::JournalStart)?;
+        self.start_authorized_retry(&guard, original_operation_id, reconciliation_id, started_at)
             .map_err(JournaledRepositoryOperationError::JournalStart)?;
-        self.start_authorized_retry(
-            &guard,
-            original_operation_id,
-            reconciliation_id,
-            started_at,
-        )
-        .map_err(JournaledRepositoryOperationError::JournalStart)?;
 
         match operation(&guard) {
             Ok(value) => {
                 let finished_at = current_unix_ms()
                     .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
-                self.succeed(&guard, finished_at, Some("authorized retry returned successfully"))
-                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                self.succeed(
+                    &guard,
+                    finished_at,
+                    Some("authorized retry returned successfully"),
+                )
+                .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
                 Ok(value)
             }
             Err(operation_error) => {
@@ -891,7 +897,9 @@ impl SqliteRepositoryOperationJournal {
                     finished_at,
                     Some("authorized retry closure returned an error"),
                 ) {
-                    Ok(()) => Err(JournaledRepositoryOperationError::Operation(operation_error)),
+                    Ok(()) => Err(JournaledRepositoryOperationError::Operation(
+                        operation_error,
+                    )),
                     Err(journal) => Err(JournaledRepositoryOperationError::OperationAndJournal {
                         operation: operation_error,
                         journal,

@@ -732,7 +732,8 @@ mod tests {
         fs::write(temp.0.join("config.txt"), "before").unwrap();
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let coordinator = RepositoryOperationCoordinator::new();
-        let journal_path = temp.0.join(".unsharpbit-operation-journal.sqlite");
+        let journal_dir = TempDir::new();
+        let journal_path = journal_dir.0.join("operations.sqlite");
         let journal = SqliteRepositoryOperationJournal::open(journal_path).unwrap();
 
         let outcome = adapter

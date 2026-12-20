@@ -1467,7 +1467,7 @@ pub fn start_authorized_retry_with_policy(
 
     /// Run an authorized retry after atomically consuming its authorization
     /// and creating its journal operation in one SQLite transaction.
-        pub fn execute_authorized_retry<T, E, F>(
+    pub fn execute_authorized_retry<T, E, F>(
         &self,
         coordinator: &RepositoryOperationCoordinator,
         repository_root: impl AsRef<Path>,
@@ -1485,8 +1485,13 @@ pub fn start_authorized_retry_with_policy(
         )
         .map_err(JournaledRepositoryOperationError::JournalStart)?;
         self.execute_authorized_retry_with_policy(
-            coordinator, repository_root, retry_operation_id, original_operation_id,
-            reconciliation_id, &deny, operation,
+            coordinator,
+            repository_root,
+            retry_operation_id,
+            original_operation_id,
+            reconciliation_id,
+            &deny,
+            operation,
         )
     }
 
@@ -1509,7 +1514,11 @@ pub fn execute_authorized_retry_with_policy<T, E, F>(
         let started_at =
             current_unix_ms().map_err(JournaledRepositoryOperationError::JournalStart)?;
         self.start_authorized_retry_with_policy(
-            &guard, original_operation_id, reconciliation_id, started_at, trust_policy,
+            &guard,
+            original_operation_id,
+            reconciliation_id,
+            started_at,
+            trust_policy,
         )
         .map_err(JournaledRepositoryOperationError::JournalStart)?;
 
@@ -2466,7 +2475,8 @@ mod tests {
         let policy = RepositoryObserverTrustPolicy::new(
             "test-policy-v1",
             [("trusted-observer", ["1.2.0", "1.2.1"])],
-        ).unwrap();
+        )
+        .unwrap();
         assert!(policy.allows("trusted-observer", "1.2.0"));
         assert!(!policy.allows("trusted-observer", "1.2.2"));
         assert!(!policy.allows("unlisted-observer", "1.2.0"));
@@ -2479,9 +2489,11 @@ mod tests {
             Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy)
         ));
         assert!(matches!(
-            RepositoryObserverTrustPolicy::new("policy", [("observer", std::iter::empty::<&str>())]),
+            RepositoryObserverTrustPolicy::new(
+                "policy",
+                [("observer", std::iter::empty::<&str>())]
+            ),
             Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy)
         ));
     }
-
 }

@@ -4,10 +4,13 @@
 //! not construct arbitrary shell commands: a platform runner must implement
 //! the fixed check enum and report the process outcome it actually observed.
 
+use std::io;
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeError};
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepositoryCheck {
     CargoFormat,
@@ -17,6 +20,15 @@ pub enum RepositoryCheck {
 }
 
 impl RepositoryCheck {
+    fn cargo_arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::CargoFormat => &["fmt", "--all", "--", "--check"],
+            Self::CargoClippy => &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+            Self::CargoTest => &["test", "--workspace"],
+            Self::CargoBuild => &["build", "--workspace"],
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::CargoFormat => "cargo fmt --all -- --check",
@@ -49,6 +61,116 @@ pub trait RepositoryCheckRunner {
         repository_root: &Path,
         check: RepositoryCheck,
     ) -> Result<RepositoryCheckStatus, Self::Error>;
+}
+
+/// Explicit consent is required because Cargo checks can execute repository
+/// build scripts, procedural macros, and test code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositoryExecutionConsent {
+    AllowProjectCodeExecution,
+}
+
+#[derive(Debug)]
+pub enum CargoRepositoryCheckRunnerError {
+    InvalidTimeout,
+    InvalidPollInterval,
+    InvalidRepositoryRoot(io::Error),
+    Spawn(io::Error),
+    Wait(io::Error),
+    Kill(io::Error),
+}
+
+/// Executes only the fixed Cargo checks represented by RepositoryCheck.
+///
+/// Output is discarded to keep memory use bounded. Detailed diagnostics can
+/// be collected by a separately configured, bounded logging adapter.
+pub struct CargoRepositoryCheckRunner {
+    timeout: Duration,
+    poll_interval: Duration,
+}
+
+impl CargoRepositoryCheckRunner {
+    pub fn new(
+        timeout: Duration,
+        consent: RepositoryExecutionConsent,
+    ) -> Result<Self, CargoRepositoryCheckRunnerError> {
+        if timeout.is_zero() {
+            return Err(CargoRepositoryCheckRunnerError::InvalidTimeout);
+        }
+        let _ = consent;
+        Ok(Self {
+            timeout,
+            poll_interval: Duration::from_millis(25),
+        })
+    }
+
+    pub fn with_poll_interval(
+        mut self,
+        poll_interval: Duration,
+    ) -> Result<Self, CargoRepositoryCheckRunnerError> {
+        if poll_interval.is_zero() {
+            return Err(CargoRepositoryCheckRunnerError::InvalidPollInterval);
+        }
+        self.poll_interval = poll_interval;
+        Ok(self)
+    }
+}
+
+impl RepositoryCheckRunner for CargoRepositoryCheckRunner {
+    type Error = CargoRepositoryCheckRunnerError;
+
+    fn run(
+        &mut self,
+        repository_root: &Path,
+        check: RepositoryCheck,
+    ) -> Result<RepositoryCheckStatus, Self::Error> {
+        let root = repository_root
+            .canonicalize()
+            .map_err(CargoRepositoryCheckRunnerError::InvalidRepositoryRoot)?;
+        if !root.is_dir() {
+            return Err(CargoRepositoryCheckRunnerError::InvalidRepositoryRoot(
+                io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "repository root is not a directory",
+                ),
+            ));
+        }
+
+        let mut child = Command::new("cargo")
+            .args(check.cargo_arguments())
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(CargoRepositoryCheckRunnerError::Spawn)?;
+
+        let started = Instant::now();
+        loop {
+            match child
+                .try_wait()
+                .map_err(CargoRepositoryCheckRunnerError::Wait)?
+            {
+                Some(status) => {
+                    return Ok(match status.code() {
+                        Some(0) => RepositoryCheckStatus::Passed,
+                        Some(exit_code) => RepositoryCheckStatus::Failed { exit_code },
+                        None => RepositoryCheckStatus::Failed { exit_code: -1 },
+                    });
+                }
+                None if started.elapsed() >= self.timeout => {
+                    child
+                        .kill()
+                        .map_err(CargoRepositoryCheckRunnerError::Kill)?;
+                    child
+                        .wait()
+                        .map_err(CargoRepositoryCheckRunnerError::Wait)?;
+                    return Ok(RepositoryCheckStatus::TimedOut);
+                }
+                None => thread::sleep(self.poll_interval),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -171,6 +293,42 @@ mod tests {
             requirement: EvidenceRequirement::Observed,
         }])
         .unwrap()
+    }
+
+    #[test]
+    fn cargo_runner_requires_explicit_execution_consent_and_nonzero_timeout() {
+        assert!(matches!(
+            CargoRepositoryCheckRunner::new(
+                Duration::ZERO,
+                RepositoryExecutionConsent::AllowProjectCodeExecution
+            ),
+            Err(CargoRepositoryCheckRunnerError::InvalidTimeout)
+        ));
+        assert!(CargoRepositoryCheckRunner::new(
+            Duration::from_secs(1),
+            RepositoryExecutionConsent::AllowProjectCodeExecution
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn cargo_checks_map_to_a_closed_argument_set() {
+        assert_eq!(
+            RepositoryCheck::CargoFormat.cargo_arguments(),
+            ["fmt", "--all", "--", "--check"]
+        );
+        assert_eq!(
+            RepositoryCheck::CargoClippy.cargo_arguments(),
+            ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
+        );
+        assert_eq!(
+            RepositoryCheck::CargoTest.cargo_arguments(),
+            ["test", "--workspace"]
+        );
+        assert_eq!(
+            RepositoryCheck::CargoBuild.cargo_arguments(),
+            ["build", "--workspace"]
+        );
     }
 
     #[test]

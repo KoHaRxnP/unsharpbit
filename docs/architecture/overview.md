@@ -1388,6 +1388,17 @@ for the retry operation and applies the existing exact-byte compare-and-swap
 mutation. A mismatch against the original intent fails before filesystem
 mutation; a changed current file fails the compare-and-swap precondition.
 
+Before consuming authorization, the atomic retry-start transaction also
+joins the durable reconciliation observation with the original mutation intent.
+The observed presence, SHA-256, and byte length must exactly match the intent's
+expected pre-mutation state. Missing legacy observations, malformed stored
+lengths, or a mismatch reject retry startup before authorization consumption.
+This prevents a decision label alone from authorizing a retry when its stored
+concrete observation does not support the original compare-and-swap precondition.
+The actual filesystem mutation still performs its exact-byte compare-and-swap
+check under the same exclusive repository lease, because a previously observed
+state is historical evidence rather than a guarantee about the current file.
+
 The retry receives its own operation lifecycle and can itself become
 `OutcomeUnknown` if the process stops before a terminal journal record. The
 original operation remains `OutcomeUnknown`: the retry's success is recorded

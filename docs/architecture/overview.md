@@ -1185,6 +1185,31 @@ scan may not be detected. Applications requiring stronger guarantees must
 prevent concurrent writes for the entire fingerprint/check/fingerprint
 interval (for example, by using an isolated immutable worktree).
 
+## Repository operation coordination
+
+`RepositoryOperationCoordinator` provides exclusive, process-local ownership
+of a canonical repository root. Cloned coordinator handles share one in-memory
+registry. A lease records an operation ID and kind, and its RAII guard releases
+ownership when dropped, including when an operation returns early or unwinds.
+Inspection, mutation, and verification are all exclusive in this initial
+policy; this deliberately avoids allowing a read/fingerprint interval to
+overlap a cooperating mutation.
+
+`RepositoryAdapter::apply_file_change_coordinated` acquires a mutation lease.
+`run_repository_check_for_snapshot_coordinated` holds a verification lease
+across the complete fingerprint/check/fingerprint sequence. Both operations
+must receive handles cloned from the same coordinator instance to coordinate
+with one another. The coordinator rejects a competing operation immediately
+with the active operation identity; it does not wait or queue requests.
+
+This is not a cross-process lock, a filesystem transaction, or a security
+boundary. Independent processes, direct filesystem writes, and code that uses
+the uncoordinated APIs can still mutate the repository concurrently. The
+coordinator is therefore a consistency mechanism for cooperating components,
+not proof that the working tree was immutable. A future cross-process
+implementation needs an OS-backed lock with explicit crash/stale-owner
+semantics before it can make stronger claims.
+
 ## Repository content identity
 
 The repository fingerprint API computes a versioned SHA-256 identity from

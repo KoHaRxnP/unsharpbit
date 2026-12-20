@@ -1160,14 +1160,25 @@ trusted or isolated workspace. The runner inherits the process environment
 and resolves Cargo through the host process PATH. It is a local execution
 adapter, not a security boundary against hostile repositories.
 
-`run_repository_check` records the runner's returned process outcome as
-evidence scoped by caller-supplied execution and resource identities. Only an
-observed zero exit status creates the success statement. Failure, timeout, and
-not-started outcomes are recorded distinctly. The resource identity must
-identify the exact repository revision or content snapshot being checked;
-the core does not yet compute or authenticate that identity. A repository
-mutation is therefore not verified merely because a check passed against a
-different or unspecified resource identity.
+`run_repository_check` remains a lower-level compatibility API that
+records process outcomes under caller-supplied execution and resource
+identities. For content-bound verification, use
+`run_repository_check_for_snapshot`. It fingerprints the repository before
+the runner starts, executes the selected check, and fingerprints it again.
+Only when both complete fingerprints match does it record the process result
+as evidence for the pre-check content identity. A changed post-check digest
+records an inconclusive snapshot-change observation, even if the runner
+reported success. If the post-check fingerprint cannot be obtained, the
+outcome is likewise recorded as inconclusive. A pre-check fingerprint failure
+prevents the runner from being invoked.
+
+The generated resource identity is a versioned SHA-256 digest of the adapter's
+visible repository content, not a cryptographically authenticated identity or
+an atomic filesystem snapshot. Concurrent writes during either scan can still
+produce a mixed-time digest, and a change that is reverted before the second
+scan may not be detected. Applications requiring stronger guarantees must
+prevent concurrent writes for the entire fingerprint/check/fingerprint
+interval (for example, by using an isolated immutable worktree).
 
 ## Repository content identity
 

@@ -1445,6 +1445,22 @@ policy attempts are retained as separate sequence-numbered records rather than
 overwriting one another. `observer_trust_assessments()` reconstructs this
 history in insertion order.
 
+Each assessment also stores the exact canonical allowlist snapshot used at that
+moment: observer IDs and their permitted versions, serialized from ordered
+maps/sets, plus a domain-separated SHA-256 integrity digest. The returned
+record exposes the snapshot and whether its digest still matches. This makes a
+policy decision explainable even if the application later changes the allowed
+versions while reusing the same policy ID. Policy IDs are labels, not immutable
+version identifiers; the snapshot is the historical decision input. Legacy
+assessment rows without a snapshot remain visible with snapshot integrity marked
+unavailable rather than being silently dropped.
+
+The snapshot digest detects accidental or unsophisticated modification; it is
+not a signature or MAC and cannot protect against an actor who can rewrite the
+SQLite database and recompute hashes. The assessment row and its policy
+snapshot are inserted in one SQLite transaction, so an assessment cannot be
+visible without its corresponding snapshot (or vice versa).
+
 The assessment record is committed in its own SQLite transaction before retry
 startup proceeds. Therefore a rejected attempt remains auditable even though
 the retry-start transaction is never entered; it does not consume authorization,

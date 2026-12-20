@@ -1319,7 +1319,9 @@ impl SqliteRepositoryOperationJournal {
                     "invalid_provenance_integrity" => {
                         RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity
                     }
-                    "untrusted_observer" => RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,
+                    "untrusted_observer" => {
+                        RepositoryObserverTrustAssessmentOutcome::UntrustedObserver
+                    }
                     _ => {
                         return Err(rusqlite::Error::FromSqlConversionFailure(
                             6,
@@ -3081,7 +3083,9 @@ mod tests {
             journal.get(&root, "original").unwrap().unwrap().status,
             RepositoryOperationStatus::OutcomeUnknown
         );
-        let assessments = journal.observer_trust_assessments(&root, "original").unwrap();
+        let assessments = journal
+            .observer_trust_assessments(&root, "original")
+            .unwrap();
         assert_eq!(assessments.len(), 1);
         assert_eq!(
             assessments[0].outcome,

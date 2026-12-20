@@ -463,7 +463,7 @@ impl RepositoryAdapter {
                 DEFAULT_POLICY_ID,
                 [("unsharpbit.filesystem-observer", ["1"])],
             )
-            .map_err(JournaledRepositoryOperationError::Operation)?,
+            .map_err(JournaledRepositoryOperationError::JournalStart)?,
             current_unix_ms_for_repository_retry(&self.root)
                 .map_err(JournaledRepositoryOperationError::Operation)?,
         ) {

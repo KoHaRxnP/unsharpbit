@@ -1165,16 +1165,6 @@ mod tests {
             RepositoryReconciliationObservation::ExpectedStateObserved
         );
 
-        journal
-            .consume_retry_authorization(
-                &temp.0,
-                "original-mutation",
-                "reconciliation-1",
-                "retry-mutation-1",
-                301,
-            )
-            .unwrap();
-
         let outcome = adapter
             .apply_file_change_authorized_retry(
                 &RepositoryFileChange {
@@ -1259,16 +1249,6 @@ mod tests {
                 None,
             )
             .unwrap();
-        journal
-            .consume_retry_authorization(
-                &temp.0,
-                "original-mutation",
-                "reconciliation-1",
-                "retry-mutation-1",
-                301,
-            )
-            .unwrap();
-
         let result = adapter.apply_file_change_authorized_retry(
             &RepositoryFileChange {
                 path: PathBuf::from("config.txt"),

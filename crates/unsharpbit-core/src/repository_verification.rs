@@ -171,30 +171,26 @@ impl RepositoryCheckRunner for CargoRepositoryCheckRunner {
                         None => RepositoryCheckStatus::Failed { exit_code: -1 },
                     });
                 }
-                None if started.elapsed() >= self.timeout => {
-                    match child.kill() {
-                        Ok(()) => {
-                            child
-                                .wait()
-                                .map_err(CargoRepositoryCheckRunnerError::Wait)?;
-                            return Ok(RepositoryCheckStatus::TimedOut);
-                        }
-                        Err(kill_error) => match child.wait() {
-                            Ok(status) => {
-                                return Ok(match status.code() {
-                                    Some(0) => RepositoryCheckStatus::Passed,
-                                    Some(exit_code) => {
-                                        RepositoryCheckStatus::Failed { exit_code }
-                                    }
-                                    None => RepositoryCheckStatus::Failed { exit_code: -1 },
-                                });
-                            }
-                            Err(_) => {
-                                return Err(CargoRepositoryCheckRunnerError::Kill(kill_error));
-                            }
-                        },
+                None if started.elapsed() >= self.timeout => match child.kill() {
+                    Ok(()) => {
+                        child
+                            .wait()
+                            .map_err(CargoRepositoryCheckRunnerError::Wait)?;
+                        return Ok(RepositoryCheckStatus::TimedOut);
                     }
-                }
+                    Err(kill_error) => match child.wait() {
+                        Ok(status) => {
+                            return Ok(match status.code() {
+                                Some(0) => RepositoryCheckStatus::Passed,
+                                Some(exit_code) => RepositoryCheckStatus::Failed { exit_code },
+                                None => RepositoryCheckStatus::Failed { exit_code: -1 },
+                            });
+                        }
+                        Err(_) => {
+                            return Err(CargoRepositoryCheckRunnerError::Kill(kill_error));
+                        }
+                    },
+                },
                 None => thread::sleep(self.poll_interval),
             }
         }

@@ -8,7 +8,7 @@
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-use crate::repository::{RepositoryAdapter, RepositoryEntryKind, RepositoryError};
+use crate::repository::{RepositoryAdapter, RepositoryEntryKind, RepositoryError, RepositoryLimits};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RepositoryFingerprintLimits {
@@ -56,7 +56,14 @@ pub fn fingerprint_repository(
         return Err(RepositoryFingerprintError::InvalidLimit);
     }
 
-    let adapter = RepositoryAdapter::open(root)?;
+    let adapter = RepositoryAdapter::with_limits(
+        root,
+        RepositoryLimits {
+            max_entries: 100_000,
+            max_depth: 64,
+            max_file_bytes: limits.max_total_bytes,
+        },
+    )?;
     let snapshot = adapter.inspect()?;
     if snapshot.truncated {
         return Err(RepositoryFingerprintError::TruncatedRepositoryScan);

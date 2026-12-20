@@ -444,8 +444,15 @@ impl SqliteRepositoryOperationJournal {
              (repository_root, operation_id, reconciliation_id, observation, decision,
               occurred_at_unix_ms, evidence_note)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![root, operation_id, reconciliation_id, observation_text,
-                decision_text, timestamp, evidence_note],
+            params![
+                root,
+                operation_id,
+                reconciliation_id,
+                observation_text,
+                decision_text,
+                timestamp,
+                evidence_note
+            ],
         )?;
         if inserted != 1 {
             return Err(RepositoryOperationJournalError::DuplicateReconciliation);
@@ -482,21 +489,25 @@ impl SqliteRepositoryOperationJournal {
                 let observation: String = row.get(3)?;
                 let decision: String = row.get(4)?;
                 let timestamp: i64 = row.get(5)?;
-                let observation = parse_reconciliation_observation(&observation).ok_or_else(|| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        3, rusqlite::types::Type::Text,
-                        Box::new(std::io::Error::other("invalid reconciliation observation")),
-                    )
-                })?;
+                let observation =
+                    parse_reconciliation_observation(&observation).ok_or_else(|| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            3,
+                            rusqlite::types::Type::Text,
+                            Box::new(std::io::Error::other("invalid reconciliation observation")),
+                        )
+                    })?;
                 let decision = parse_reconciliation_decision(&decision).ok_or_else(|| {
                     rusqlite::Error::FromSqlConversionFailure(
-                        4, rusqlite::types::Type::Text,
+                        4,
+                        rusqlite::types::Type::Text,
                         Box::new(std::io::Error::other("invalid reconciliation decision")),
                     )
                 })?;
                 let occurred_at_unix_ms = u64::try_from(timestamp).map_err(|_| {
                     rusqlite::Error::FromSqlConversionFailure(
-                        5, rusqlite::types::Type::Integer,
+                        5,
+                        rusqlite::types::Type::Integer,
                         Box::new(std::io::Error::other("negative reconciliation timestamp")),
                     )
                 })?;
@@ -579,7 +590,9 @@ fn reconciliation_decision_text(value: RepositoryReconciliationDecision) -> &'st
 
 fn parse_reconciliation_observation(value: &str) -> Option<RepositoryReconciliationObservation> {
     match value {
-        "expected_state_observed" => Some(RepositoryReconciliationObservation::ExpectedStateObserved),
+        "expected_state_observed" => {
+            Some(RepositoryReconciliationObservation::ExpectedStateObserved)
+        }
         "desired_state_observed" => Some(RepositoryReconciliationObservation::DesiredStateObserved),
         "diverged" => Some(RepositoryReconciliationObservation::Diverged),
         "unavailable" => Some(RepositoryReconciliationObservation::Unavailable),
@@ -767,7 +780,11 @@ mod tests {
         let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
 
         let guard = coordinator
-            .acquire(&root, "uncertain-mutation", RepositoryOperationKind::Mutation)
+            .acquire(
+                &root,
+                "uncertain-mutation",
+                RepositoryOperationKind::Mutation,
+            )
             .unwrap();
         journal.start(&guard, 100, None).unwrap();
         drop(guard);

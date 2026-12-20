@@ -1266,19 +1266,116 @@ mod tests {
         );
         assert_eq!(trust_assessments[0].policy_revision, Some(1));
 
+        // A second authorized retry must retain the exact policy revision
+        // that was active when its observer provenance was assessed.
+        let revised_policy = crate::repository_operation_journal::RepositoryObserverTrustPolicy::new(
+            "unsharpbit-default-filesystem-observer-v1",
+            [
+                ("unsharpbit.filesystem-observer", ["1"]),
+                ("additional-approved-observer", ["1"]),
+            ],
+        )
+        .unwrap();
+        let revised = journal
+            .revise_observer_trust_policy(&temp.0, &revised_policy, 1, 350)
+            .unwrap();
+        assert_eq!(revised.revision, 2);
+
+        let second_original = coordinator
+            .acquire(
+                &temp.0,
+                "original-mutation-2",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        journal.start(&second_original, 351, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &second_original,
+                Path::new("config.txt"),
+                Some(b"after"),
+                Some(b"final"),
+                352,
+            )
+            .unwrap();
+        drop(second_original);
+
+        let second_recovery = coordinator
+            .acquire(
+                &temp.0,
+                "recovery-owner-2",
+                RepositoryOperationKind::Inspection,
+            )
+            .unwrap();
+        journal.start(&second_recovery, 353, None).unwrap();
+        drop(second_recovery);
+
+        let second_observation = adapter
+            .reconcile_mutation(
+                &coordinator,
+                &journal,
+                "original-mutation-2",
+                "reconciliation-2",
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                354,
+                Some("Expected bytes from the first retry are present"),
+            )
+            .unwrap();
+        assert_eq!(
+            second_observation.observation,
+            RepositoryReconciliationObservation::ExpectedStateObserved
+        );
+
+        let second_outcome = adapter
+            .apply_file_change_authorized_retry(
+                &RepositoryFileChange {
+                    path: PathBuf::from("config.txt"),
+                    expected_content: Some(b"after".to_vec()),
+                    replacement_content: Some(b"final".to_vec()),
+                },
+                &coordinator,
+                &journal,
+                "original-mutation-2",
+                "reconciliation-2",
+                "retry-mutation-2",
+            )
+            .unwrap();
+        assert_eq!(second_outcome.status, RepositoryChangeStatus::Replaced);
+        assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"final");
+        let second_assessments = journal
+            .observer_trust_assessments(&temp.0, "original-mutation-2")
+            .unwrap();
+        assert_eq!(second_assessments.len(), 1);
+        assert_eq!(second_assessments[0].policy_revision, Some(2));
+        assert_eq!(
+            second_assessments[0].reason(),
+            crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::Trusted
+        );
+
+        let first_history = journal
+            .observer_trust_assessments(&temp.0, "original-mutation")
+            .unwrap();
+        assert_eq!(first_history.len(), 1);
+        assert_eq!(first_history[0].policy_revision, Some(1));
+        let second_history = journal
+            .observer_trust_assessments(&temp.0, "original-mutation-2")
+            .unwrap();
+        assert_eq!(second_history.len(), 1);
+        assert_eq!(second_history[0].policy_revision, Some(2));
+
         journal
             .revoke_observer_trust_policy(
                 &temp.0,
                 "unsharpbit-default-filesystem-observer-v1",
-                1,
+                2,
                 400,
             )
             .unwrap();
         let revoked_retry = adapter.apply_file_change_authorized_retry(
             &RepositoryFileChange {
                 path: PathBuf::from("config.txt"),
-                expected_content: Some(b"after".to_vec()),
-                replacement_content: Some(b"final".to_vec()),
+                expected_content: Some(b"final".to_vec()),
+                replacement_content: Some(b"should-not-apply".to_vec()),
             },
             &coordinator,
             &journal,
@@ -1296,7 +1393,7 @@ mod tests {
             .get(&temp.0, "retry-mutation-revoked")
             .unwrap()
             .is_none());
-        assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"after");
+        assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"final");
     }
 
     #[test]

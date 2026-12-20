@@ -1275,3 +1275,31 @@ takes effect but before `succeed` commits is deliberately reported as
 `OutcomeUnknown`. SQLite durability does not provide exactly-once execution.
 The journal does not create background recovery workers; applications must
 inspect records/events and perform domain-specific reconciliation.
+
+## Journaled repository operation APIs
+
+`SqliteRepositoryOperationJournal::execute` is the common lifecycle boundary:
+it acquires the OS-backed repository lease, commits the Running row and
+`started` event, invokes the operation closure while the lease is held, and
+commits either Succeeded or Failed before releasing the lease. If the closure
+panics or the process terminates, no terminal event is fabricated; a later
+journaled owner recovers the still-Running row as OutcomeUnknown.
+
+`RepositoryAdapter::apply_file_change_journaled` uses this boundary for
+compare-and-swap file mutations.
+`run_repository_check_for_snapshot_journaled` uses it for the complete
+fingerprint/check/fingerprint verification workflow. The journal's Succeeded
+status means the orchestration returned a result and its terminal event was
+persisted; it does not mean the underlying check passed. A check that returns
+Failed or TimedOut is still a completed verification operation, and the
+separate check record/evidence carries the actual result.
+
+The journal database should be stored outside the repository being fingerprinted.
+Otherwise its own WAL and status writes may alter the source fingerprint and
+correctly cause snapshot consistency to be reported as Changed. The journal
+executor is synchronous and holds the exclusive repository lease throughout
+the closure. Closures should be bounded and must not recursively acquire another
+lease for the same repository. A terminal journal write failure after the
+operation returns is reported distinctly; the operation may have taken effect,
+so callers must treat the still-Running record as uncertain until recovery.
+

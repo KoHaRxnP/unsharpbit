@@ -1092,7 +1092,8 @@ impl SqliteRepositoryOperationJournal {
         let observed_at = to_sql_timestamp(metadata.observed_at_unix_ms)?;
         let recorded_at = to_sql_timestamp(metadata.recorded_at_unix_ms)?;
         let root = root_key(repository_root.as_ref());
-        let digest = reconciliation_provenance_digest(&root, operation_id, reconciliation_id, metadata);
+        let digest =
+            reconciliation_provenance_digest(&root, operation_id, reconciliation_id, metadata);
         let connection = self.connect()?;
         let inserted = connection.execute(
             "INSERT OR IGNORE INTO repository_operation_reconciliation_provenance
@@ -1104,8 +1105,17 @@ impl SqliteRepositoryOperationJournal {
                  SELECT 1 FROM repository_operation_reconciliations
                  WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3
              )",
-            params![root, operation_id, reconciliation_id, metadata.observer_id,
-                metadata.observer_version, metadata.observation_run_id, observed_at, recorded_at, digest],
+            params![
+                root,
+                operation_id,
+                reconciliation_id,
+                metadata.observer_id,
+                metadata.observer_version,
+                metadata.observation_run_id,
+                observed_at,
+                recorded_at,
+                digest
+            ],
         )?;
         if inserted != 1 {
             return Err(RepositoryOperationJournalError::InvalidReconciliation);
@@ -1766,9 +1776,14 @@ fn reconciliation_provenance_digest(
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"unsharpbit-reconciliation-observer-provenance-v1\\0");
-    for field in [repository_root, operation_id, reconciliation_id,
-        metadata.observer_id.as_str(), metadata.observer_version.as_str(),
-        metadata.observation_run_id.as_str()] {
+    for field in [
+        repository_root,
+        operation_id,
+        reconciliation_id,
+        metadata.observer_id.as_str(),
+        metadata.observer_version.as_str(),
+        metadata.observation_run_id.as_str(),
+    ] {
         hasher.update((field.len() as u64).to_be_bytes());
         hasher.update(field.as_bytes());
     }

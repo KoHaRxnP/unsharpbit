@@ -691,6 +691,216 @@ impl SqliteRepositoryOperationJournal {
         Ok(())
     }
 
+    /// Atomically consume the original operation's retry authorization and
+    /// create the new Running retry operation. Both records commit or neither
+    /// does. The caller must hold the repository's exclusive operation lease.
+    pub fn start_authorized_retry(
+        &self,
+        guard: &RepositoryOperationGuard,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        started_at_unix_ms: u64,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        if guard.kind() != RepositoryOperationKind::Mutation
+            || original_operation_id.trim().is_empty()
+            || reconciliation_id.trim().is_empty()
+        {
+            return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
+        }
+        let timestamp = to_sql_timestamp(started_at_unix_ms)?;
+        let root = root_key(guard.repository_root());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let original_status: Option<String> = transaction
+            .query_row(
+                "SELECT status FROM repository_operations
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root, original_operation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if original_status.as_deref() != Some("outcome_unknown") {
+            return Err(RepositoryOperationJournalError::OperationNotOutcomeUnknown);
+        }
+        let has_intent: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM repository_operation_mutation_intents
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root, original_operation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let authorized: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM repository_operation_reconciliations
+                 WHERE repository_root=?1 AND operation_id=?2
+                   AND reconciliation_id=?3
+                   AND decision='authorize_retry'
+                   AND observation='expected_state_observed'",
+                params![root, original_operation_id, reconciliation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if has_intent.is_none() || authorized.is_none() {
+            return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
+        }
+        let retry_exists: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM repository_operations
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root, guard.operation_id()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if retry_exists.is_some() {
+            return Err(RepositoryOperationJournalError::OperationAlreadyExists);
+        }
+        let already_consumed: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM repository_operation_retry_authorizations
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root, original_operation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if already_consumed.is_some() {
+            return Err(RepositoryOperationJournalError::RetryAuthorizationAlreadyConsumed);
+        }
+
+        let mut statement = transaction.prepare(
+            "SELECT operation_id FROM repository_operations
+             WHERE repository_root=?1 AND status='running' AND operation_id<>?2
+             ORDER BY started_at_unix_ms, operation_id",
+        )?;
+        let interrupted = statement
+            .query_map(params![root, guard.operation_id()], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+        for operation_id in interrupted {
+            transaction.execute(
+                "UPDATE repository_operations
+                 SET status='outcome_unknown', finished_at_unix_ms=?3,
+                     detail='Owner ended without an explicit terminal result'
+                 WHERE repository_root=?1 AND operation_id=?2 AND status='running'",
+                params![root, operation_id, timestamp],
+            )?;
+            transaction.execute(
+                "INSERT INTO repository_operation_events
+                 (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+                 VALUES (?1, ?2, 'outcome_unknown', ?3,
+                         'Recovered while starting an authorized retry')",
+                params![root, operation_id, timestamp],
+            )?;
+        }
+
+        transaction.execute(
+            "INSERT INTO repository_operation_retry_authorizations
+             (repository_root, operation_id, reconciliation_id, consumed_at_unix_ms, consumer_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                root,
+                original_operation_id,
+                reconciliation_id,
+                timestamp,
+                guard.operation_id()
+            ],
+        )?;
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+             VALUES (?1, ?2, 'retry_authorization_consumed', ?3, ?4)",
+            params![
+                root,
+                original_operation_id,
+                timestamp,
+                format!(
+                    "reconciliation_id={reconciliation_id}; consumer_id={}",
+                    guard.operation_id()
+                )
+            ],
+        )?;
+        transaction.execute(
+            "INSERT INTO repository_operations
+             (repository_root, operation_id, kind, process_id, started_at_unix_ms, status)
+             VALUES (?1, ?2, 'mutation', ?3, ?4, 'running')",
+            params![root, guard.operation_id(), i64::from(std::process::id()), timestamp],
+        )?;
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+             VALUES (?1, ?2, 'started', ?3, ?4)",
+            params![
+                root,
+                guard.operation_id(),
+                timestamp,
+                format!(
+                    "authorized_retry_of={original_operation_id}; reconciliation_id={reconciliation_id}"
+                )
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Run an authorized retry after atomically consuming its authorization
+    /// and creating its journal operation in one SQLite transaction.
+    pub fn execute_authorized_retry<T, E, F>(
+        &self,
+        coordinator: &RepositoryOperationCoordinator,
+        repository_root: impl AsRef<Path>,
+        retry_operation_id: impl Into<String>,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        operation: F,
+    ) -> Result<T, JournaledRepositoryOperationError<E>>
+    where
+        F: FnOnce(&RepositoryOperationGuard) -> Result<T, E>,
+    {
+        let retry_operation_id = retry_operation_id.into();
+        let guard = coordinator
+            .acquire(
+                repository_root,
+                retry_operation_id,
+                RepositoryOperationKind::Mutation,
+            )
+            .map_err(JournaledRepositoryOperationError::Coordination)?;
+        let started_at = current_unix_ms()
+            .map_err(JournaledRepositoryOperationError::JournalStart)?;
+        self.start_authorized_retry(
+            &guard,
+            original_operation_id,
+            reconciliation_id,
+            started_at,
+        )
+        .map_err(JournaledRepositoryOperationError::JournalStart)?;
+
+        match operation(&guard) {
+            Ok(value) => {
+                let finished_at = current_unix_ms()
+                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                self.succeed(&guard, finished_at, Some("authorized retry returned successfully"))
+                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                Ok(value)
+            }
+            Err(operation_error) => {
+                let finished_at = current_unix_ms()
+                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                match self.fail(
+                    &guard,
+                    finished_at,
+                    Some("authorized retry closure returned an error"),
+                ) {
+                    Ok(()) => Err(JournaledRepositoryOperationError::Operation(operation_error)),
+                    Err(journal) => Err(JournaledRepositoryOperationError::OperationAndJournal {
+                        operation: operation_error,
+                        journal,
+                    }),
+                }
+            }
+        }
+    }
+
     /// Atomically consume a previously recorded retry authorization exactly once.
     /// This grants a one-use claim only; it does not perform the mutation.
     pub fn consume_retry_authorization(

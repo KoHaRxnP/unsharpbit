@@ -1168,3 +1168,20 @@ identify the exact repository revision or content snapshot being checked;
 the core does not yet compute or authenticate that identity. A repository
 mutation is therefore not verified merely because a check passed against a
 different or unspecified resource identity.
+
+## Repository content identity
+
+The repository fingerprint API computes a versioned SHA-256 identity from
+sorted relative paths, entry kinds, and file bytes. It rejects truncated
+repository scans and enforces a caller-supplied aggregate byte budget. The
+fingerprint excludes symlinks and the adapter's excluded `.git` directory.
+Its `resource_id` can be used as the resource scope for repository-check
+evidence instead of a caller-invented revision label.
+
+This is a bounded content identity, not an atomic filesystem snapshot. Files
+are read sequentially, so concurrent writes can produce a digest over content
+observed at different instants. A caller that needs a stable verification
+scope must prevent concurrent repository writes during fingerprinting and
+checking, or fingerprint again after the check and require the same digest.
+The API does not claim protection against hostile concurrent filesystem
+mutation or establish who supplied the content.

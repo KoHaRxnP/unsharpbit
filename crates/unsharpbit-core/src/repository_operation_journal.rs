@@ -1967,7 +1967,7 @@ impl SqliteRepositoryOperationJournal {
         let (last_sequence, digest) = self.observer_trust_assessment_checkpoint_digest(
             &root,
             original_operation_id,
-            checkpoint.last_sequence,
+            checkpoint.last_sequence.unwrap_or(0),
         )?;
         Ok(last_sequence == checkpoint.last_sequence && digest == checkpoint.digest)
     }

@@ -63,14 +63,11 @@ impl RepositoryOperationCoordinator {
         if operation_id.trim().is_empty() {
             return Err(RepositoryCoordinationError::InvalidOperationId);
         }
-        let root = repository_root
-            .as_ref()
-            .canonicalize()
-            .map_err(|_| {
-                RepositoryCoordinationError::InvalidRepositoryRoot(
-                    repository_root.as_ref().to_path_buf(),
-                )
-            })?;
+        let root = repository_root.as_ref().canonicalize().map_err(|_| {
+            RepositoryCoordinationError::InvalidRepositoryRoot(
+                repository_root.as_ref().to_path_buf(),
+            )
+        })?;
         if !root.is_dir() {
             return Err(RepositoryCoordinationError::InvalidRepositoryRoot(root));
         }
@@ -103,14 +100,11 @@ impl RepositoryOperationCoordinator {
         &self,
         repository_root: impl AsRef<Path>,
     ) -> Result<Option<ActiveRepositoryOperation>, RepositoryCoordinationError> {
-        let root = repository_root
-            .as_ref()
-            .canonicalize()
-            .map_err(|_| {
-                RepositoryCoordinationError::InvalidRepositoryRoot(
-                    repository_root.as_ref().to_path_buf(),
-                )
-            })?;
+        let root = repository_root.as_ref().canonicalize().map_err(|_| {
+            RepositoryCoordinationError::InvalidRepositoryRoot(
+                repository_root.as_ref().to_path_buf(),
+            )
+        })?;
         let active = self
             .active
             .lock()
@@ -210,7 +204,9 @@ mod tests {
         let root = temporary_repository();
         let coordinator = RepositoryOperationCoordinator::new();
         assert_eq!(
-            coordinator.acquire(&root, "  ", RepositoryOperationKind::Mutation).unwrap_err(),
+            coordinator
+                .acquire(&root, "  ", RepositoryOperationKind::Mutation)
+                .unwrap_err(),
             RepositoryCoordinationError::InvalidOperationId
         );
         fs::remove_dir_all(root).unwrap();

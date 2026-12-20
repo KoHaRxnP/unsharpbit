@@ -1169,6 +1169,25 @@ mod tests {
                 .status,
             RepositoryOperationStatus::OutcomeUnknown
         );
+        journal
+            .consume_retry_authorization(
+                &root,
+                "uncertain-mutation",
+                "reconcile-1",
+                "recovery-worker-1",
+                400,
+            )
+            .unwrap();
+        assert!(matches!(
+            journal.consume_retry_authorization(
+                &root,
+                "uncertain-mutation",
+                "reconcile-1",
+                "recovery-worker-2",
+                401,
+            ),
+            Err(RepositoryOperationJournalError::RetryAuthorizationAlreadyConsumed)
+        ));
         let history = journal
             .reconciliations(&root, "uncertain-mutation")
             .unwrap();

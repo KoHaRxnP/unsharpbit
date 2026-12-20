@@ -11,7 +11,7 @@ use crate::{
         RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationKind,
     },
     repository_operation_journal::{
-        JournaledRepositoryOperationError, RepositoryObserverTrustPolicy,
+        JournaledRepositoryOperationError, RepositoryOperationJournalError,
         RepositoryOperationStatus, RepositoryReconciliationDecision,
         RepositoryReconciliationObservation, RepositoryReconciliationObservedState,
         RepositoryReconciliationObserverMetadata, SqliteRepositoryOperationJournal,
@@ -113,6 +113,21 @@ pub struct RepositoryAdapter {
 /// A deliberately narrow file mutation. None expected content means the target
 /// must not exist; None replacement content means delete it. Parent directories
 /// are never created and repository-defined code is never executed.
+fn current_unix_ms_for_repository_retry() -> Result<u64, RepositoryError> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| RepositoryError::Io {
+            path: PathBuf::new(),
+            source: io::Error::other("system clock precedes Unix epoch"),
+        })?
+        .as_millis()
+        .try_into()
+        .map_err(|_| RepositoryError::Io {
+            path: PathBuf::new(),
+            source: io::Error::other("policy registration timestamp overflow"),
+        })
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryFileChange {
     pub path: PathBuf,
@@ -441,18 +456,27 @@ impl RepositoryAdapter {
         retry_operation_id: impl Into<String>,
     ) -> Result<RepositoryChangeOutcome, JournaledRepositoryOperationError<RepositoryError>> {
         let retry_operation_id = retry_operation_id.into();
-        let trust_policy = RepositoryObserverTrustPolicy::new(
-            "unsharpbit-default-filesystem-observer-v1",
-            [("unsharpbit.filesystem-observer", ["1"])],
-        )
-        .map_err(JournaledRepositoryOperationError::JournalStart)?;
-        journal.execute_authorized_retry_with_policy(
+        const DEFAULT_POLICY_ID: &str = "unsharpbit-default-filesystem-observer-v1";
+        match journal.register_observer_trust_policy(
+            &self.root,
+            &crate::repository_operation_journal::RepositoryObserverTrustPolicy::new(
+                DEFAULT_POLICY_ID,
+                [("unsharpbit.filesystem-observer", ["1"])],
+            )
+            .map_err(JournaledRepositoryOperationError::JournalStart)?,
+            current_unix_ms_for_repository_retry()
+                .map_err(JournaledRepositoryOperationError::JournalStart)?,
+        ) {
+            Ok(_) | Err(RepositoryOperationJournalError::ObserverTrustPolicyAlreadyRegistered) => {}
+            Err(error) => return Err(JournaledRepositoryOperationError::JournalStart(error)),
+        }
+        journal.execute_authorized_retry_with_registered_policy(
             coordinator,
             &self.root,
             retry_operation_id,
             original_operation_id,
             reconciliation_id,
-            &trust_policy,
+            DEFAULT_POLICY_ID,
             |guard| {
                 let original_intent = journal
                     .mutation_intent(&self.root, original_operation_id)

@@ -1572,6 +1572,7 @@ impl SqliteRepositoryOperationJournal {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_authorized_retry_with_policy<T, E, F>(
         &self,
         coordinator: &RepositoryOperationCoordinator,
@@ -2656,6 +2657,29 @@ mod tests {
                 "reconciliation",
                 400,
                 &untrusted,
+            ),
+            Err(RepositoryOperationJournalError::UntrustedObserver)
+        ));
+        assert!(!journal
+            .retry_authorization_matches(&root, "original", "reconciliation", "retry")
+            .unwrap());
+        assert_eq!(
+            journal.get(&root, "original").unwrap().unwrap().status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+
+        let wrong_version = RepositoryObserverTrustPolicy::new(
+            "wrong-version-policy",
+            [("trusted-observer", ["2.0.0"])],
+        )
+        .unwrap();
+        assert!(matches!(
+            journal.start_authorized_retry_with_policy(
+                &retry,
+                "original",
+                "reconciliation",
+                400,
+                &wrong_version,
             ),
             Err(RepositoryOperationJournalError::UntrustedObserver)
         ));

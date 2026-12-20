@@ -1489,10 +1489,21 @@ mod tests {
             serde_json::from_slice(&serialized).unwrap();
         assert!(restored.verify("audit-key-v1", &signing_key.verifying_key()));
         assert!(journal
-            .verify_observer_trust_assessment_checkpoint(
+            .verify_signed_observer_trust_assessment_checkpoint(
                 &temp.0,
                 "original-mutation",
-                &restored.checkpoint,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            )
+            .unwrap());
+        assert!(!journal
+            .verify_signed_observer_trust_assessment_checkpoint(
+                &temp.0,
+                "original-mutation",
+                &restored,
+                "wrong-key-id",
+                &signing_key.verifying_key(),
             )
             .unwrap());
 

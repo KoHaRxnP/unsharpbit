@@ -1170,11 +1170,13 @@ impl SqliteRepositoryOperationJournal {
                     &root,
                     operation_id,
                     reconciliation_id,
-                    &observer_id,
-                    &observer_version,
-                    &observation_run_id,
-                    observed_at_unix_ms,
-                    recorded_at_unix_ms,
+                    &RepositoryReconciliationObserverMetadata {
+                        observer_id: observer_id.clone(),
+                        observer_version: observer_version.clone(),
+                        observation_run_id: observation_run_id.clone(),
+                        observed_at_unix_ms,
+                        recorded_at_unix_ms,
+                    },
                 );
                 Ok(RepositoryReconciliationObserverProvenance {
                     observer_id,
@@ -1760,27 +1762,18 @@ fn reconciliation_provenance_digest(
     repository_root: &str,
     operation_id: &str,
     reconciliation_id: &str,
-    observer_id: &str,
-    observer_version: &str,
-    observation_run_id: &str,
-    observed_at_unix_ms: u64,
-    recorded_at_unix_ms: u64,
+    metadata: &RepositoryReconciliationObserverMetadata,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"unsharpbit-reconciliation-observer-provenance-v1\\0");
-    for field in [
-        repository_root,
-        operation_id,
-        reconciliation_id,
-        observer_id,
-        observer_version,
-        observation_run_id,
-    ] {
+    for field in [repository_root, operation_id, reconciliation_id,
+        metadata.observer_id.as_str(), metadata.observer_version.as_str(),
+        metadata.observation_run_id.as_str()] {
         hasher.update((field.len() as u64).to_be_bytes());
         hasher.update(field.as_bytes());
     }
-    hasher.update(observed_at_unix_ms.to_be_bytes());
-    hasher.update(recorded_at_unix_ms.to_be_bytes());
+    hasher.update(metadata.observed_at_unix_ms.to_be_bytes());
+    hasher.update(metadata.recorded_at_unix_ms.to_be_bytes());
     format!("{:x}", hasher.finalize())
 }
 
@@ -2035,11 +2028,13 @@ mod tests {
                 &root,
                 "uncertain-mutation",
                 "reconcile-state-1",
-                "filesystem-observer",
-                "1.2.0",
-                "observation-run-7",
-                299,
-                301,
+                &RepositoryReconciliationObserverMetadata {
+                    observer_id: "filesystem-observer".into(),
+                    observer_version: "1.2.0".into(),
+                    observation_run_id: "observation-run-7".into(),
+                    observed_at_unix_ms: 299,
+                    recorded_at_unix_ms: 301,
+                },
             )
             .unwrap();
         let provenance = journal
@@ -2057,11 +2052,13 @@ mod tests {
                 &root,
                 "uncertain-mutation",
                 "reconcile-state-1",
-                "different-observer",
-                "1.0",
-                "observation-run-8",
-                302,
-                303,
+                &RepositoryReconciliationObserverMetadata {
+                    observer_id: "different-observer".into(),
+                    observer_version: "1.0".into(),
+                    observation_run_id: "observation-run-8".into(),
+                    observed_at_unix_ms: 302,
+                    recorded_at_unix_ms: 303,
+                },
             )
             .is_err());
         assert!(matches!(

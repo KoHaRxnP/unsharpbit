@@ -1039,7 +1039,7 @@ mod tests {
             record.status,
             crate::repository_operation_journal::RepositoryOperationStatus::Succeeded
         );
-        assert_eq!(journal.events(&temp.0, "mutation-1").unwrap().len(), 2);
+        assert_eq!(journal.events(&temp.0, "mutation-1").unwrap().len(), 3);
         assert!(coordinator.active_operation(&temp.0).unwrap().is_none());
     }
 

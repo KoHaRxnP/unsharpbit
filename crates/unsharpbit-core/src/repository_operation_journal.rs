@@ -62,6 +62,18 @@ pub enum RepositoryReconciliationDecision {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryMutationIntent {
+    pub relative_path: PathBuf,
+    pub expected_present: bool,
+    pub expected_sha256: Option<String>,
+    pub expected_length: Option<u64>,
+    pub desired_present: bool,
+    pub desired_sha256: Option<String>,
+    pub desired_length: Option<u64>,
+    pub recorded_at_unix_ms: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryOperationReconciliation {
     pub sequence: i64,
     pub operation_id: String,
@@ -484,6 +496,60 @@ impl SqliteRepositoryOperationJournal {
         Ok(())
     }
 
+    /// Retrieve the durable pre/post-state descriptor for a journaled mutation.
+    pub fn mutation_intent(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+    ) -> Result<Option<RepositoryMutationIntent>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let row = connection.query_row(
+            "SELECT relative_path, expected_present, expected_sha256, expected_length,
+                    desired_present, desired_sha256, desired_length, recorded_at_unix_ms
+             FROM repository_operation_mutation_intents
+             WHERE repository_root=?1 AND operation_id=?2",
+            params![root_key(repository_root.as_ref()), operation_id],
+            |row| {
+                let expected_present: i64 = row.get(1)?;
+                let expected_length: Option<i64> = row.get(3)?;
+                let desired_present: i64 = row.get(4)?;
+                let desired_length: Option<i64> = row.get(6)?;
+                let timestamp: i64 = row.get(7)?;
+                Ok((
+                    row.get::<_, String>(0)?,
+                    expected_present,
+                    row.get::<_, Option<String>>(2)?,
+                    expected_length,
+                    desired_present,
+                    row.get::<_, Option<String>>(5)?,
+                    desired_length,
+                    timestamp,
+                ))
+            },
+        ).optional()?;
+        row.map(|(path, expected_present, expected_sha256, expected_length,
+                  desired_present, desired_sha256, desired_length, timestamp)| {
+            let expected_present = decode_presence(expected_present)?;
+            let desired_present = decode_presence(desired_present)?;
+            let expected_length = expected_length.map(u64::try_from).transpose()
+                .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue("negative expected length".into()))?;
+            let desired_length = desired_length.map(u64::try_from).transpose()
+                .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue("negative desired length".into()))?;
+            let recorded_at_unix_ms = u64::try_from(timestamp)
+                .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue("negative mutation intent timestamp".into()))?;
+            Ok(RepositoryMutationIntent {
+                relative_path: PathBuf::from(path),
+                expected_present,
+                expected_sha256,
+                expected_length,
+                desired_present,
+                desired_sha256,
+                desired_length,
+                recorded_at_unix_ms,
+            })
+        }).transpose()
+    }
+
     /// Persist an explicit reconciliation assessment for an OutcomeUnknown
     /// operation. This records an operator decision; it never executes or retries
     /// the operation and never changes the original lifecycle outcome.
@@ -645,6 +711,16 @@ impl SqliteRepositoryOperationJournal {
             });
         }
         Ok(events)
+    }
+}
+
+fn decode_presence(value: i64) -> Result<bool, RepositoryOperationJournalError> {
+    match value {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(RepositoryOperationJournalError::InvalidStoredValue(
+            "invalid mutation intent presence flag".into(),
+        )),
     }
 }
 
@@ -848,6 +924,31 @@ mod tests {
         assert_eq!(journal.events(&root, "operation-failed").unwrap().len(), 2);
         assert!(coordinator.active_operation(&root).unwrap().is_none());
 
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(lock_directory).unwrap();
+    }
+
+    #[test]
+    fn mutation_intent_persists_hashes_without_raw_contents() {
+        let root = temp("intent-root");
+        let database = temp("intent-db").join("journal.sqlite");
+        let lock_directory = temp("intent-locks");
+        let coordinator = RepositoryOperationCoordinator::with_lock_directory(&lock_directory).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+        let guard = coordinator.acquire(&root, "mutation-with-intent", RepositoryOperationKind::Mutation).unwrap();
+        journal.start(&guard, 100, None).unwrap();
+        journal.record_mutation_intent(
+            &guard, Path::new("src/main.rs"), Some(b"before"), Some(b"after"), 101
+        ).unwrap();
+        let intent = journal.mutation_intent(&root, "mutation-with-intent").unwrap().unwrap();
+        assert_eq!(intent.relative_path, PathBuf::from("src/main.rs"));
+        assert!(intent.expected_present);
+        assert!(intent.desired_present);
+        assert_ne!(intent.expected_sha256, intent.desired_sha256);
+        assert_eq!(intent.expected_length, Some(6));
+        assert_eq!(intent.desired_length, Some(5));
+        assert_eq!(intent.recorded_at_unix_ms, 101);
+        drop(guard);
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(lock_directory).unwrap();
     }

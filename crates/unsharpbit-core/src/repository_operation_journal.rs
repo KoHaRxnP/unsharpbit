@@ -580,7 +580,13 @@ impl SqliteRepositoryOperationJournal {
              (repository_root, policy_id, revision, status, policy_snapshot_json,
               policy_snapshot_sha256, created_at_unix_ms, supersedes_revision)
              VALUES (?1, ?2, 1, 'active', ?3, ?4, ?5, NULL)",
-            params![root, policy.policy_id, snapshot_json, snapshot_sha256, timestamp],
+            params![
+                root,
+                policy.policy_id,
+                snapshot_json,
+                snapshot_sha256,
+                timestamp
+            ],
         )?;
         transaction.commit()?;
         Ok(RepositoryObserverTrustPolicyRevisionRecord {
@@ -691,7 +697,8 @@ impl SqliteRepositoryOperationJournal {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((current_revision, current_status, snapshot_json, snapshot_sha256)) = current else {
+        let Some((current_revision, current_status, snapshot_json, snapshot_sha256)) = current
+        else {
             return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevisionConflict);
         };
         if current_revision != expected_current_revision {
@@ -700,8 +707,8 @@ impl SqliteRepositoryOperationJournal {
         if current_status != "active" {
             return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevoked);
         }
-        let snapshot: BTreeMap<String, BTreeSet<String>> =
-            serde_json::from_str(&snapshot_json).map_err(|error| {
+        let snapshot: BTreeMap<String, BTreeSet<String>> = serde_json::from_str(&snapshot_json)
+            .map_err(|error| {
                 RepositoryOperationJournalError::InvalidStoredValue(error.to_string())
             })?;
         let digest_valid = observer_trust_policy_snapshot_digest(&snapshot_json) == snapshot_sha256;
@@ -780,7 +787,8 @@ impl SqliteRepositoryOperationJournal {
         &self,
         repository_root: impl AsRef<Path>,
         policy_id: &str,
-    ) -> Result<Vec<RepositoryObserverTrustPolicyRevisionRecord>, RepositoryOperationJournalError> {
+    ) -> Result<Vec<RepositoryObserverTrustPolicyRevisionRecord>, RepositoryOperationJournalError>
+    {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
             "SELECT revision, status, policy_snapshot_json, policy_snapshot_sha256,
@@ -796,11 +804,13 @@ impl SqliteRepositoryOperationJournal {
                 let status = match status.as_str() {
                     "active" => RepositoryObserverTrustPolicyRevisionStatus::Active,
                     "revoked" => RepositoryObserverTrustPolicyRevisionStatus::Revoked,
-                    _ => return Err(rusqlite::Error::FromSqlConversionFailure(
-                        1,
-                        rusqlite::types::Type::Text,
-                        Box::new(std::io::Error::other("invalid observer policy status")),
-                    )),
+                    _ => {
+                        return Err(rusqlite::Error::FromSqlConversionFailure(
+                            1,
+                            rusqlite::types::Type::Text,
+                            Box::new(std::io::Error::other("invalid observer policy status")),
+                        ))
+                    }
                 };
                 Ok((
                     row.get::<_, i64>(0)?,
@@ -814,7 +824,8 @@ impl SqliteRepositoryOperationJournal {
         )?;
         let mut history = Vec::new();
         for row in rows {
-            let (revision, status, snapshot_json, snapshot_sha256, created_at, supersedes_revision) = row?;
+            let (revision, status, snapshot_json, snapshot_sha256, created_at, supersedes_revision) =
+                row?;
             let snapshot = serde_json::from_str(&snapshot_json).ok();
             let snapshot_integrity_valid = snapshot.is_some()
                 && observer_trust_policy_snapshot_digest(&snapshot_json) == snapshot_sha256;

@@ -550,7 +550,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(record.status, RepositoryCheckStatus::Failed { exit_code: 101 });
+        assert_eq!(
+            record.status,
+            RepositoryCheckStatus::Failed { exit_code: 101 }
+        );
         let operation = journal.get(&root, "journaled-check-1").unwrap().unwrap();
         assert_eq!(operation.kind, RepositoryOperationKind::Verification);
         assert_eq!(

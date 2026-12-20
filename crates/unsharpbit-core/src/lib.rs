@@ -24,6 +24,7 @@ pub mod repository;
 pub mod repository_fingerprint;
 pub mod repository_index;
 pub mod repository_model;
+pub mod repository_operation;
 pub mod repository_verification;
 pub mod revalidation_store;
 pub mod verification;

@@ -1477,6 +1477,24 @@ mod tests {
                 &external_checkpoint,
             )
             .unwrap());
+        let signing_key = ed25519_dalek::SigningKey::from_bytes(&[42; 32]);
+        let signed_checkpoint = external_checkpoint.sign("audit-key-v1", &signing_key);
+        assert!(signed_checkpoint.verify("audit-key-v1", &signing_key.verifying_key()));
+        assert!(!signed_checkpoint.verify("retired-key", &signing_key.verifying_key()));
+        let mut altered_checkpoint = signed_checkpoint.clone();
+        altered_checkpoint.checkpoint.digest.push('0');
+        assert!(!altered_checkpoint.verify("audit-key-v1", &signing_key.verifying_key()));
+        let serialized = serde_json::to_vec(&signed_checkpoint).unwrap();
+        let restored: crate::repository_operation_journal::SignedRepositoryObserverTrustAssessmentCheckpoint =
+            serde_json::from_slice(&serialized).unwrap();
+        assert!(restored.verify("audit-key-v1", &signing_key.verifying_key()));
+        assert!(journal
+            .verify_observer_trust_assessment_checkpoint(
+                &temp.0,
+                "original-mutation",
+                &restored.checkpoint,
+            )
+            .unwrap());
 
         // A missing FK-backed revision link must not be mistaken for a
         // legacy caller-supplied policy assessment.

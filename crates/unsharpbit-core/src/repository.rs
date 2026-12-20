@@ -1509,10 +1509,11 @@ mod tests {
 
         // A checkpoint is anchored only after its signature and exact journal
         // prefix have both been verified.
-        let anchor_store = crate::observer_trust_checkpoint_store::SqliteObserverTrustCheckpointStore::open(
-            journal_dir.0.join("observer-checkpoint-anchors.sqlite"),
-        )
-        .unwrap();
+        let anchor_store =
+            crate::observer_trust_checkpoint_store::SqliteObserverTrustCheckpointStore::open(
+                journal_dir.0.join("observer-checkpoint-anchors.sqlite"),
+            )
+            .unwrap();
         let anchor = anchor_store
             .advance_verified(
                 &journal,
@@ -1524,7 +1525,9 @@ mod tests {
             .unwrap();
         assert_eq!(anchor.sequence, restored.checkpoint.last_sequence.unwrap());
         assert_eq!(
-            anchor_store.get(&anchor.repository_root, &anchor.original_operation_id).unwrap(),
+            anchor_store
+                .get(&anchor.repository_root, &anchor.original_operation_id)
+                .unwrap(),
             Some(anchor.clone())
         );
         assert_eq!(

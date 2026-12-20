@@ -1410,9 +1410,7 @@ impl SqliteRepositoryOperationJournal {
                 policy_snapshot_json.as_deref(),
                 policy_snapshot_sha256.as_deref(),
             ) {
-                (Some(json), Some(digest)) => {
-                    observer_trust_policy_snapshot_digest(json) == digest
-                }
+                (Some(json), Some(digest)) => observer_trust_policy_snapshot_digest(json) == digest,
                 _ => false,
             };
             assessments.push(RepositoryObserverTrustAssessmentRecord {
@@ -1621,8 +1619,7 @@ impl SqliteRepositoryOperationJournal {
             ),
         };
         let policy_snapshot_json = trust_policy.snapshot_json()?;
-        let policy_snapshot_sha256 =
-            observer_trust_policy_snapshot_digest(&policy_snapshot_json);
+        let policy_snapshot_sha256 = observer_trust_policy_snapshot_digest(&policy_snapshot_json);
         self.record_observer_trust_assessment(
             guard,
             RepositoryObserverTrustAssessmentInput {

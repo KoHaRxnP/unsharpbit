@@ -137,6 +137,26 @@ impl RepositoryObserverTrustPolicy {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositoryObserverTrustAssessmentOutcome {
+    Trusted,
+    MissingProvenance,
+    InvalidProvenanceIntegrity,
+    UntrustedObserver,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryObserverTrustAssessmentRecord {
+    pub retry_operation_id: String,
+    pub original_operation_id: String,
+    pub reconciliation_id: String,
+    pub policy_id: String,
+    pub observer_id: Option<String>,
+    pub observer_version: Option<String>,
+    pub outcome: RepositoryObserverTrustAssessmentOutcome,
+    pub assessed_at_unix_ms: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryReconciliationObserverMetadata {
     pub observer_id: String,
@@ -348,7 +368,27 @@ impl SqliteRepositoryOperationJournal {
                 FOREIGN KEY(repository_root, operation_id, reconciliation_id)
                     REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id)
             );
-            PRAGMA user_version = 6;"
+            CREATE TABLE IF NOT EXISTS repository_operation_observer_trust_assessments (
+                repository_root TEXT NOT NULL,
+                retry_operation_id TEXT NOT NULL,
+                original_operation_id TEXT NOT NULL,
+                reconciliation_id TEXT NOT NULL,
+                policy_id TEXT NOT NULL CHECK(length(trim(policy_id)) > 0),
+                observer_id TEXT,
+                observer_version TEXT,
+                outcome TEXT NOT NULL CHECK(outcome IN (
+                    'trusted','missing_provenance','invalid_provenance_integrity','untrusted_observer'
+                )),
+                assessed_at_unix_ms INTEGER NOT NULL CHECK(assessed_at_unix_ms >= 0),
+                PRIMARY KEY(repository_root, retry_operation_id),
+                FOREIGN KEY(repository_root, original_operation_id)
+                    REFERENCES repository_operations(repository_root, operation_id),
+                FOREIGN KEY(repository_root, original_operation_id, reconciliation_id)
+                    REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id)
+            );
+            CREATE INDEX IF NOT EXISTS repository_operation_observer_trust_assessments_lookup
+                ON repository_operation_observer_trust_assessments(repository_root, original_operation_id, assessed_at_unix_ms);
+            PRAGMA user_version = 7;"
         )?;
         Ok(journal)
     }
@@ -1250,6 +1290,109 @@ impl SqliteRepositoryOperationJournal {
         .transpose()
     }
 
+    /// Return durable trust-policy assessments for one original operation.
+    /// Rejected assessments are persisted independently of retry startup, so
+    /// a rejection remains auditable without consuming authorization.
+    pub fn observer_trust_assessments(
+        &self,
+        repository_root: impl AsRef<Path>,
+        original_operation_id: &str,
+    ) -> Result<Vec<RepositoryObserverTrustAssessmentRecord>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT retry_operation_id, reconciliation_id, policy_id, observer_id,
+                    observer_version, outcome, assessed_at_unix_ms
+             FROM repository_operation_observer_trust_assessments
+             WHERE repository_root=?1 AND original_operation_id=?2
+             ORDER BY assessed_at_unix_ms, retry_operation_id",
+        )?;
+        let rows = statement.query_map(
+            params![root_key(repository_root.as_ref()), original_operation_id],
+            |row| {
+                let outcome: String = row.get(5)?;
+                let outcome = match outcome.as_str() {
+                    "trusted" => RepositoryObserverTrustAssessmentOutcome::Trusted,
+                    "missing_provenance" => RepositoryObserverTrustAssessmentOutcome::MissingProvenance,
+                    "invalid_provenance_integrity" => RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity,
+                    "untrusted_observer" => RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,
+                    _ => return Err(rusqlite::Error::FromSqlConversionFailure(
+                        5,
+                        rusqlite::types::Type::Text,
+                        Box::new(std::io::Error::other("invalid observer trust assessment outcome")),
+                    )),
+                };
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    outcome,
+                    row.get::<_, i64>(6)?,
+                ))
+            },
+        )?;
+        let mut assessments = Vec::new();
+        for row in rows {
+            let (retry_operation_id, reconciliation_id, policy_id, observer_id,
+                observer_version, outcome, assessed_at) = row?;
+            assessments.push(RepositoryObserverTrustAssessmentRecord {
+                retry_operation_id,
+                original_operation_id: original_operation_id.to_owned(),
+                reconciliation_id,
+                policy_id,
+                observer_id,
+                observer_version,
+                outcome,
+                assessed_at_unix_ms: u64::try_from(assessed_at).map_err(|_| {
+                    RepositoryOperationJournalError::InvalidStoredValue(
+                        "negative observer trust assessment timestamp".into(),
+                    )
+                })?,
+            });
+        }
+        Ok(assessments)
+    }
+
+    fn record_observer_trust_assessment(
+        &self,
+        guard: &RepositoryOperationGuard,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        policy_id: &str,
+        observer_id: Option<&str>,
+        observer_version: Option<&str>,
+        outcome: RepositoryObserverTrustAssessmentOutcome,
+        assessed_at_unix_ms: u64,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        let outcome = match outcome {
+            RepositoryObserverTrustAssessmentOutcome::Trusted => "trusted",
+            RepositoryObserverTrustAssessmentOutcome::MissingProvenance => "missing_provenance",
+            RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity => "invalid_provenance_integrity",
+            RepositoryObserverTrustAssessmentOutcome::UntrustedObserver => "untrusted_observer",
+        };
+        let connection = self.connect()?;
+        connection.execute(
+            "INSERT INTO repository_operation_observer_trust_assessments
+             (repository_root, retry_operation_id, original_operation_id,
+              reconciliation_id, policy_id, observer_id, observer_version, outcome,
+              assessed_at_unix_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                root_key(guard.repository_root()),
+                guard.operation_id(),
+                original_operation_id,
+                reconciliation_id,
+                policy_id,
+                observer_id,
+                observer_version,
+                outcome,
+                to_sql_timestamp(assessed_at_unix_ms)?
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Atomically consume the original operation's retry authorization and
     /// create the new Running retry operation. Both records commit or neither
     /// does. The caller must hold the repository's exclusive operation lease.
@@ -1292,6 +1435,69 @@ impl SqliteRepositoryOperationJournal {
         }
         let timestamp = to_sql_timestamp(started_at_unix_ms)?;
         let root = root_key(guard.repository_root());
+
+        let retry_exists: Option<i64> = self.connect()?.query_row(
+            "SELECT 1 FROM repository_operations
+             WHERE repository_root=?1 AND operation_id=?2",
+            params![root, guard.operation_id()],
+            |row| row.get(0),
+        ).optional()?;
+        if retry_exists.is_some() {
+            return Err(RepositoryOperationJournalError::OperationAlreadyExists);
+        }
+
+        let provenance = self.reconciliation_observer_provenance(
+            guard.repository_root(),
+            original_operation_id,
+            reconciliation_id,
+        )?;
+        let (assessment_outcome, observer_id, observer_version) = match provenance {
+            None => (
+                RepositoryObserverTrustAssessmentOutcome::MissingProvenance,
+                None,
+                None,
+            ),
+            Some(provenance) if !provenance.integrity_valid => (
+                RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity,
+                Some(provenance.observer_id),
+                Some(provenance.observer_version),
+            ),
+            Some(provenance)
+                if !trust_policy.allows(&provenance.observer_id, &provenance.observer_version) =>
+            {
+                (
+                    RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,
+                    Some(provenance.observer_id),
+                    Some(provenance.observer_version),
+                )
+            }
+            Some(provenance) => (
+                RepositoryObserverTrustAssessmentOutcome::Trusted,
+                Some(provenance.observer_id),
+                Some(provenance.observer_version),
+            ),
+        };
+        self.record_observer_trust_assessment(
+            guard,
+            original_operation_id,
+            reconciliation_id,
+            &trust_policy.policy_id,
+            observer_id.as_deref(),
+            observer_version.as_deref(),
+            assessment_outcome,
+            started_at_unix_ms,
+        )?;
+        match assessment_outcome {
+            RepositoryObserverTrustAssessmentOutcome::MissingProvenance
+            | RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity => {
+                return Err(RepositoryOperationJournalError::MissingObserverProvenance);
+            }
+            RepositoryObserverTrustAssessmentOutcome::UntrustedObserver => {
+                return Err(RepositoryOperationJournalError::UntrustedObserver);
+            }
+            RepositoryObserverTrustAssessmentOutcome::Trusted => {}
+        }
+
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 

@@ -558,8 +558,7 @@ impl SqliteRepositoryOperationJournal {
             );
             PRAGMA user_version = 10;"
         )?;
-        let migration =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let migration = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let has_registered_revision: bool = migration.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('repository_operation_observer_trust_assessments') WHERE name='registered_policy_revision')",
             [],

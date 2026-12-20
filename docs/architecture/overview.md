@@ -1484,7 +1484,12 @@ revision is `Active` until revoked, and revocation is terminal. The registered-p
 (`start_authorized_retry_with_registered_policy()`) requires the latest
 revision to be active and uses its stored snapshot; the lower-level
 `start_authorized_retry_with_policy()` remains available as a compatibility
-API for caller-managed policies.
+API for caller-managed policies. The repository file-mutation adapter now uses
+the registered-policy execution path. On first use it registers its built-in
+filesystem observer policy; later calls preserve any existing revision or
+revocation rather than silently restoring trust. A revoked built-in policy
+therefore blocks further authorized retries until an explicit policy lifecycle
+decision is made by the caller.
 
 Assessment records continue to preserve the exact allowlist snapshot used for
 each decision. This allows historical decisions to be compared with later

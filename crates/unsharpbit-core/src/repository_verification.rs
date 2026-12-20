@@ -627,6 +627,58 @@ mod tests {
         root
     }
 
+    struct CoordinatorProbeRunner {
+        coordinator: RepositoryOperationCoordinator,
+        blocked: bool,
+    }
+
+    impl RepositoryCheckRunner for CoordinatorProbeRunner {
+        type Error = &'static str;
+
+        fn run(
+            &mut self,
+            repository_root: &Path,
+            _check: RepositoryCheck,
+        ) -> Result<RepositoryCheckStatus, Self::Error> {
+            self.blocked = matches!(
+                self.coordinator.acquire(
+                    repository_root,
+                    "competing-mutation",
+                    RepositoryOperationKind::Mutation,
+                ),
+                Err(RepositoryCoordinationError::Busy { .. })
+            );
+            Ok(RepositoryCheckStatus::Passed)
+        }
+    }
+
+    #[test]
+    fn coordinated_snapshot_check_blocks_cooperating_mutations() {
+        let root = temporary_repository("coordinated");
+        let coordinator = RepositoryOperationCoordinator::new();
+        let mut runner = CoordinatorProbeRunner {
+            coordinator: coordinator.clone(),
+            blocked: false,
+        };
+        let mut ledger = EvidenceLedger::new();
+
+        let result = run_repository_check_for_snapshot_coordinated(
+            &root,
+            &mut runner,
+            RepositoryCheck::CargoTest,
+            &mut ledger,
+            "coordinated-run",
+            RepositoryFingerprintLimits::default(),
+            &coordinator,
+        )
+        .unwrap();
+
+        assert_eq!(result.consistency, RepositorySnapshotConsistency::Unchanged);
+        assert!(runner.blocked);
+        assert!(coordinator.active_operation(&root).unwrap().is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn snapshot_check_records_success_only_when_content_is_unchanged() {
         let root = temporary_repository("stable");

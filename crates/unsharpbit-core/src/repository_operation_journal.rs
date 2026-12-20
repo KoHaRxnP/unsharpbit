@@ -74,6 +74,13 @@ pub struct RepositoryMutationIntent {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryReconciliationObservedState {
+    pub present: Option<bool>,
+    pub sha256: Option<String>,
+    pub length: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryOperationReconciliation {
     pub sequence: i64,
     pub operation_id: String,
@@ -189,6 +196,20 @@ impl SqliteRepositoryOperationJournal {
             );
             CREATE INDEX IF NOT EXISTS repository_operation_reconciliations_lookup
                 ON repository_operation_reconciliations(repository_root, operation_id, sequence);
+            CREATE TABLE IF NOT EXISTS repository_operation_reconciliation_states (
+                repository_root TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                reconciliation_id TEXT NOT NULL,
+                observed_present INTEGER CHECK(observed_present IN (0,1)),
+                observed_sha256 TEXT,
+                observed_length INTEGER,
+                PRIMARY KEY(repository_root, operation_id, reconciliation_id),
+                FOREIGN KEY(repository_root, operation_id, reconciliation_id)
+                    REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id),
+                CHECK((observed_present IS NULL AND observed_sha256 IS NULL AND observed_length IS NULL)
+                   OR (observed_present=0 AND observed_sha256 IS NULL AND observed_length IS NULL)
+                   OR (observed_present=1 AND observed_sha256 IS NOT NULL AND observed_length IS NOT NULL))
+            );
             CREATE TABLE IF NOT EXISTS repository_operation_mutation_intents (
                 repository_root TEXT NOT NULL,
                 operation_id TEXT NOT NULL,
@@ -220,7 +241,7 @@ impl SqliteRepositoryOperationJournal {
                 FOREIGN KEY(repository_root, operation_id, reconciliation_id)
                     REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id)
             );
-            PRAGMA user_version = 4;"
+            PRAGMA user_version = 5;"
         )?;
         Ok(journal)
     }
@@ -691,6 +712,109 @@ impl SqliteRepositoryOperationJournal {
         Ok(())
     }
 
+    /// Persist a reconciliation decision and its concrete observed file state
+    /// in the same SQLite transaction.
+    pub fn record_reconciliation_with_state(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+        reconciliation_id: &str,
+        observation: RepositoryReconciliationObservation,
+        decision: RepositoryReconciliationDecision,
+        occurred_at_unix_ms: u64,
+        evidence_note: Option<&str>,
+        observed_state: &RepositoryReconciliationObservedState,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        if reconciliation_id.trim().is_empty()
+            || evidence_note.is_some_and(|note| note.trim().is_empty())
+            || !reconciliation_decision_is_valid(observation, decision)
+            || !observed_state_is_valid(observed_state)
+        {
+            return Err(RepositoryOperationJournalError::InvalidReconciliation);
+        }
+        let timestamp = to_sql_timestamp(occurred_at_unix_ms)?;
+        let root = root_key(repository_root.as_ref());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let status: Option<String> = transaction
+            .query_row(
+                "SELECT status FROM repository_operations WHERE repository_root=?1 AND operation_id=?2",
+                params![root, operation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if status.as_deref() != Some("outcome_unknown") {
+            return Err(RepositoryOperationJournalError::OperationNotOutcomeUnknown);
+        }
+        let observation_text = reconciliation_observation_text(observation);
+        let decision_text = reconciliation_decision_text(decision);
+        let inserted = transaction.execute(
+            "INSERT OR IGNORE INTO repository_operation_reconciliations
+             (repository_root, operation_id, reconciliation_id, observation, decision,
+              occurred_at_unix_ms, evidence_note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![root, operation_id, reconciliation_id, observation_text,
+                decision_text, timestamp, evidence_note],
+        )?;
+        if inserted != 1 {
+            return Err(RepositoryOperationJournalError::DuplicateReconciliation);
+        }
+        transaction.execute(
+            "INSERT INTO repository_operation_reconciliation_states
+             (repository_root, operation_id, reconciliation_id, observed_present,
+              observed_sha256, observed_length)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                root,
+                operation_id,
+                reconciliation_id,
+                observed_state.present.map(i64::from),
+                observed_state.sha256,
+                observed_state.length.map(to_sql_timestamp).transpose()?
+            ],
+        )?;
+        let detail = format!(
+            "reconciliation_id={reconciliation_id}; observation={observation_text}; decision={decision_text}; observed_present={:?}; observed_sha256={:?}; observed_length={:?}",
+            observed_state.present, observed_state.sha256, observed_state.length
+        );
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+             VALUES (?1, ?2, 'reconciliation_recorded', ?3, ?4)",
+            params![root, operation_id, timestamp, detail],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Return the persisted concrete state for a reconciliation.
+    pub fn reconciliation_observed_state(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+        reconciliation_id: &str,
+    ) -> Result<Option<RepositoryReconciliationObservedState>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let row = connection.query_row(
+            "SELECT observed_present, observed_sha256, observed_length
+             FROM repository_operation_reconciliation_states
+             WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3",
+            params![root_key(repository_root.as_ref()), operation_id, reconciliation_id],
+            |row| Ok((
+                row.get::<_, Option<i64>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<i64>>(2)?
+            )),
+        ).optional()?;
+        row.map(|(present, sha256, length)| {
+            let present = present.map(|value| decode_presence(value)).transpose()?;
+            let length = length.map(|value| u64::try_from(value).map_err(|_| {
+                RepositoryOperationJournalError::InvalidStoredValue("negative observed length".into())
+            })).transpose()?;
+            Ok(RepositoryReconciliationObservedState { present, sha256, length })
+        }).transpose()
+    }
+
     /// Atomically consume the original operation's retry authorization and
     /// create the new Running retry operation. Both records commit or neither
     /// does. The caller must hold the repository's exclusive operation lease.
@@ -1114,6 +1238,16 @@ impl SqliteRepositoryOperationJournal {
             });
         }
         Ok(events)
+    }
+}
+
+fn observed_state_is_valid(state: &RepositoryReconciliationObservedState) -> bool {
+    match state.present {
+        None => state.sha256.is_none() && state.length.is_none(),
+        Some(false) => state.sha256.is_none() && state.length.is_none(),
+        Some(true) => state.sha256.as_ref().is_some_and(|digest| {
+            digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) && state.length.is_some(),
     }
 }
 

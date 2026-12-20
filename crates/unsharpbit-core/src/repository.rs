@@ -917,6 +917,69 @@ mod tests {
     }
 
     #[test]
+    fn unknown_mutation_reconciliation_observes_expected_and_desired_states() {
+        use crate::repository_operation_journal::{
+            RepositoryOperationStatus, RepositoryReconciliationObservation,
+        };
+
+        let temp = TempDir::new();
+        fs::write(temp.0.join("config.txt"), b"before").unwrap();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal_dir = TempDir::new();
+        let journal =
+            SqliteRepositoryOperationJournal::open(journal_dir.0.join("operations.sqlite"))
+                .unwrap();
+
+        let guard = coordinator
+            .acquire(&temp.0, "uncertain-mutation", RepositoryOperationKind::Mutation)
+            .unwrap();
+        journal.start(&guard, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &guard,
+                Path::new("config.txt"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        drop(guard);
+
+        let recovery = coordinator
+            .acquire(&temp.0, "recovery-owner", RepositoryOperationKind::Inspection)
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+        assert_eq!(
+            journal.get(&temp.0, "uncertain-mutation").unwrap().unwrap().status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+
+        let expected = adapter
+            .observe_mutation_intent(&journal, "uncertain-mutation")
+            .unwrap();
+        assert_eq!(
+            expected.observation,
+            RepositoryReconciliationObservation::ExpectedStateObserved
+        );
+
+        fs::write(temp.0.join("config.txt"), b"after").unwrap();
+        let desired = adapter
+            .observe_mutation_intent(&journal, "uncertain-mutation")
+            .unwrap();
+        assert_eq!(
+            desired.observation,
+            RepositoryReconciliationObservation::DesiredStateObserved
+        );
+        assert_eq!(desired.observed_length, Some(5));
+        assert_eq!(
+            journal.get(&temp.0, "uncertain-mutation").unwrap().unwrap().status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+    }
+
+    #[test]
     fn bounded_scan_is_sorted_and_detects_cargo_section_hints() {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("src")).unwrap();

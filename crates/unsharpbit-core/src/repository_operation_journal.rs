@@ -93,6 +93,15 @@ pub struct RepositoryOperationReconciliation {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryReconciliationObserverMetadata {
+    pub observer_id: String,
+    pub observer_version: String,
+    pub observation_run_id: String,
+    pub observed_at_unix_ms: u64,
+    pub recorded_at_unix_ms: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryReconciliationObserverProvenance {
     /// Caller-supplied observer/provider identifier; not an authenticated identity.
     pub observer_id: String,
@@ -1070,33 +1079,20 @@ impl SqliteRepositoryOperationJournal {
         repository_root: impl AsRef<Path>,
         operation_id: &str,
         reconciliation_id: &str,
-        observer_id: &str,
-        observer_version: &str,
-        observation_run_id: &str,
-        observed_at_unix_ms: u64,
-        recorded_at_unix_ms: u64,
+        metadata: &RepositoryReconciliationObserverMetadata,
     ) -> Result<(), RepositoryOperationJournalError> {
         if operation_id.trim().is_empty()
             || reconciliation_id.trim().is_empty()
-            || observer_id.trim().is_empty()
-            || observer_version.trim().is_empty()
-            || observation_run_id.trim().is_empty()
+            || metadata.observer_id.trim().is_empty()
+            || metadata.observer_version.trim().is_empty()
+            || metadata.observation_run_id.trim().is_empty()
         {
             return Err(RepositoryOperationJournalError::InvalidReconciliation);
         }
-        let observed_at = to_sql_timestamp(observed_at_unix_ms)?;
-        let recorded_at = to_sql_timestamp(recorded_at_unix_ms)?;
+        let observed_at = to_sql_timestamp(metadata.observed_at_unix_ms)?;
+        let recorded_at = to_sql_timestamp(metadata.recorded_at_unix_ms)?;
         let root = root_key(repository_root.as_ref());
-        let digest = reconciliation_provenance_digest(
-            &root,
-            operation_id,
-            reconciliation_id,
-            observer_id,
-            observer_version,
-            observation_run_id,
-            observed_at_unix_ms,
-            recorded_at_unix_ms,
-        );
+        let digest = reconciliation_provenance_digest(&root, operation_id, reconciliation_id, metadata);
         let connection = self.connect()?;
         let inserted = connection.execute(
             "INSERT OR IGNORE INTO repository_operation_reconciliation_provenance
@@ -1108,24 +1104,14 @@ impl SqliteRepositoryOperationJournal {
                  SELECT 1 FROM repository_operation_reconciliations
                  WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3
              )",
-            params![
-                root,
-                operation_id,
-                reconciliation_id,
-                observer_id,
-                observer_version,
-                observation_run_id,
-                observed_at,
-                recorded_at,
-                digest
-            ],
+            params![root, operation_id, reconciliation_id, metadata.observer_id,
+                metadata.observer_version, metadata.observation_run_id, observed_at, recorded_at, digest],
         )?;
         if inserted != 1 {
             return Err(RepositoryOperationJournalError::InvalidReconciliation);
         }
         Ok(())
     }
-
     /// Retrieve observer provenance and verify its stored digest. A valid
     /// digest detects accidental/tampered-field inconsistency but is not a
     /// signature and cannot authenticate the caller.

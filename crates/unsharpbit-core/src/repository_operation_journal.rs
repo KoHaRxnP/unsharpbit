@@ -2456,7 +2456,9 @@ impl SqliteRepositoryOperationJournal {
                     finished_at,
                     Some("authorized retry closure returned an error"),
                 ) {
-                    Ok(()) => Err(JournaledRepositoryOperationError::Operation(operation_error)),
+                    Ok(()) => Err(JournaledRepositoryOperationError::Operation(
+                        operation_error,
+                    )),
                     Err(journal) => Err(JournaledRepositoryOperationError::OperationAndJournal {
                         operation: operation_error,
                         journal,

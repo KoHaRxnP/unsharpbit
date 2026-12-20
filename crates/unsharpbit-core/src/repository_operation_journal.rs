@@ -1723,15 +1723,14 @@ mod tests {
             journal.get(&root, "original").unwrap().unwrap().status,
             RepositoryOperationStatus::OutcomeUnknown
         );
-        assert!(journal
+        assert!(!journal
             .retry_authorization_matches(
                 &root,
                 "original",
                 "reconciliation",
                 "retry"
             )
-            .unwrap()
-            == false);
+            .unwrap());
         drop(retry);
         fs::remove_dir_all(root).unwrap();
     }

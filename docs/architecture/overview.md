@@ -1307,6 +1307,18 @@ journaled owner recovers the still-Running row as OutcomeUnknown.
 `RepositoryAdapter::inspect_journaled` uses this boundary for bounded
 repository inspection. `RepositoryAdapter::apply_file_change_journaled` uses
 it for compare-and-swap file mutations.
+
+Before applying a journaled file mutation, the adapter persists a typed mutation
+intent containing the normalized relative path, presence flags, SHA-256 digests,
+byte lengths, and timestamp for both expected and desired file contents. Raw
+file contents are not copied into the journal. The intent is committed while
+the repository lease is held and before the filesystem mutation begins; if
+intent persistence fails, the mutation closure is not invoked. The
+mutation_intent lookup exposes this descriptor for later reconciliation.
+Hashes and lengths permit state comparison but do not authenticate content,
+prove who made a change, or establish that the interrupted operation caused
+the currently observed state. An operation interrupted before its intent is
+written remains OutcomeUnknown without a mutation descriptor.
 `run_repository_check_for_snapshot_journaled` uses it for the complete
 fingerprint/check/fingerprint verification workflow. The journal's Succeeded
 status means the orchestration returned a result and its terminal event was

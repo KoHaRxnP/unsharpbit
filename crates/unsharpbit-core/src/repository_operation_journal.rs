@@ -1665,6 +1665,78 @@ mod tests {
     }
 
     #[test]
+    fn authorized_retry_rejects_observation_that_does_not_match_intent() {
+        use sha2::{Digest, Sha256};
+
+        let root = temp("retry-state-mismatch-root");
+        let database = temp("retry-state-mismatch-db").join("journal.sqlite");
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+
+        let original = coordinator
+            .acquire(&root, "original", RepositoryOperationKind::Mutation)
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("settings.toml"),
+                Some(b"expected"),
+                Some(b"desired"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+
+        let recovery = coordinator
+            .acquire(&root, "recovery", RepositoryOperationKind::Inspection)
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+
+        let mismatched_observation = RepositoryReconciliationObservedState {
+            present: Some(true),
+            sha256: Some(format!("{:x}", Sha256::digest(b"other"))),
+            length: Some(5),
+        };
+        journal
+            .record_reconciliation_with_state(
+                &root,
+                "original",
+                "reconciliation",
+                RepositoryReconciliationObservation::ExpectedStateObserved,
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                None,
+                &mismatched_observation,
+            )
+            .unwrap();
+
+        let retry = coordinator
+            .acquire(&root, "retry", RepositoryOperationKind::Mutation)
+            .unwrap();
+        assert!(matches!(
+            journal.start_authorized_retry(&retry, "original", "reconciliation", 400),
+            Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable)
+        ));
+        assert_eq!(
+            journal.get(&root, "original").unwrap().unwrap().status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+        assert!(journal
+            .retry_authorization_matches(
+                &root,
+                "original",
+                "reconciliation",
+                "retry"
+            )
+            .unwrap()
+            == false);
+        drop(retry);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn reconciliation_requires_unknown_state_and_never_retries_implicitly() {
         let root = temp("reconcile-root");
         let database = temp("reconcile-db").join("journal.sqlite");

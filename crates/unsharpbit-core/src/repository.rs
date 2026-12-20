@@ -11,10 +11,10 @@ use crate::{
         RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationKind,
     },
     repository_operation_journal::{
-        JournaledRepositoryOperationError, RepositoryOperationStatus,
-        RepositoryReconciliationDecision, RepositoryReconciliationObservation,
-        RepositoryReconciliationObservedState, RepositoryReconciliationObserverMetadata,
-        RepositoryObserverTrustPolicy, SqliteRepositoryOperationJournal,
+        JournaledRepositoryOperationError, RepositoryObserverTrustPolicy,
+        RepositoryOperationStatus, RepositoryReconciliationDecision,
+        RepositoryReconciliationObservation, RepositoryReconciliationObservedState,
+        RepositoryReconciliationObserverMetadata, SqliteRepositoryOperationJournal,
     },
 };
 use std::{
@@ -444,7 +444,8 @@ impl RepositoryAdapter {
         let trust_policy = RepositoryObserverTrustPolicy::new(
             "unsharpbit-default-filesystem-observer-v1",
             [("unsharpbit.filesystem-observer", ["1"])],
-        ).map_err(JournaledRepositoryOperationError::JournalStart)?;
+        )
+        .map_err(JournaledRepositoryOperationError::JournalStart)?;
         journal.execute_authorized_retry_with_policy(
             coordinator,
             &self.root,
@@ -619,16 +620,20 @@ impl RepositoryAdapter {
                 &observed_state,
             )
             .map_err(RepositoryError::Journal)?;
-        journal.record_reconciliation_provenance(
-            &self.root, operation_id, reconciliation_id,
-            &RepositoryReconciliationObserverMetadata {
-                observer_id: "unsharpbit.filesystem-observer".into(),
-                observer_version: "1".into(),
-                observation_run_id: format!("filesystem:{reconciliation_id}"),
-                observed_at_unix_ms: occurred_at_unix_ms,
-                recorded_at_unix_ms: occurred_at_unix_ms,
-            },
-        ).map_err(RepositoryError::Journal)?;
+        journal
+            .record_reconciliation_provenance(
+                &self.root,
+                operation_id,
+                reconciliation_id,
+                &RepositoryReconciliationObserverMetadata {
+                    observer_id: "unsharpbit.filesystem-observer".into(),
+                    observer_version: "1".into(),
+                    observation_run_id: format!("filesystem:{reconciliation_id}"),
+                    observed_at_unix_ms: occurred_at_unix_ms,
+                    recorded_at_unix_ms: occurred_at_unix_ms,
+                },
+            )
+            .map_err(RepositoryError::Journal)?;
         drop(guard);
         Ok(observation)
     }

@@ -1279,6 +1279,117 @@ mod tests {
     }
 
     #[test]
+    fn failed_atomic_retry_start_does_not_consume_authorization() {
+        use crate::repository_operation_journal::{
+            RepositoryOperationStatus, RepositoryReconciliationDecision,
+            RepositoryReconciliationObservation,
+        };
+
+        let temp = TempDir::new();
+        fs::write(temp.0.join("config.txt"), b"before").unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal_dir = TempDir::new();
+        let journal =
+            SqliteRepositoryOperationJournal::open(journal_dir.0.join("operations.sqlite"))
+                .unwrap();
+
+        let original = coordinator
+            .acquire(
+                &temp.0,
+                "original-mutation",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("config.txt"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+
+        let recovery = coordinator
+            .acquire(
+                &temp.0,
+                "recovery-owner",
+                RepositoryOperationKind::Inspection,
+            )
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+        journal
+            .record_reconciliation(
+                &temp.0,
+                "original-mutation",
+                "reconciliation-1",
+                RepositoryReconciliationObservation::ExpectedStateObserved,
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                None,
+            )
+            .unwrap();
+
+        let existing_retry = coordinator
+            .acquire(
+                &temp.0,
+                "retry-mutation-1",
+                RepositoryOperationKind::Inspection,
+            )
+            .unwrap();
+        journal.start(&existing_retry, 350, None).unwrap();
+        journal.succeed(&existing_retry, 351, None).unwrap();
+        drop(existing_retry);
+
+        let retry_guard = coordinator
+            .acquire(
+                &temp.0,
+                "retry-mutation-1",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        assert!(matches!(
+            journal.start_authorized_retry(
+                &retry_guard,
+                "original-mutation",
+                "reconciliation-1",
+                400
+            ),
+            Err(crate::repository_operation_journal::RepositoryOperationJournalError::OperationAlreadyExists)
+        ));
+        drop(retry_guard);
+
+        assert!(!journal
+            .retry_authorization_matches(
+                &temp.0,
+                "original-mutation",
+                "reconciliation-1",
+                "retry-mutation-1"
+            )
+            .unwrap());
+        assert_eq!(
+            journal
+                .get(&temp.0, "original-mutation")
+                .unwrap()
+                .unwrap()
+                .status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+        assert_eq!(
+            journal
+                .events(&temp.0, "original-mutation")
+                .unwrap()
+                .iter()
+                .filter(|event| event.event_type == "retry_authorization_consumed")
+                .count(),
+            0
+        );
+    }
+
+    #[test]
     fn bounded_scan_is_sorted_and_detects_cargo_section_hints() {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("src")).unwrap();

@@ -216,16 +216,21 @@ impl RepositoryObserverTrustAssessmentRecord {
                     return RepositoryObserverTrustAssessmentReason::PolicySnapshotUnavailable;
                 };
                 match snapshot.get(observer_id) {
-                    None if self.outcome == RepositoryObserverTrustAssessmentOutcome::UntrustedObserver => {
+                    None if self.outcome
+                        == RepositoryObserverTrustAssessmentOutcome::UntrustedObserver =>
+                    {
                         RepositoryObserverTrustAssessmentReason::ObserverNotAllowlisted
                     }
-                    Some(versions) if !versions.contains(observer_version)
-                        && self.outcome == RepositoryObserverTrustAssessmentOutcome::UntrustedObserver =>
+                    Some(versions)
+                        if !versions.contains(observer_version)
+                            && self.outcome
+                                == RepositoryObserverTrustAssessmentOutcome::UntrustedObserver =>
                     {
                         RepositoryObserverTrustAssessmentReason::ObserverVersionNotAllowlisted
                     }
-                    Some(versions) if versions.contains(observer_version)
-                        && self.outcome == RepositoryObserverTrustAssessmentOutcome::Trusted =>
+                    Some(versions)
+                        if versions.contains(observer_version)
+                            && self.outcome == RepositoryObserverTrustAssessmentOutcome::Trusted =>
                     {
                         RepositoryObserverTrustAssessmentReason::Trusted
                     }

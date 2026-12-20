@@ -2461,6 +2461,7 @@ impl SqliteRepositoryOperationJournal {
     }
 
     /// Execute a retry using the latest active repository-registered trust policy.
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_authorized_retry_with_registered_policy<T, E, F>(
         &self,
         coordinator: &RepositoryOperationCoordinator,

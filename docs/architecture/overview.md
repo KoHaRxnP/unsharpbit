@@ -1187,28 +1187,41 @@ interval (for example, by using an isolated immutable worktree).
 
 ## Repository operation coordination
 
-`RepositoryOperationCoordinator` provides exclusive, process-local ownership
-of a canonical repository root. Cloned coordinator handles share one in-memory
-registry. A lease records an operation ID and kind, and its RAII guard releases
-ownership when dropped, including when an operation returns early or unwinds.
-Inspection, mutation, and verification are all exclusive in this initial
-policy; this deliberately avoids allowing a read/fingerprint interval to
-overlap a cooperating mutation.
+`RepositoryOperationCoordinator` combines a process-local registry with
+an OS advisory exclusive file lock. Cloned handles share the in-memory
+registry; independently constructed coordinators and separate processes
+coordinate through a lock file whose name is derived from the canonical
+repository path. The default lock directory is under the system temporary
+directory; `with_lock_directory` allows cooperating processes to select a
+shared location explicitly.
+
+A lease records an operation ID and kind in diagnostic lock-file metadata.
+The metadata is not the lock itself and must not be used as proof that an
+owner is alive. The OS lock is authoritative. The OS releases it when the
+file descriptor/handle closes, including process termination, so a later
+process can acquire the lock without guessing whether a recorded PID is stale.
+A successful new owner replaces the old diagnostic metadata. The RAII guard
+releases the OS lock and process-local reservation on normal return or unwind.
+
+`acquire` attempts acquisition without waiting and reports a local
+`Busy` or cross-process `LockBusy`. `acquire_with_timeout` retries until
+the supplied duration expires and reports `LockTimeout`. There is no
+unbounded wait or automatic stale-PID deletion.
 
 `RepositoryAdapter::apply_file_change_coordinated` acquires a mutation lease.
 `run_repository_check_for_snapshot_coordinated` holds a verification lease
-across the complete fingerprint/check/fingerprint sequence. Both operations
-must receive handles cloned from the same coordinator instance to coordinate
-with one another. The coordinator rejects a competing operation immediately
-with the active operation identity; it does not wait or queue requests.
+across the complete fingerprint/check/fingerprint sequence. These APIs
+coordinate only when their lock directories resolve to the same location.
+Inspection, mutation, and verification are all exclusive in this initial
+policy; read/read concurrency can be introduced later if evidence shows it is
+needed.
 
-This is not a cross-process lock, a filesystem transaction, or a security
-boundary. Independent processes, direct filesystem writes, and code that uses
-the uncoordinated APIs can still mutate the repository concurrently. The
-coordinator is therefore a consistency mechanism for cooperating components,
-not proof that the working tree was immutable. A future cross-process
-implementation needs an OS-backed lock with explicit crash/stale-owner
-semantics before it can make stronger claims.
+Advisory locks protect only cooperating callers that use this protocol. Direct
+filesystem writes, uncoordinated APIs, hostile replacement of lock files,
+network filesystems with weak advisory-lock semantics, and lock-directory
+misconfiguration can still defeat the intended exclusion. This is not a
+filesystem transaction or a security boundary, and it does not make a
+sequential fingerprint scan an atomic snapshot.
 
 ## Repository content identity
 

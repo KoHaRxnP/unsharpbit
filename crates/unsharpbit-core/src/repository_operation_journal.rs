@@ -272,7 +272,6 @@ impl SqliteRepositoryOperationJournal {
         operation: F,
     ) -> Result<T, JournaledRepositoryOperationError<E>>
     where
-        E: std::fmt::Debug,
         F: FnOnce(&RepositoryOperationGuard) -> Result<T, E>,
     {
         let operation_id = operation_id.into();
@@ -295,7 +294,7 @@ impl SqliteRepositoryOperationJournal {
             Err(operation_error) => {
                 let finished_at = current_unix_ms()
                     .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
-                match self.fail(&guard, finished_at, Some(&format!("{operation_error:?}"))) {
+                match self.fail(&guard, finished_at, Some("operation closure returned an error")) {
                     Ok(()) => Err(JournaledRepositoryOperationError::Operation(operation_error)),
                     Err(journal) => Err(JournaledRepositoryOperationError::OperationAndJournal {
                         operation: operation_error,

@@ -285,7 +285,6 @@ pub fn run_repository_check<R: RepositoryCheckRunner>(
     })
 }
 
-
 /// Whether the repository content identity remained stable across a check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepositorySnapshotConsistency {
@@ -384,7 +383,12 @@ pub fn run_repository_check_for_snapshot<R: RepositoryCheckRunner>(
     };
     let mut staged = ledger.clone();
     staged
-        .append(statement.clone(), EvidenceKind::Observation, source, context)
+        .append(
+            statement.clone(),
+            EvidenceKind::Observation,
+            source,
+            context,
+        )
         .map_err(SnapshotRepositoryCheckError::Knowledge)?;
     let evidence_revision = staged
         .entries()
@@ -633,5 +637,4 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
-
 }

@@ -151,6 +151,24 @@ impl RepositoryObserverTrustPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositoryObserverTrustPolicyRevisionStatus {
+    Active,
+    Revoked,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryObserverTrustPolicyRevisionRecord {
+    pub policy_id: String,
+    pub revision: i64,
+    pub status: RepositoryObserverTrustPolicyRevisionStatus,
+    pub snapshot: BTreeMap<String, BTreeSet<String>>,
+    pub snapshot_sha256: String,
+    pub snapshot_integrity_valid: bool,
+    pub created_at_unix_ms: u64,
+    pub supersedes_revision: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepositoryObserverTrustAssessmentOutcome {
     Trusted,
     MissingProvenance,
@@ -313,6 +331,10 @@ pub enum RepositoryOperationJournalError {
     MissingObserverProvenance,
     UntrustedObserver,
     InvalidObserverTrustPolicy,
+    ObserverTrustPolicyAlreadyRegistered,
+    ObserverTrustPolicyRevisionConflict,
+    ObserverTrustPolicyRevoked,
+    ObserverTrustPolicySnapshotMismatch,
     RetryAuthorizationAlreadyConsumed,
     InvalidStoredValue(String),
 }
@@ -493,7 +515,24 @@ impl SqliteRepositoryOperationJournal {
                     REFERENCES repository_operation_observer_trust_assessments(assessment_id)
                     ON DELETE CASCADE
             );
-            PRAGMA user_version = 8;"
+            CREATE TABLE IF NOT EXISTS repository_observer_trust_policy_revisions (
+                repository_root TEXT NOT NULL,
+                policy_id TEXT NOT NULL CHECK(length(trim(policy_id)) > 0),
+                revision INTEGER NOT NULL CHECK(revision > 0),
+                status TEXT NOT NULL CHECK(status IN ('active','revoked')),
+                policy_snapshot_json TEXT NOT NULL,
+                policy_snapshot_sha256 TEXT NOT NULL CHECK(length(policy_snapshot_sha256) = 64),
+                created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+                supersedes_revision INTEGER,
+                PRIMARY KEY(repository_root, policy_id, revision),
+                FOREIGN KEY(repository_root, policy_id, supersedes_revision)
+                    REFERENCES repository_observer_trust_policy_revisions(repository_root, policy_id, revision),
+                CHECK((revision = 1 AND supersedes_revision IS NULL)
+                   OR (revision > 1 AND supersedes_revision = revision - 1))
+            );
+            CREATE INDEX IF NOT EXISTS repository_observer_trust_policy_history
+                ON repository_observer_trust_policy_revisions(repository_root, policy_id, revision);
+            PRAGMA user_version = 9;"
         )?;
         Ok(journal)
     }
@@ -505,6 +544,258 @@ impl SqliteRepositoryOperationJournal {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
         )?;
         Ok(connection)
+    }
+
+    /// Register the first immutable revision of a policy for a repository.
+    /// A policy ID cannot be registered twice.
+    pub fn register_observer_trust_policy(
+        &self,
+        repository_root: impl AsRef<Path>,
+        policy: &RepositoryObserverTrustPolicy,
+        created_at_unix_ms: u64,
+    ) -> Result<RepositoryObserverTrustPolicyRevisionRecord, RepositoryOperationJournalError> {
+        if policy.policy_id.trim().is_empty() {
+            return Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy);
+        }
+        let timestamp = to_sql_timestamp(created_at_unix_ms)?;
+        let snapshot_json = policy.snapshot_json()?;
+        let snapshot_sha256 = observer_trust_policy_snapshot_digest(&snapshot_json);
+        let root = root_key(repository_root.as_ref());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let exists: Option<i64> = transaction
+            .query_row(
+                "SELECT revision FROM repository_observer_trust_policy_revisions
+                 WHERE repository_root=?1 AND policy_id=?2
+                 ORDER BY revision DESC LIMIT 1",
+                params![root, policy.policy_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists.is_some() {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyAlreadyRegistered);
+        }
+        transaction.execute(
+            "INSERT INTO repository_observer_trust_policy_revisions
+             (repository_root, policy_id, revision, status, policy_snapshot_json,
+              policy_snapshot_sha256, created_at_unix_ms, supersedes_revision)
+             VALUES (?1, ?2, 1, 'active', ?3, ?4, ?5, NULL)",
+            params![root, policy.policy_id, snapshot_json, snapshot_sha256, timestamp],
+        )?;
+        transaction.commit()?;
+        Ok(RepositoryObserverTrustPolicyRevisionRecord {
+            policy_id: policy.policy_id.clone(),
+            revision: 1,
+            status: RepositoryObserverTrustPolicyRevisionStatus::Active,
+            snapshot: policy.trusted_observers.clone(),
+            snapshot_sha256,
+            snapshot_integrity_valid: true,
+            created_at_unix_ms,
+            supersedes_revision: None,
+        })
+    }
+
+    /// Create a new active revision only when the caller's expected revision is
+    /// still current. Revisions are append-only and cannot silently overwrite
+    /// an existing policy version.
+    pub fn revise_observer_trust_policy(
+        &self,
+        repository_root: impl AsRef<Path>,
+        policy: &RepositoryObserverTrustPolicy,
+        expected_current_revision: i64,
+        created_at_unix_ms: u64,
+    ) -> Result<RepositoryObserverTrustPolicyRevisionRecord, RepositoryOperationJournalError> {
+        if policy.policy_id.trim().is_empty() || expected_current_revision <= 0 {
+            return Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy);
+        }
+        let timestamp = to_sql_timestamp(created_at_unix_ms)?;
+        let snapshot_json = policy.snapshot_json()?;
+        let snapshot_sha256 = observer_trust_policy_snapshot_digest(&snapshot_json);
+        let root = root_key(repository_root.as_ref());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: Option<(i64, String, String)> = transaction
+            .query_row(
+                "SELECT revision, status, policy_snapshot_sha256
+                 FROM repository_observer_trust_policy_revisions
+                 WHERE repository_root=?1 AND policy_id=?2
+                 ORDER BY revision DESC LIMIT 1",
+                params![root, policy.policy_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((current_revision, current_status, current_digest)) = current else {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevisionConflict);
+        };
+        if current_revision != expected_current_revision {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevisionConflict);
+        }
+        if current_status != "active" {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevoked);
+        }
+        if current_digest == snapshot_sha256 {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicySnapshotMismatch);
+        }
+        let revision = current_revision + 1;
+        transaction.execute(
+            "INSERT INTO repository_observer_trust_policy_revisions
+             (repository_root, policy_id, revision, status, policy_snapshot_json,
+              policy_snapshot_sha256, created_at_unix_ms, supersedes_revision)
+             VALUES (?1, ?2, ?3, 'active', ?4, ?5, ?6, ?7)",
+            params![
+                root,
+                policy.policy_id,
+                revision,
+                snapshot_json,
+                snapshot_sha256,
+                timestamp,
+                current_revision
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(RepositoryObserverTrustPolicyRevisionRecord {
+            policy_id: policy.policy_id.clone(),
+            revision,
+            status: RepositoryObserverTrustPolicyRevisionStatus::Active,
+            snapshot: policy.trusted_observers.clone(),
+            snapshot_sha256,
+            snapshot_integrity_valid: true,
+            created_at_unix_ms,
+            supersedes_revision: Some(current_revision),
+        })
+    }
+
+    /// Revoke the current active revision by appending a revoked revision that
+    /// retains the last allowlist for audit purposes.
+    pub fn revoke_observer_trust_policy(
+        &self,
+        repository_root: impl AsRef<Path>,
+        policy_id: &str,
+        expected_current_revision: i64,
+        revoked_at_unix_ms: u64,
+    ) -> Result<RepositoryObserverTrustPolicyRevisionRecord, RepositoryOperationJournalError> {
+        if policy_id.trim().is_empty() || expected_current_revision <= 0 {
+            return Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy);
+        }
+        let timestamp = to_sql_timestamp(revoked_at_unix_ms)?;
+        let root = root_key(repository_root.as_ref());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: Option<(i64, String, String, String)> = transaction
+            .query_row(
+                "SELECT revision, status, policy_snapshot_json, policy_snapshot_sha256
+                 FROM repository_observer_trust_policy_revisions
+                 WHERE repository_root=?1 AND policy_id=?2
+                 ORDER BY revision DESC LIMIT 1",
+                params![root, policy_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        let Some((current_revision, current_status, snapshot_json, snapshot_sha256)) = current else {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevisionConflict);
+        };
+        if current_revision != expected_current_revision {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevisionConflict);
+        }
+        if current_status != "active" {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevoked);
+        }
+        let snapshot: BTreeMap<String, BTreeSet<String>> =
+            serde_json::from_str(&snapshot_json).map_err(|error| {
+                RepositoryOperationJournalError::InvalidStoredValue(error.to_string())
+            })?;
+        let digest_valid = observer_trust_policy_snapshot_digest(&snapshot_json) == snapshot_sha256;
+        if !digest_valid {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicySnapshotMismatch);
+        }
+        let revision = current_revision + 1;
+        transaction.execute(
+            "INSERT INTO repository_observer_trust_policy_revisions
+             (repository_root, policy_id, revision, status, policy_snapshot_json,
+              policy_snapshot_sha256, created_at_unix_ms, supersedes_revision)
+             VALUES (?1, ?2, ?3, 'revoked', ?4, ?5, ?6, ?7)",
+            params![
+                root,
+                policy_id,
+                revision,
+                snapshot_json,
+                snapshot_sha256,
+                timestamp,
+                current_revision
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(RepositoryObserverTrustPolicyRevisionRecord {
+            policy_id: policy_id.to_owned(),
+            revision,
+            status: RepositoryObserverTrustPolicyRevisionStatus::Revoked,
+            snapshot,
+            snapshot_sha256,
+            snapshot_integrity_valid: true,
+            created_at_unix_ms: revoked_at_unix_ms,
+            supersedes_revision: Some(current_revision),
+        })
+    }
+
+    /// Return all immutable revisions, including revoked revisions, in order.
+    pub fn observer_trust_policy_history(
+        &self,
+        repository_root: impl AsRef<Path>,
+        policy_id: &str,
+    ) -> Result<Vec<RepositoryObserverTrustPolicyRevisionRecord>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT revision, status, policy_snapshot_json, policy_snapshot_sha256,
+                    created_at_unix_ms, supersedes_revision
+             FROM repository_observer_trust_policy_revisions
+             WHERE repository_root=?1 AND policy_id=?2
+             ORDER BY revision",
+        )?;
+        let rows = statement.query_map(
+            params![root_key(repository_root.as_ref()), policy_id],
+            |row| {
+                let status: String = row.get(1)?;
+                let status = match status.as_str() {
+                    "active" => RepositoryObserverTrustPolicyRevisionStatus::Active,
+                    "revoked" => RepositoryObserverTrustPolicyRevisionStatus::Revoked,
+                    _ => return Err(rusqlite::Error::FromSqlConversionFailure(
+                        1,
+                        rusqlite::types::Type::Text,
+                        Box::new(std::io::Error::other("invalid observer policy status")),
+                    )),
+                };
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    status,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                ))
+            },
+        )?;
+        let mut history = Vec::new();
+        for row in rows {
+            let (revision, status, snapshot_json, snapshot_sha256, created_at, supersedes_revision) = row?;
+            let snapshot = serde_json::from_str(&snapshot_json).ok();
+            let snapshot_integrity_valid =
+                observer_trust_policy_snapshot_digest(&snapshot_json) == snapshot_sha256;
+            history.push(RepositoryObserverTrustPolicyRevisionRecord {
+                policy_id: policy_id.to_owned(),
+                revision,
+                status,
+                snapshot: snapshot.unwrap_or_default(),
+                snapshot_sha256,
+                snapshot_integrity_valid,
+                created_at_unix_ms: u64::try_from(created_at).map_err(|_| {
+                    RepositoryOperationJournalError::InvalidStoredValue(
+                        "negative observer policy timestamp".into(),
+                    )
+                })?,
+                supersedes_revision,
+            });
+        }
+        Ok(history)
     }
 
     /// Reconcile stale Running records for this repository, then durably record

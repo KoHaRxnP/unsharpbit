@@ -11,6 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeError};
+use crate::repository_fingerprint::{
+    fingerprint_repository, RepositoryFingerprintError, RepositoryFingerprintLimits,
+};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepositoryCheck {
     CargoFormat,
@@ -277,6 +280,126 @@ pub fn run_repository_check<R: RepositoryCheckRunner>(
     Ok(RepositoryCheckRecord {
         check,
         status,
+        statement,
+        evidence_revision,
+    })
+}
+
+
+/// Whether the repository content identity remained stable across a check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositorySnapshotConsistency {
+    Unchanged,
+    Changed,
+    UnavailableAfterCheck,
+}
+
+/// Result of a repository check bound to fingerprints taken immediately
+/// before and after the runner invocation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SnapshotRepositoryCheckRecord {
+    pub check: RepositoryCheck,
+    pub status: RepositoryCheckStatus,
+    pub consistency: RepositorySnapshotConsistency,
+    pub before_resource_id: String,
+    pub after_resource_id: Option<String>,
+    pub statement: String,
+    pub evidence_revision: u64,
+}
+
+#[derive(Debug)]
+pub enum SnapshotRepositoryCheckError<E> {
+    InvalidExecutionId,
+    FingerprintBefore(RepositoryFingerprintError),
+    Runner(E),
+    Knowledge(KnowledgeError),
+}
+
+/// Run a check only after obtaining a complete pre-check content fingerprint.
+/// The post-check fingerprint must match before any process result is recorded
+/// as evidence about that content identity. A changed or unavailable post
+/// snapshot is recorded as an inconclusive observation, never as a pass.
+pub fn run_repository_check_for_snapshot<R: RepositoryCheckRunner>(
+    repository_root: &Path,
+    runner: &mut R,
+    check: RepositoryCheck,
+    ledger: &mut EvidenceLedger,
+    execution_id: impl Into<String>,
+    fingerprint_limits: RepositoryFingerprintLimits,
+) -> Result<SnapshotRepositoryCheckRecord, SnapshotRepositoryCheckError<R::Error>> {
+    let execution_id = execution_id.into();
+    if execution_id.trim().is_empty() {
+        return Err(SnapshotRepositoryCheckError::InvalidExecutionId);
+    }
+
+    let before = fingerprint_repository(repository_root, fingerprint_limits)
+        .map_err(SnapshotRepositoryCheckError::FingerprintBefore)?;
+    let status = runner
+        .run(repository_root, check)
+        .map_err(SnapshotRepositoryCheckError::Runner)?;
+    let after = fingerprint_repository(repository_root, fingerprint_limits).ok();
+
+    let (consistency, statement, source) = match after.as_ref() {
+        Some(after) if after.resource_id == before.resource_id => {
+            let statement = match status {
+                RepositoryCheckStatus::Passed => check.success_statement(),
+                RepositoryCheckStatus::Failed { exit_code } => format!(
+                    "repository check failed (exit code {exit_code}): {}",
+                    check.label()
+                ),
+                RepositoryCheckStatus::TimedOut => {
+                    format!("repository check timed out: {}", check.label())
+                }
+                RepositoryCheckStatus::NotStarted => {
+                    format!("repository check did not start: {}", check.label())
+                }
+            };
+            (
+                RepositorySnapshotConsistency::Unchanged,
+                statement,
+                "repository-check:snapshot-stable-process-result",
+            )
+        }
+        Some(_) => (
+            RepositorySnapshotConsistency::Changed,
+            format!(
+                "repository content changed during check {}; process outcome is not attributable to one stable content identity",
+                check.label()
+            ),
+            "repository-check:snapshot-changed",
+        ),
+        None => (
+            RepositorySnapshotConsistency::UnavailableAfterCheck,
+            format!(
+                "repository content could not be fingerprinted after check {}; process outcome is inconclusive",
+                check.label()
+            ),
+            "repository-check:post-snapshot-unavailable",
+        ),
+    };
+
+    let context = EvidenceContext {
+        execution_id: Some(execution_id),
+        resource: Some(before.resource_id.clone()),
+    };
+    let mut staged = ledger.clone();
+    staged
+        .append(statement.clone(), EvidenceKind::Observation, source, context)
+        .map_err(SnapshotRepositoryCheckError::Knowledge)?;
+    let evidence_revision = staged
+        .entries()
+        .last()
+        .expect("append added one evidence record")
+        .record
+        .revision;
+    *ledger = staged;
+
+    Ok(SnapshotRepositoryCheckRecord {
+        check,
+        status,
+        consistency,
+        before_resource_id: before.resource_id,
+        after_resource_id: after.map(|fingerprint| fingerprint.resource_id),
         statement,
         evidence_revision,
     })

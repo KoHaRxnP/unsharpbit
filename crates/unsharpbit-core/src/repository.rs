@@ -421,6 +421,95 @@ impl RepositoryAdapter {
         )
     }
 
+    /// Execute an explicitly authorized retry as a new journaled mutation.
+    ///
+    /// The authorization must have been consumed with `retry_operation_id` as
+    /// its consumer ID. The retry runs under the repository lease, verifies that
+    /// its exact path and pre/post content match the original durable intent,
+    /// records a fresh intent for the retry operation, and relies on the normal
+    /// exact-byte compare-and-swap precondition before writing. It never retries
+    /// an OutcomeUnknown retry operation automatically.
+    #[allow(clippy::result_large_err)]
+    pub fn apply_file_change_authorized_retry(
+        &self,
+        change: &RepositoryFileChange,
+        coordinator: &RepositoryOperationCoordinator,
+        journal: &SqliteRepositoryOperationJournal,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        retry_operation_id: impl Into<String>,
+    ) -> Result<RepositoryChangeOutcome, JournaledRepositoryOperationError<RepositoryError>> {
+        let retry_operation_id = retry_operation_id.into();
+        journal.execute(
+            coordinator,
+            &self.root,
+            retry_operation_id.clone(),
+            RepositoryOperationKind::Mutation,
+            None,
+            |guard| {
+                let authorized = journal
+                    .retry_authorization_matches(
+                        &self.root,
+                        original_operation_id,
+                        reconciliation_id,
+                        &retry_operation_id,
+                    )
+                    .map_err(RepositoryError::Journal)?;
+                if !authorized {
+                    return Err(RepositoryError::Journal(
+                        crate::repository_operation_journal::RepositoryOperationJournalError::RetryAuthorizationUnavailable,
+                    ));
+                }
+                let original_intent = journal
+                    .mutation_intent(&self.root, original_operation_id)
+                    .map_err(RepositoryError::Journal)?
+                    .ok_or_else(|| RepositoryError::InvalidChange(change.path.clone()))?;
+                let digest = |content: Option<&[u8]>| -> Option<(String, u64)> {
+                    content.map(|bytes| {
+                        use sha2::{Digest, Sha256};
+                        (format!("{:x}", Sha256::digest(bytes)), bytes.len() as u64)
+                    })
+                };
+                let expected = digest(change.expected_content.as_deref());
+                let desired = digest(change.replacement_content.as_deref());
+                if original_intent.relative_path != change.path
+                    || original_intent.expected_present != expected.is_some()
+                    || original_intent.expected_sha256
+                        != expected.as_ref().map(|value| value.0.clone())
+                    || original_intent.expected_length != expected.as_ref().map(|value| value.1)
+                    || original_intent.desired_present != desired.is_some()
+                    || original_intent.desired_sha256
+                        != desired.as_ref().map(|value| value.0.clone())
+                    || original_intent.desired_length != desired.as_ref().map(|value| value.1)
+                {
+                    return Err(RepositoryError::InvalidChange(change.path.clone()));
+                }
+                let recorded_at_unix_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| RepositoryError::Io {
+                        path: change.path.clone(),
+                        source: io::Error::other("system clock precedes Unix epoch"),
+                    })?
+                    .as_millis()
+                    .try_into()
+                    .map_err(|_| RepositoryError::Io {
+                        path: change.path.clone(),
+                        source: io::Error::other("retry intent timestamp overflow"),
+                    })?;
+                journal
+                    .record_mutation_intent(
+                        guard,
+                        &change.path,
+                        change.expected_content.as_deref(),
+                        change.replacement_content.as_deref(),
+                        recorded_at_unix_ms,
+                    )
+                    .map_err(RepositoryError::Journal)?;
+                self.apply_file_change(change)
+            },
+        )
+    }
+
     /// Compare a durable mutation intent with the current file state.
     ///
     /// This is observational only: it never retries or changes the journal. A

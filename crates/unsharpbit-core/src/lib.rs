@@ -21,6 +21,7 @@ pub mod observation;
 pub mod observation_reassessment;
 pub mod relational_model;
 pub mod repository;
+pub mod repository_fingerprint;
 pub mod repository_index;
 pub mod repository_model;
 pub mod repository_verification;

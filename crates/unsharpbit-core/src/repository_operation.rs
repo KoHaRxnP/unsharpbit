@@ -471,7 +471,11 @@ mod tests {
 
         let parent = RepositoryOperationCoordinator::with_lock_directory(&lock_directory).unwrap();
         assert!(matches!(
-            parent.acquire(&root, "parent-before-kill", RepositoryOperationKind::Verification),
+            parent.acquire(
+                &root,
+                "parent-before-kill",
+                RepositoryOperationKind::Verification
+            ),
             Err(RepositoryCoordinationError::LockBusy(_))
         ));
 

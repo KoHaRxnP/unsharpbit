@@ -15,17 +15,6 @@ pub enum RepositoryOperationStatus {
     OutcomeUnknown,
 }
 
-impl RepositoryOperationStatus {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Succeeded => "succeeded",
-            Self::Failed => "failed",
-            Self::OutcomeUnknown => "outcome_unknown",
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryOperationRecord {
     pub repository_root: PathBuf,
@@ -161,7 +150,7 @@ impl SqliteRepositoryOperationJournal {
         ).optional()?;
         if exists.is_some() { return Err(RepositoryOperationJournalError::OperationAlreadyExists); }
 
-        let kind = match operation_kind(guard) {
+        let kind = match guard.kind() {
             RepositoryOperationKind::Inspection => "inspection",
             RepositoryOperationKind::Mutation => "mutation",
             RepositoryOperationKind::Verification => "verification",
@@ -312,15 +301,6 @@ fn decode_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepositoryOperatio
         started_at_unix_ms: started, finished_at_unix_ms: finished, status,
         resource_id, detail,
     })
-}
-
-// The guard intentionally exposes no mutable operation kind; the coordinator
-// stores the kind in its active registry and lock metadata. Derive it from the
-// lock metadata written at acquisition, which is diagnostic and locally held.
-fn operation_kind(_guard: &RepositoryOperationGuard) -> RepositoryOperationKind {
-    // Replaced by the guard accessor below; this fallback is unreachable once
-    // the accessor is present in the coordinated API.
-    RepositoryOperationKind::Inspection
 }
 
 #[cfg(test)]

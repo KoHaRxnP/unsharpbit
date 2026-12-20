@@ -5,6 +5,9 @@
 //! constrained to the canonical repository root.
 
 use crate::{
+    repository_operation::{
+        RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationKind,
+    },
     execution::{ExecutionObservation, SnapshotProvider},
     knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeBase, KnowledgeError},
 };
@@ -117,6 +120,13 @@ pub enum RepositoryChangeStatus {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// Failure to acquire coordination or apply a coordinated repository change.
+#[derive(Debug)]
+pub enum CoordinatedRepositoryChangeError {
+    Coordination(RepositoryCoordinationError),
+    Repository(RepositoryError),
+}
+
 pub struct RepositoryChangeOutcome {
     pub path: String,
     pub status: RepositoryChangeStatus,
@@ -311,6 +321,27 @@ impl RepositoryAdapter {
             path: current,
             source,
         })
+    }
+
+    /// Apply a file change while holding exclusive process-local repository ownership.
+    ///
+    /// The coordinator must be shared by every cooperating repository operation
+    /// in this process. This does not prevent external processes from writing.
+    pub fn apply_file_change_coordinated(
+        &self,
+        change: &RepositoryFileChange,
+        coordinator: &RepositoryOperationCoordinator,
+        operation_id: impl Into<String>,
+    ) -> Result<RepositoryChangeOutcome, CoordinatedRepositoryChangeError> {
+        let _guard = coordinator
+            .acquire(
+                &self.root,
+                operation_id,
+                RepositoryOperationKind::Mutation,
+            )
+            .map_err(CoordinatedRepositoryChangeError::Coordination)?;
+        self.apply_file_change(change)
+            .map_err(CoordinatedRepositoryChangeError::Repository)
     }
 
     /// Apply one compare-and-swap style file change and verify it by re-reading.

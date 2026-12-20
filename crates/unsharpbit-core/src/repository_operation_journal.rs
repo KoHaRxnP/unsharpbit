@@ -413,6 +413,33 @@ mod tests {
     }
 
     #[test]
+    fn journaled_executor_records_operation_failure() {
+        let root = temp("executor-failure-root");
+        let database = temp("executor-failure-db").join("journal.sqlite");
+        let lock_directory = temp("executor-failure-locks");
+        let coordinator = RepositoryOperationCoordinator::with_lock_directory(&lock_directory).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+
+        let result = journal.execute(
+            &coordinator,
+            &root,
+            "operation-failed",
+            RepositoryOperationKind::Inspection,
+            None,
+            |_| Err::<(), _>("inspection adapter failed"),
+        );
+        assert!(matches!(result, Err(JournaledRepositoryOperationError::Operation(_))));
+        let record = journal.get(&root, "operation-failed").unwrap().unwrap();
+        assert_eq!(record.status, RepositoryOperationStatus::Failed);
+        assert!(record.detail.as_deref().unwrap().contains("inspection adapter failed"));
+        assert_eq!(journal.events(&root, "operation-failed").unwrap().len(), 2);
+        assert!(coordinator.active_operation(&root).unwrap().is_none());
+
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(lock_directory).unwrap();
+    }
+
+    #[test]
     fn records_explicit_completion_and_append_only_events() {
         let root = temp("root");
         let db = temp("db").join("journal.sqlite");

@@ -1478,8 +1478,9 @@ A revoked policy cannot be revised or used by the managed retry API.
 
 `register_observer_trust_policy()`, `revise_observer_trust_policy()`, and
 `revoke_observer_trust_policy()` persist immutable revisions. The
-`observer_trust_policy_history()` API returns active and revoked revisions in
-order and verifies each snapshot digest. The registered-policy retry entry point
+`observer_trust_policy_history()` API returns revisions in order and verifies
+each snapshot digest. Older revisions are reported as `Superseded`, the latest
+revision is `Active` until revoked, and revocation is terminal. The registered-policy retry entry point
 (`start_authorized_retry_with_registered_policy()`) requires the latest
 revision to be active and uses its stored snapshot; the lower-level
 `start_authorized_retry_with_policy()` remains available as a compatibility

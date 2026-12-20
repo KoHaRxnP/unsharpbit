@@ -102,13 +102,12 @@ impl RepositoryOperationCoordinator {
                 message: error.to_string(),
             }
         })?;
-        let lock_directory = lock_directory
-            .as_ref()
-            .canonicalize()
-            .map_err(|error| RepositoryCoordinationError::LockIo {
+        let lock_directory = lock_directory.as_ref().canonicalize().map_err(|error| {
+            RepositoryCoordinationError::LockIo {
                 path: lock_directory.as_ref().to_path_buf(),
                 message: error.to_string(),
-            })?;
+            }
+        })?;
         Ok(Self {
             active: Arc::new(Mutex::new(BTreeMap::new())),
             lock_directory,
@@ -252,7 +251,9 @@ impl RepositoryOperationCoordinator {
                             RepositoryCoordinationError::LockTimeout(lock_path.to_path_buf())
                         });
                     }
-                    thread::sleep(LOCK_POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())));
+                    thread::sleep(
+                        LOCK_POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())),
+                    );
                 }
                 Err(error) => {
                     return Err(RepositoryCoordinationError::LockIo {
@@ -341,10 +342,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "unsharpbit-{label}-{}-{nonce}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("unsharpbit-{label}-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         root
     }

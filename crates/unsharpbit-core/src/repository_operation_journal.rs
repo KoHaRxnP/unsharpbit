@@ -3002,7 +3002,7 @@ mod tests {
             .acquire(&root, "retry", RepositoryOperationKind::Mutation)
             .unwrap();
         let untrusted = RepositoryObserverTrustPolicy::new(
-            "untrusted-policy",
+            "observer-policy",
             [("another-observer", ["1.2.0"])],
         )
         .unwrap();
@@ -3025,7 +3025,7 @@ mod tests {
         );
 
         let wrong_version = RepositoryObserverTrustPolicy::new(
-            "wrong-version-policy",
+            "observer-policy",
             [("trusted-observer", ["2.0.0"])],
         )
         .unwrap();
@@ -3048,7 +3048,7 @@ mod tests {
         );
 
         let trusted = RepositoryObserverTrustPolicy::new(
-            "trusted-policy-v1",
+            "observer-policy",
             [("trusted-observer", ["1.2.0"])],
         )
         .unwrap();

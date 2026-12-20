@@ -17,7 +17,9 @@ pub struct RepositoryFingerprintLimits {
 
 impl Default for RepositoryFingerprintLimits {
     fn default() -> Self {
-        Self {\n            max_total_bytes: 256 * 1024 * 1024,\n        }
+        Self {
+            max_total_bytes: 256 * 1024 * 1024,
+        }
     }
 }
 
@@ -61,7 +63,7 @@ pub fn fingerprint_repository(
     }
 
     let mut hasher = Sha256::new();
-    hasher.update(b"unsharpbit-repository-fingerprint-v1\\0");
+    hasher.update(b"unsharpbit-repository-fingerprint-v1\0");
     let mut file_count = 0usize;
     let mut directory_count = 0usize;
     let mut total_bytes = 0u64;
@@ -117,10 +119,16 @@ pub fn fingerprint_repository(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{\n        fs,\n        time::{SystemTime, UNIX_EPOCH},\n    };
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     fn temporary_directory(label: &str) -> std::path::PathBuf {
-        let nonce = SystemTime::now()\n            .duration_since(UNIX_EPOCH)\n            .unwrap()\n            .as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!(
             "unsharpbit-fingerprint-{label}-{}-{nonce}",
             std::process::id()

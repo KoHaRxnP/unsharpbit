@@ -714,6 +714,7 @@ impl SqliteRepositoryOperationJournal {
 
     /// Persist a reconciliation decision and its concrete observed file state
     /// in the same SQLite transaction.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_reconciliation_with_state(
         &self,
         repository_root: impl AsRef<Path>,
@@ -823,7 +824,7 @@ impl SqliteRepositoryOperationJournal {
             )
             .optional()?;
         row.map(|(present, sha256, length)| {
-            let present = present.map(|value| decode_presence(value)).transpose()?;
+            let present = present.map(decode_presence).transpose()?;
             let length = length
                 .map(|value| {
                     u64::try_from(value).map_err(|_| {
@@ -1537,6 +1538,7 @@ mod tests {
 
     #[test]
     fn reconciliation_persists_concrete_observed_state_atomically() {
+        use sha2::{Digest, Sha256};
         let root = temp("reconcile-state-root");
         let database = temp("reconcile-state-db").join("journal.sqlite");
         let coordinator = RepositoryOperationCoordinator::new();

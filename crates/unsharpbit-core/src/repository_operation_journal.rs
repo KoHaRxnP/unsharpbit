@@ -43,6 +43,35 @@ pub struct RepositoryOperationEvent {
     pub detail: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositoryReconciliationObservation {
+    ExpectedStateObserved,
+    DesiredStateObserved,
+    Diverged,
+    Unavailable,
+    Ambiguous,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositoryReconciliationDecision {
+    ConfirmApplied,
+    ConfirmNotApplied,
+    AuthorizeRetry,
+    MarkDiverged,
+    Defer,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryOperationReconciliation {
+    pub sequence: i64,
+    pub operation_id: String,
+    pub reconciliation_id: String,
+    pub observation: RepositoryReconciliationObservation,
+    pub decision: RepositoryReconciliationDecision,
+    pub occurred_at_unix_ms: u64,
+    pub evidence_note: Option<String>,
+}
+
 #[derive(Debug)]
 pub enum RepositoryOperationJournalError {
     Sqlite(rusqlite::Error),
@@ -51,6 +80,9 @@ pub enum RepositoryOperationJournalError {
     InvalidDetail,
     OperationAlreadyExists,
     OperationNotRunning,
+    OperationNotOutcomeUnknown,
+    InvalidReconciliation,
+    DuplicateReconciliation,
     InvalidStoredValue(String),
 }
 
@@ -123,7 +155,27 @@ impl SqliteRepositoryOperationJournal {
                 ON repository_operation_events(repository_root, operation_id, sequence);
             CREATE INDEX IF NOT EXISTS repository_operations_recovery
                 ON repository_operations(repository_root, status, started_at_unix_ms);
-            PRAGMA user_version = 1;"
+            CREATE TABLE IF NOT EXISTS repository_operation_reconciliations (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                repository_root TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                reconciliation_id TEXT NOT NULL,
+                observation TEXT NOT NULL CHECK(observation IN (
+                    'expected_state_observed','desired_state_observed','diverged',
+                    'unavailable','ambiguous'
+                )),
+                decision TEXT NOT NULL CHECK(decision IN (
+                    'confirm_applied','confirm_not_applied','authorize_retry','mark_diverged','defer'
+                )),
+                occurred_at_unix_ms INTEGER NOT NULL,
+                evidence_note TEXT,
+                UNIQUE(repository_root, operation_id, reconciliation_id),
+                FOREIGN KEY(repository_root, operation_id)
+                    REFERENCES repository_operations(repository_root, operation_id)
+            );
+            CREATE INDEX IF NOT EXISTS repository_operation_reconciliations_lookup
+                ON repository_operation_reconciliations(repository_root, operation_id, sequence);
+            PRAGMA user_version = 2;"
         )?;
         Ok(journal)
     }
@@ -352,6 +404,116 @@ impl SqliteRepositoryOperationJournal {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Persist an explicit reconciliation assessment for an OutcomeUnknown
+    /// operation. This records an operator decision; it never executes or retries
+    /// the operation and never changes the original lifecycle outcome.
+    pub fn record_reconciliation(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+        reconciliation_id: &str,
+        observation: RepositoryReconciliationObservation,
+        decision: RepositoryReconciliationDecision,
+        occurred_at_unix_ms: u64,
+        evidence_note: Option<&str>,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        if reconciliation_id.trim().is_empty()
+            || evidence_note.is_some_and(|note| note.trim().is_empty())
+            || !reconciliation_decision_is_valid(observation, decision)
+        {
+            return Err(RepositoryOperationJournalError::InvalidReconciliation);
+        }
+        let timestamp = to_sql_timestamp(occurred_at_unix_ms)?;
+        let root = root_key(repository_root.as_ref());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let status: Option<String> = transaction
+            .query_row(
+                "SELECT status FROM repository_operations WHERE repository_root=?1 AND operation_id=?2",
+                params![root, operation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if status.as_deref() != Some("outcome_unknown") {
+            return Err(RepositoryOperationJournalError::OperationNotOutcomeUnknown);
+        }
+        let observation_text = reconciliation_observation_text(observation);
+        let decision_text = reconciliation_decision_text(decision);
+        let inserted = transaction.execute(
+            "INSERT OR IGNORE INTO repository_operation_reconciliations
+             (repository_root, operation_id, reconciliation_id, observation, decision,
+              occurred_at_unix_ms, evidence_note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![root, operation_id, reconciliation_id, observation_text,
+                decision_text, timestamp, evidence_note],
+        )?;
+        if inserted != 1 {
+            return Err(RepositoryOperationJournalError::DuplicateReconciliation);
+        }
+        let detail = format!(
+            "reconciliation_id={reconciliation_id}; observation={observation_text}; decision={decision_text}"
+        );
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+             VALUES (?1, ?2, 'reconciliation_recorded', ?3, ?4)",
+            params![root, operation_id, timestamp, detail],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Return append-only reconciliation history in insertion order.
+    pub fn reconciliations(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+    ) -> Result<Vec<RepositoryOperationReconciliation>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT sequence, operation_id, reconciliation_id, observation, decision,
+                    occurred_at_unix_ms, evidence_note
+             FROM repository_operation_reconciliations
+             WHERE repository_root=?1 AND operation_id=?2 ORDER BY sequence",
+        )?;
+        let rows = statement.query_map(
+            params![root_key(repository_root.as_ref()), operation_id],
+            |row| {
+                let observation: String = row.get(3)?;
+                let decision: String = row.get(4)?;
+                let timestamp: i64 = row.get(5)?;
+                let observation = parse_reconciliation_observation(&observation).ok_or_else(|| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3, rusqlite::types::Type::Text,
+                        Box::new(std::io::Error::other("invalid reconciliation observation")),
+                    )
+                })?;
+                let decision = parse_reconciliation_decision(&decision).ok_or_else(|| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        4, rusqlite::types::Type::Text,
+                        Box::new(std::io::Error::other("invalid reconciliation decision")),
+                    )
+                })?;
+                let occurred_at_unix_ms = u64::try_from(timestamp).map_err(|_| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        5, rusqlite::types::Type::Integer,
+                        Box::new(std::io::Error::other("negative reconciliation timestamp")),
+                    )
+                })?;
+                Ok(RepositoryOperationReconciliation {
+                    sequence: row.get(0)?,
+                    operation_id: row.get(1)?,
+                    reconciliation_id: row.get(2)?,
+                    observation,
+                    decision,
+                    occurred_at_unix_ms,
+                    evidence_note: row.get(6)?,
+                })
+            },
+        )?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn events(
         &self,
         repository_root: impl AsRef<Path>,
@@ -392,6 +554,64 @@ impl SqliteRepositoryOperationJournal {
             });
         }
         Ok(events)
+    }
+}
+
+fn reconciliation_observation_text(value: RepositoryReconciliationObservation) -> &'static str {
+    match value {
+        RepositoryReconciliationObservation::ExpectedStateObserved => "expected_state_observed",
+        RepositoryReconciliationObservation::DesiredStateObserved => "desired_state_observed",
+        RepositoryReconciliationObservation::Diverged => "diverged",
+        RepositoryReconciliationObservation::Unavailable => "unavailable",
+        RepositoryReconciliationObservation::Ambiguous => "ambiguous",
+    }
+}
+
+fn reconciliation_decision_text(value: RepositoryReconciliationDecision) -> &'static str {
+    match value {
+        RepositoryReconciliationDecision::ConfirmApplied => "confirm_applied",
+        RepositoryReconciliationDecision::ConfirmNotApplied => "confirm_not_applied",
+        RepositoryReconciliationDecision::AuthorizeRetry => "authorize_retry",
+        RepositoryReconciliationDecision::MarkDiverged => "mark_diverged",
+        RepositoryReconciliationDecision::Defer => "defer",
+    }
+}
+
+fn parse_reconciliation_observation(value: &str) -> Option<RepositoryReconciliationObservation> {
+    match value {
+        "expected_state_observed" => Some(RepositoryReconciliationObservation::ExpectedStateObserved),
+        "desired_state_observed" => Some(RepositoryReconciliationObservation::DesiredStateObserved),
+        "diverged" => Some(RepositoryReconciliationObservation::Diverged),
+        "unavailable" => Some(RepositoryReconciliationObservation::Unavailable),
+        "ambiguous" => Some(RepositoryReconciliationObservation::Ambiguous),
+        _ => None,
+    }
+}
+
+fn parse_reconciliation_decision(value: &str) -> Option<RepositoryReconciliationDecision> {
+    match value {
+        "confirm_applied" => Some(RepositoryReconciliationDecision::ConfirmApplied),
+        "confirm_not_applied" => Some(RepositoryReconciliationDecision::ConfirmNotApplied),
+        "authorize_retry" => Some(RepositoryReconciliationDecision::AuthorizeRetry),
+        "mark_diverged" => Some(RepositoryReconciliationDecision::MarkDiverged),
+        "defer" => Some(RepositoryReconciliationDecision::Defer),
+        _ => None,
+    }
+}
+
+fn reconciliation_decision_is_valid(
+    observation: RepositoryReconciliationObservation,
+    decision: RepositoryReconciliationDecision,
+) -> bool {
+    use RepositoryReconciliationDecision as Decision;
+    use RepositoryReconciliationObservation as Observation;
+    match decision {
+        Decision::ConfirmApplied => observation == Observation::DesiredStateObserved,
+        Decision::ConfirmNotApplied | Decision::AuthorizeRetry => {
+            observation == Observation::ExpectedStateObserved
+        }
+        Decision::MarkDiverged => observation == Observation::Diverged,
+        Decision::Defer => true,
     }
 }
 
@@ -537,6 +757,80 @@ mod tests {
 
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(lock_directory).unwrap();
+    }
+
+    #[test]
+    fn reconciliation_requires_unknown_state_and_never_retries_implicitly() {
+        let root = temp("reconcile-root");
+        let database = temp("reconcile-db").join("journal.sqlite");
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+
+        let guard = coordinator
+            .acquire(&root, "uncertain-mutation", RepositoryOperationKind::Mutation)
+            .unwrap();
+        journal.start(&guard, 100, None).unwrap();
+        drop(guard);
+
+        let recovery = coordinator
+            .acquire(&root, "recovery-owner", RepositoryOperationKind::Inspection)
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+
+        assert_eq!(
+            journal.get(&root, "uncertain-mutation").unwrap().unwrap().status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+        journal.record_reconciliation(
+            &root,
+            "uncertain-mutation",
+            "reconcile-1",
+            RepositoryReconciliationObservation::ExpectedStateObserved,
+            RepositoryReconciliationDecision::AuthorizeRetry,
+            300,
+            Some("A fresh safe read matched the recorded precondition"),
+        ).unwrap();
+        assert!(matches!(
+            journal.record_reconciliation(
+                &root,
+                "uncertain-mutation",
+                "reconcile-1",
+                RepositoryReconciliationObservation::ExpectedStateObserved,
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                301,
+                None,
+            ),
+            Err(RepositoryOperationJournalError::DuplicateReconciliation)
+        ));
+        assert_eq!(
+            journal.get(&root, "uncertain-mutation").unwrap().unwrap().status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+        let history = journal.reconciliations(&root, "uncertain-mutation").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].decision, RepositoryReconciliationDecision::AuthorizeRetry);
+        assert_eq!(
+            journal.events(&root, "uncertain-mutation").unwrap().len(),
+            3
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reconciliation_rejects_incompatible_observation_and_decision() {
+        assert!(!reconciliation_decision_is_valid(
+            RepositoryReconciliationObservation::Diverged,
+            RepositoryReconciliationDecision::ConfirmApplied,
+        ));
+        assert!(!reconciliation_decision_is_valid(
+            RepositoryReconciliationObservation::Unavailable,
+            RepositoryReconciliationDecision::AuthorizeRetry,
+        ));
+        assert!(reconciliation_decision_is_valid(
+            RepositoryReconciliationObservation::Unavailable,
+            RepositoryReconciliationDecision::Defer,
+        ));
     }
 
     #[test]

@@ -1424,6 +1424,40 @@ configured observer trust policy and require trusted observer evidence before
 a retry authorization can be consumed; a boolean or trust label supplied by
 the observer itself would not be sufficient.
 
+### Observer trust policy for authorized retries
+
+Retry startup now requires an application-owned `RepositoryObserverTrustPolicy`.
+The policy has a non-empty policy identifier and an exact allowlist mapping
+observer IDs to explicitly permitted versions. There are no wildcard matches
+and no observer-controlled trust flag. Missing provenance, a digest mismatch,
+an unknown observer, or an unapproved version rejects startup before the
+one-use authorization is consumed.
+
+The selected policy is supplied by the application at retry time; it is not
+loaded from observer metadata or treated as a trust claim stored in SQLite.
+A successful assessment appends an `observer_trust_assessed` event containing
+the policy ID and matched observer/version. The allowlist is an application
+configuration decision, not a cryptographic identity system. The built-in
+filesystem adapter identifies its observer as
+`unsharpbit.filesystem-observer` version `1` and uses a narrowly scoped
+policy for that adapter.
+
+The provenance SHA-256 remains an integrity checksum, not authentication.
+An actor able to write the journal can alter provenance and recompute the
+checksum; the trust policy therefore protects against accidental or logical
+use of unapproved observer implementations under the assumption that the
+journal writer and application configuration are trusted. Stronger hostile
+writer/provider threat models require signed attestations, a keyed MAC with
+protected key custody, or an independently trusted execution boundary.
+Regardless of observer trust, retry still performs the final exact-byte
+compare-and-swap while holding the repository mutation lease.
+
+The legacy `start_authorized_retry` and `execute_authorized_retry`
+entry points are deny-by-default. Applications must use their
+`*_with_policy` counterparts to authorize an explicitly trusted observer.
+The adapter's built-in filesystem retry path supplies its own fixed,
+narrowly scoped policy.
+
 ### Authorized mutation retry execution
 
 `RepositoryAdapter::apply_file_change_authorized_retry` executes an authorized

@@ -1351,3 +1351,29 @@ the existing compare-and-swap mutation API, and treat any mismatch as a new
 uncertain/diverged condition. Applications must not interpret consumption as
 permission to bypass those preconditions. Authorization records currently have
 no expiry; revocation and time-bounded approval remain future work.
+
+
+### Authorized mutation retry execution
+
+`RepositoryAdapter::apply_file_change_authorized_retry` executes an authorized
+retry as a distinct journaled mutation. The retry operation ID must be the same
+consumer ID used when consuming the original operation's one-use authorization.
+While holding the repository's exclusive operation lease, the executor checks
+that the authorization is bound to the supplied original operation and
+reconciliation, that the original remains `OutcomeUnknown`, and that the
+requested relative path plus expected/desired content digests and lengths match
+the original durable mutation intent. It then records a fresh mutation intent
+for the retry operation and applies the existing exact-byte compare-and-swap
+mutation. A mismatch against the original intent fails before filesystem
+mutation; a changed current file fails the compare-and-swap precondition.
+
+The retry receives its own operation lifecycle and can itself become
+`OutcomeUnknown` if the process stops before a terminal journal record. The
+original operation remains `OutcomeUnknown`: the retry's success is recorded
+separately and does not retroactively prove which actor caused the original
+state. Recovery must reconcile the retry operation independently. Authorization
+consumption and retry execution are separate durable steps; a crash between
+them can leave an authorization consumed without a retry operation. Reusing
+the same retry operation ID is not an automatic recovery mechanism, because an
+already-started operation must first be reconciled. This protocol is not an
+exactly-once filesystem transaction and cannot exclude non-cooperating writers.

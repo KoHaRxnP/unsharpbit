@@ -96,7 +96,7 @@ pub struct RepositoryOperationReconciliation {
 /// Application-owned allowlist for observers permitted to authorize retries.
 fn observer_trust_policy_snapshot_digest(snapshot_json: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"unsharpbit-observer-trust-policy-snapshot-v1\\0");
+    hasher.update(b"unsharpbit-observer-trust-policy-snapshot-v1\0");
     hasher.update((snapshot_json.len() as u64).to_be_bytes());
     hasher.update(snapshot_json.as_bytes());
     format!("{:x}", hasher.finalize())
@@ -165,8 +165,8 @@ pub struct RepositoryObserverTrustAssessmentRecord {
     pub original_operation_id: String,
     pub reconciliation_id: String,
     pub policy_id: String,
-    pub policy_snapshot: BTreeMap<String, BTreeSet<String>>,
-    pub policy_snapshot_sha256: String,
+    pub policy_snapshot: Option<BTreeMap<String, BTreeSet<String>>>,
+    pub policy_snapshot_sha256: Option<String>,
     pub policy_snapshot_integrity_valid: bool,
     pub observer_id: Option<String>,
     pub observer_version: Option<String>,
@@ -1341,7 +1341,7 @@ impl SqliteRepositoryOperationJournal {
                     a.observer_id, a.observer_version, a.outcome, a.assessed_at_unix_ms,
                     s.policy_snapshot_json, s.policy_snapshot_sha256
              FROM repository_operation_observer_trust_assessments AS a
-             JOIN repository_operation_observer_trust_policy_snapshots AS s
+             LEFT JOIN repository_operation_observer_trust_policy_snapshots AS s
                ON s.assessment_id=a.assessment_id
              WHERE a.repository_root=?1 AND a.original_operation_id=?2
              ORDER BY a.assessment_id",
@@ -1380,8 +1380,8 @@ impl SqliteRepositoryOperationJournal {
                     row.get::<_, Option<String>>(5)?,
                     outcome,
                     row.get::<_, i64>(7)?,
-                    row.get::<_, String>(8)?,
-                    row.get::<_, String>(9)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
                 ))
             },
         )?;
@@ -1399,11 +1399,22 @@ impl SqliteRepositoryOperationJournal {
                 policy_snapshot_json,
                 policy_snapshot_sha256,
             ) = row?;
-            let policy_snapshot: BTreeMap<String, BTreeSet<String>> =
-                serde_json::from_str(&policy_snapshot_json).map_err(|error| {
+            let policy_snapshot = policy_snapshot_json
+                .as_deref()
+                .map(serde_json::from_str::<BTreeMap<String, BTreeSet<String>>>)
+                .transpose()
+                .map_err(|error| {
                     RepositoryOperationJournalError::InvalidStoredValue(error.to_string())
                 })?;
-            let expected_digest = observer_trust_policy_snapshot_digest(&policy_snapshot_json);
+            let policy_snapshot_integrity_valid = match (
+                policy_snapshot_json.as_deref(),
+                policy_snapshot_sha256.as_deref(),
+            ) {
+                (Some(json), Some(digest)) => {
+                    observer_trust_policy_snapshot_digest(json) == digest
+                }
+                _ => false,
+            };
             assessments.push(RepositoryObserverTrustAssessmentRecord {
                 sequence,
                 retry_operation_id,
@@ -1411,7 +1422,7 @@ impl SqliteRepositoryOperationJournal {
                 reconciliation_id,
                 policy_id,
                 policy_snapshot,
-                policy_snapshot_integrity_valid: expected_digest == policy_snapshot_sha256,
+                policy_snapshot_integrity_valid,
                 policy_snapshot_sha256,
                 observer_id,
                 observer_version,
@@ -3079,6 +3090,16 @@ mod tests {
         assert_eq!(assessments[1].policy_id, "wrong-version-policy");
         assert_eq!(assessments[2].policy_id, "trusted-policy-v1");
         assert_eq!(assessments[1].observer_version.as_deref(), Some("1.2.0"));
+        assert_eq!(
+            assessments[0].policy_snapshot.as_ref().unwrap(),
+            &BTreeMap::from([(
+                "another-observer".to_owned(),
+                BTreeSet::from(["1.2.0".to_owned()])
+            )])
+        );
+        assert!(assessments.iter().all(|record| {
+            record.policy_snapshot_integrity_valid && record.policy_snapshot_sha256.is_some()
+        }));
 
         drop(retry);
         fs::remove_dir_all(root).unwrap();

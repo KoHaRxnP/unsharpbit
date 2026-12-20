@@ -1537,6 +1537,16 @@ mod tests {
             ),
             Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::StaleCheckpoint)
         );
+        assert_eq!(
+            anchor_store.advance_verified(
+                &journal,
+                None,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+        );
 
         // A correctly signed checkpoint for another operation is not accepted
         // merely because the same key signed it.
@@ -1586,6 +1596,16 @@ mod tests {
                 &external_checkpoint,
             )
             .unwrap());
+        assert_eq!(
+            anchor_store.advance_verified(
+                &journal,
+                Some(&anchor),
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal)
+        );
         assert!(!journal
             .verify_observer_trust_assessment_checkpoint(
                 &temp.0,

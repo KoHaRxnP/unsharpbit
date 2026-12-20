@@ -1276,6 +1276,25 @@ takes effect but before `succeed` commits is deliberately reported as
 The journal does not create background recovery workers; applications must
 inspect records/events and perform domain-specific reconciliation.
 
+The record_reconciliation API appends an explicit reconciliation assessment for
+an OutcomeUnknown operation. It records one of ExpectedStateObserved,
+DesiredStateObserved, Diverged, Unavailable, or Ambiguous together with a
+compatible operator decision. AuthorizeRetry is only a durable authorization
+record: it does not execute the operation, schedule it, or change the original
+OutcomeUnknown lifecycle status. A separate caller-controlled retry workflow
+must consume that authorization explicitly. Reconciliation IDs are unique per
+operation, and every accepted record is appended to both the dedicated
+reconciliation history and the operation event stream.
+
+The current journal API records the caller's observation classification; it
+does not itself read the filesystem or verify that the classification is
+correct. The caller must obtain it through a safe repository adapter and
+include a concise evidence note. Even a desired state observed later does not
+prove that the interrupted operation caused it: another actor may have made
+the same change. Defer is valid for unavailable or ambiguous observations,
+and incompatible observation/decision pairs are rejected. Reconciliation
+history is audit evidence, not authenticated proof.
+
 ## Journaled repository operation APIs
 
 `SqliteRepositoryOperationJournal::execute` is the common lifecycle boundary:

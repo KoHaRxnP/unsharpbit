@@ -390,7 +390,7 @@ impl SqliteRepositoryOperationJournal {
             })?;
         }
         let journal = Self { database_path };
-        let connection = journal.connect()?;
+        let mut connection = journal.connect()?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS repository_operations (
                 repository_root TEXT NOT NULL,
@@ -558,13 +558,15 @@ impl SqliteRepositoryOperationJournal {
             );
             PRAGMA user_version = 10;"
         )?;
-        let has_registered_revision: bool = connection.query_row(
+        let migration =
+            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let has_registered_revision: bool = migration.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('repository_operation_observer_trust_assessments') WHERE name='registered_policy_revision')",
             [],
             |row| row.get(0),
         )?;
         if !has_registered_revision {
-            connection.execute(
+            migration.execute(
                 "ALTER TABLE repository_operation_observer_trust_assessments
                  ADD COLUMN registered_policy_revision INTEGER
                  CHECK(registered_policy_revision IS NULL OR registered_policy_revision > 0)",
@@ -572,7 +574,7 @@ impl SqliteRepositoryOperationJournal {
             )?;
             // Backfill exactly once from the v10 FK-backed relation so
             // existing registered assessments retain their historical binding.
-            connection.execute(
+            migration.execute(
                 "UPDATE repository_operation_observer_trust_assessments
                  SET registered_policy_revision = (
                      SELECT revision
@@ -588,7 +590,8 @@ impl SqliteRepositoryOperationJournal {
                 [],
             )?;
         }
-        connection.pragma_update(None, "user_version", 11)?;
+        migration.execute_batch("PRAGMA user_version = 11;")?;
+        migration.commit()?;
         Ok(journal)
     }
 

@@ -91,6 +91,23 @@ pub struct RepositoryOperationReconciliation {
     pub evidence_note: Option<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryReconciliationAuditRecord {
+    /// Root identifier as stored by the journal.
+    pub repository_root: String,
+    pub operation_id: String,
+    pub reconciliation_id: String,
+    pub observation: RepositoryReconciliationObservation,
+    pub decision: RepositoryReconciliationDecision,
+    pub occurred_at_unix_ms: u64,
+    pub evidence_note: Option<String>,
+    pub intent: RepositoryMutationIntent,
+    pub observed_state: RepositoryReconciliationObservedState,
+    /// Whether the concrete observation supports the stored classification.
+    /// This is recomputed when the audit record is read.
+    pub classification_matches_state: bool,
+}
+
 #[derive(Debug)]
 pub enum RepositoryOperationJournalError {
     Sqlite(rusqlite::Error),
@@ -841,6 +858,175 @@ impl SqliteRepositoryOperationJournal {
             })
         })
         .transpose()
+    }
+
+    /// Read a self-contained reconciliation audit view from one SQLite
+    /// read transaction. The classification consistency flag is recomputed
+    /// from the immutable intent and observed state rather than trusted from
+    /// a stored boolean.
+    pub fn reconciliation_audit_record(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+        reconciliation_id: &str,
+    ) -> Result<Option<RepositoryReconciliationAuditRecord>, RepositoryOperationJournalError> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction()?;
+        let row = transaction
+            .query_row(
+                "SELECT r.repository_root, r.operation_id, r.reconciliation_id,
+                        r.observation, r.decision, r.occurred_at_unix_ms, r.evidence_note,
+                        i.relative_path, i.expected_present, i.expected_sha256, i.expected_length,
+                        i.desired_present, i.desired_sha256, i.desired_length, i.recorded_at_unix_ms,
+                        s.observed_present, s.observed_sha256, s.observed_length
+                 FROM repository_operation_reconciliations AS r
+                 JOIN repository_operation_mutation_intents AS i
+                   ON i.repository_root=r.repository_root AND i.operation_id=r.operation_id
+                 JOIN repository_operation_reconciliation_states AS s
+                   ON s.repository_root=r.repository_root
+                  AND s.operation_id=r.operation_id
+                  AND s.reconciliation_id=r.reconciliation_id
+                 WHERE r.repository_root=?1 AND r.operation_id=?2
+                   AND r.reconciliation_id=?3",
+                params![
+                    root_key(repository_root.as_ref()),
+                    operation_id,
+                    reconciliation_id
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, i64>(5)?,
+                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, String>(7)?,
+                        row.get::<_, i64>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<i64>>(10)?,
+                        row.get::<_, i64>(11)?,
+                        row.get::<_, Option<String>>(12)?,
+                        row.get::<_, Option<i64>>(13)?,
+                        row.get::<_, i64>(14)?,
+                        row.get::<_, Option<i64>>(15)?,
+                        row.get::<_, Option<String>>(16)?,
+                        row.get::<_, Option<i64>>(17)?,
+                    ))
+                },
+            )
+            .optional()?;
+        transaction.commit()?;
+        let Some((
+            root,
+            operation,
+            reconciliation,
+            observation,
+            decision,
+            occurred_at,
+            evidence_note,
+            path,
+            expected_present,
+            expected_sha,
+            expected_length,
+            desired_present,
+            desired_sha,
+            desired_length,
+            intent_at,
+            observed_present,
+            observed_sha,
+            observed_length,
+        )) = row
+        else {
+            return Ok(None);
+        };
+        let observation = parse_reconciliation_observation(&observation)
+            .ok_or_else(|| RepositoryOperationJournalError::InvalidStoredValue(
+                "invalid reconciliation observation".into()
+            ))?;
+        let decision = parse_reconciliation_decision(&decision)
+            .ok_or_else(|| RepositoryOperationJournalError::InvalidStoredValue(
+                "invalid reconciliation decision".into()
+            ))?;
+        let decode_length = |value: Option<i64>, label: &str| {
+            value.map(u64::try_from).transpose().map_err(|_| {
+                RepositoryOperationJournalError::InvalidStoredValue(
+                    format!("negative {label} length")
+                )
+            })
+        };
+        let occurred_at_unix_ms = u64::try_from(occurred_at).map_err(|_| {
+            RepositoryOperationJournalError::InvalidStoredValue(
+                "negative reconciliation timestamp".into()
+            )
+        })?;
+        let recorded_at_unix_ms = u64::try_from(intent_at).map_err(|_| {
+            RepositoryOperationJournalError::InvalidStoredValue(
+                "negative mutation intent timestamp".into()
+            )
+        })?;
+        let intent = RepositoryMutationIntent {
+            relative_path: PathBuf::from(path),
+            expected_present: decode_presence(expected_present)?,
+            expected_sha256: expected_sha,
+            expected_length: decode_length(expected_length, "expected")?,
+            desired_present: decode_presence(desired_present)?,
+            desired_sha256: desired_sha,
+            desired_length: decode_length(desired_length, "desired")?,
+            recorded_at_unix_ms,
+        };
+        let observed_state = RepositoryReconciliationObservedState {
+            present: observed_present.map(decode_presence).transpose()?,
+            sha256: observed_sha,
+            length: decode_length(observed_length, "observed")?,
+        };
+        let matches = |present: bool, sha: &Option<String>, length: Option<u64>| {
+            observed_state.present == Some(present)
+                && observed_state.sha256 == *sha
+                && observed_state.length == length
+        };
+        let classification_matches_state = match observation {
+            RepositoryReconciliationObservation::ExpectedStateObserved => matches(
+                intent.expected_present,
+                &intent.expected_sha256,
+                intent.expected_length,
+            ),
+            RepositoryReconciliationObservation::DesiredStateObserved => matches(
+                intent.desired_present,
+                &intent.desired_sha256,
+                intent.desired_length,
+            ),
+            RepositoryReconciliationObservation::Diverged => {
+                observed_state.present.is_some()
+                    && !matches(
+                        intent.expected_present,
+                        &intent.expected_sha256,
+                        intent.expected_length,
+                    )
+                    && !matches(
+                        intent.desired_present,
+                        &intent.desired_sha256,
+                        intent.desired_length,
+                    )
+            }
+            RepositoryReconciliationObservation::Unavailable => {
+                observed_state.present.is_none()
+            }
+            RepositoryReconciliationObservation::Ambiguous => true,
+        };
+        Ok(Some(RepositoryReconciliationAuditRecord {
+            repository_root: root,
+            operation_id: operation,
+            reconciliation_id: reconciliation,
+            observation,
+            decision,
+            occurred_at_unix_ms,
+            evidence_note,
+            intent,
+            observed_state,
+            classification_matches_state,
+        }))
     }
 
     /// Atomically consume the original operation's retry authorization and

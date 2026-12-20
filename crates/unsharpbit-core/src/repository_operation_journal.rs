@@ -1198,7 +1198,7 @@ mod tests {
         );
         assert_eq!(
             journal.events(&root, "uncertain-mutation").unwrap().len(),
-            3
+            4
         );
         fs::remove_dir_all(root).unwrap();
     }

@@ -1313,14 +1313,22 @@ impl SqliteRepositoryOperationJournal {
                 let outcome: String = row.get(6)?;
                 let outcome = match outcome.as_str() {
                     "trusted" => RepositoryObserverTrustAssessmentOutcome::Trusted,
-                    "missing_provenance" => RepositoryObserverTrustAssessmentOutcome::MissingProvenance,
-                    "invalid_provenance_integrity" => RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity,
+                    "missing_provenance" => {
+                        RepositoryObserverTrustAssessmentOutcome::MissingProvenance
+                    }
+                    "invalid_provenance_integrity" => {
+                        RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity
+                    }
                     "untrusted_observer" => RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,
-                    _ => return Err(rusqlite::Error::FromSqlConversionFailure(
-                        6,
-                        rusqlite::types::Type::Text,
-                        Box::new(std::io::Error::other("invalid observer trust assessment outcome")),
-                    )),
+                    _ => {
+                        return Err(rusqlite::Error::FromSqlConversionFailure(
+                            6,
+                            rusqlite::types::Type::Text,
+                            Box::new(std::io::Error::other(
+                                "invalid observer trust assessment outcome",
+                            )),
+                        ))
+                    }
                 };
                 Ok((
                     row.get::<_, i64>(0)?,
@@ -1336,8 +1344,16 @@ impl SqliteRepositoryOperationJournal {
         )?;
         let mut assessments = Vec::new();
         for row in rows {
-            let (sequence, retry_operation_id, reconciliation_id, policy_id, observer_id,
-                observer_version, outcome, assessed_at) = row?;
+            let (
+                sequence,
+                retry_operation_id,
+                reconciliation_id,
+                policy_id,
+                observer_id,
+                observer_version,
+                outcome,
+                assessed_at,
+            ) = row?;
             assessments.push(RepositoryObserverTrustAssessmentRecord {
                 sequence,
                 retry_operation_id,
@@ -1371,7 +1387,9 @@ impl SqliteRepositoryOperationJournal {
         let outcome = match outcome {
             RepositoryObserverTrustAssessmentOutcome::Trusted => "trusted",
             RepositoryObserverTrustAssessmentOutcome::MissingProvenance => "missing_provenance",
-            RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity => "invalid_provenance_integrity",
+            RepositoryObserverTrustAssessmentOutcome::InvalidProvenanceIntegrity => {
+                "invalid_provenance_integrity"
+            }
             RepositoryObserverTrustAssessmentOutcome::UntrustedObserver => "untrusted_observer",
         };
         let connection = self.connect()?;
@@ -1480,12 +1498,15 @@ impl SqliteRepositoryOperationJournal {
         }
         drop(preflight);
 
-        let retry_exists: Option<i64> = self.connect()?.query_row(
-            "SELECT 1 FROM repository_operations
-             WHERE repository_root=?1 AND operation_id=?2",
-            params![root, guard.operation_id()],
-            |row| row.get(0),
-        ).optional()?;
+        let retry_exists: Option<i64> = self
+            .connect()?
+            .query_row(
+                "SELECT 1 FROM repository_operations
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root, guard.operation_id()],
+                |row| row.get(0),
+            )
+            .optional()?;
         if retry_exists.is_some() {
             return Err(RepositoryOperationJournalError::OperationAlreadyExists);
         }
@@ -2965,10 +2986,15 @@ mod tests {
                 })
         }));
 
-        let assessments = journal.observer_trust_assessments(&root, "original").unwrap();
+        let assessments = journal
+            .observer_trust_assessments(&root, "original")
+            .unwrap();
         assert_eq!(assessments.len(), 3);
         assert_eq!(
-            assessments.iter().map(|record| record.outcome).collect::<Vec<_>>(),
+            assessments
+                .iter()
+                .map(|record| record.outcome)
+                .collect::<Vec<_>>(),
             vec![
                 RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,
                 RepositoryObserverTrustAssessmentOutcome::UntrustedObserver,

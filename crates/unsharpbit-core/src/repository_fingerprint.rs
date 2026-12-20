@@ -8,7 +8,9 @@
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-use crate::repository::{RepositoryAdapter, RepositoryEntryKind, RepositoryError, RepositoryLimits};
+use crate::repository::{
+    RepositoryAdapter, RepositoryEntryKind, RepositoryError, RepositoryLimits,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RepositoryFingerprintLimits {
@@ -198,5 +200,4 @@ mod tests {
         assert_eq!(fingerprint.total_bytes, 1_100_000);
         fs::remove_dir_all(root).unwrap();
     }
-
 }

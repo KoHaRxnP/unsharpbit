@@ -297,7 +297,7 @@ fn write_lock_metadata(
         timestamp_ms
     );
     file.set_len(0)?;
-    let mut writable = file;
+    let mut writable = file.try_clone()?;
     writable.seek(SeekFrom::Start(0))?;
     writable.write_all(metadata.as_bytes())?;
     writable.sync_data()
@@ -485,6 +485,8 @@ mod tests {
                 RepositoryOperationKind::Verification,
             )
             .unwrap();
+        let metadata = fs::read_to_string(recovered.lock_file_path()).unwrap();
+        assert!(metadata.contains("parent-after-kill"));
         drop(recovered);
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(lock_directory).unwrap();

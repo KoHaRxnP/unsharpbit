@@ -1239,3 +1239,39 @@ scope must prevent concurrent repository writes during fingerprinting and
 checking, or fingerprint again after the check and require the same digest.
 The API does not claim protection against hostile concurrent filesystem
 mutation or establish who supplied the content.
+
+
+## Durable repository operation journal
+
+`SqliteRepositoryOperationJournal` stores repository operation lifecycle records
+and an append-only event history in SQLite. Callers first acquire a
+`RepositoryOperationGuard`, then call `start` before performing repository
+work. The journal stores the canonical repository root, operation ID and kind,
+process ID, caller-supplied start time, optional resource identity, and a
+Running state. A successful start transaction also appends a `started` event.
+Operation IDs are unique per repository and are never reused.
+
+Completion is explicit: callers invoke `succeed` or `fail` while still holding
+the same guard. Dropping the guard does not write success or failure. If a
+later lock owner calls `start`, the journal transaction changes any earlier
+Running operations for that repository to `OutcomeUnknown` and appends an
+`outcome_unknown` event before inserting the new operation. This uses the
+OS lock as the serialization boundary; stale PID metadata is not consulted.
+The caller must reconcile uncertain filesystem or external effects rather than
+blindly replaying them.
+
+The journal uses SQLite WAL mode, `synchronous=FULL`, foreign keys, and
+transactional status/event updates. It preserves terminal records and event
+history. Timestamps are supplied by the caller and must fit SQLite's signed
+64-bit integer range; they are not authenticated clocks. Resource IDs are
+caller-provided labels and are not independently verified by the journal.
+Repository roots are stored as lossy display strings, so applications using
+non-UTF-8 filesystem paths should avoid assuming those strings are a
+collision-proof path identity.
+
+This is a local durable journal, not a distributed transaction with the
+filesystem, Git, a build process, or an external service. A crash after work
+takes effect but before `succeed` commits is deliberately reported as
+`OutcomeUnknown`. SQLite durability does not provide exactly-once execution.
+The journal does not create background recovery workers; applications must
+inspect records/events and perform domain-specific reconciliation.

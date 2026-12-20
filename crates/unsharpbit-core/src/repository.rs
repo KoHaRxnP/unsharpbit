@@ -969,7 +969,11 @@ mod tests {
                 .unwrap();
 
         let guard = coordinator
-            .acquire(&temp.0, "uncertain-mutation", RepositoryOperationKind::Mutation)
+            .acquire(
+                &temp.0,
+                "uncertain-mutation",
+                RepositoryOperationKind::Mutation,
+            )
             .unwrap();
         journal.start(&guard, 100, None).unwrap();
         journal
@@ -1019,7 +1023,11 @@ mod tests {
         );
         assert_eq!(desired.observed_length, Some(5));
         assert_eq!(
-            journal.get(&temp.0, "uncertain-mutation").unwrap().unwrap().status,
+            journal
+                .get(&temp.0, "uncertain-mutation")
+                .unwrap()
+                .unwrap()
+                .status,
             RepositoryOperationStatus::OutcomeUnknown
         );
     }

@@ -1928,7 +1928,12 @@ impl SqliteRepositoryOperationJournal {
                 "INSERT INTO repository_operation_observer_trust_assessment_policy_revisions
                  (assessment_id, repository_root, policy_id, revision)
                  VALUES (?1, ?2, ?3, ?4)",
-                params![assessment_id, root_key(guard.repository_root()), policy_id, revision],
+                params![
+                    assessment_id,
+                    root_key(guard.repository_root()),
+                    policy_id,
+                    revision
+                ],
             )?;
         }
         transaction.commit()?;

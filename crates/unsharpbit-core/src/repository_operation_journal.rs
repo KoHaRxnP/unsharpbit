@@ -1495,7 +1495,7 @@ pub fn start_authorized_retry_with_policy(
         )
     }
 
-pub fn execute_authorized_retry_with_policy<T, E, F>(
+    pub fn execute_authorized_retry_with_policy<T, E, F>(
         &self, coordinator: &RepositoryOperationCoordinator, repository_root: impl AsRef<Path>,
         retry_operation_id: impl Into<String>, original_operation_id: &str,
         reconciliation_id: &str, trust_policy: &RepositoryObserverTrustPolicy, operation: F,

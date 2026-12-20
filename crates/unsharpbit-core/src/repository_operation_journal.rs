@@ -2428,4 +2428,27 @@ mod tests {
         fs::remove_dir_all(database_dir).unwrap();
         fs::remove_dir_all(lock_dir).unwrap();
     }
+    #[test]
+    fn observer_trust_policy_requires_exact_observer_and_version() {
+        let policy = RepositoryObserverTrustPolicy::new(
+            "test-policy-v1",
+            [("trusted-observer", ["1.2.0", "1.2.1"])],
+        ).unwrap();
+        assert!(policy.allows("trusted-observer", "1.2.0"));
+        assert!(!policy.allows("trusted-observer", "1.2.2"));
+        assert!(!policy.allows("unlisted-observer", "1.2.0"));
+    }
+
+    #[test]
+    fn observer_trust_policy_rejects_empty_policy_identity_and_versions() {
+        assert!(matches!(
+            RepositoryObserverTrustPolicy::new("", [("observer", ["1"])]),
+            Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy)
+        ));
+        assert!(matches!(
+            RepositoryObserverTrustPolicy::new("policy", [("observer", std::iter::empty::<&str>())]),
+            Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy)
+        ));
+    }
+
 }

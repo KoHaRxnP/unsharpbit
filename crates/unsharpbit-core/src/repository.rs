@@ -747,15 +747,17 @@ mod tests {
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let coordinator = RepositoryOperationCoordinator::new();
         let journal_dir = TempDir::new();
-        let journal = SqliteRepositoryOperationJournal::open(
-            journal_dir.0.join("operations.sqlite"),
-        )
-        .unwrap();
+        let journal =
+            SqliteRepositoryOperationJournal::open(journal_dir.0.join("operations.sqlite"))
+                .unwrap();
 
         let snapshot = adapter
             .inspect_journaled(&coordinator, &journal, "inspection-1")
             .unwrap();
-        assert!(snapshot.entries.iter().any(|entry| entry.path == "source.txt"));
+        assert!(snapshot
+            .entries
+            .iter()
+            .any(|entry| entry.path == "source.txt"));
         let record = journal.get(&temp.0, "inspection-1").unwrap().unwrap();
         assert_eq!(record.kind, RepositoryOperationKind::Inspection);
         assert_eq!(

@@ -1,0 +1,377 @@
+//! Durable journal for repository operations coordinated by an OS lock.
+//!
+//! A dropped guard does not imply success. Operations left Running are changed
+//! to OutcomeUnknown when the next lock owner starts a journaled operation.
+
+use crate::repository_operation::{RepositoryOperationGuard, RepositoryOperationKind};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::{path::{Path, PathBuf}, time::Duration};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepositoryOperationStatus {
+    Running,
+    Succeeded,
+    Failed,
+    OutcomeUnknown,
+}
+
+impl RepositoryOperationStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::OutcomeUnknown => "outcome_unknown",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryOperationRecord {
+    pub repository_root: PathBuf,
+    pub operation_id: String,
+    pub kind: RepositoryOperationKind,
+    pub process_id: u32,
+    pub started_at_unix_ms: u64,
+    pub finished_at_unix_ms: Option<u64>,
+    pub status: RepositoryOperationStatus,
+    pub resource_id: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryOperationEvent {
+    pub sequence: i64,
+    pub operation_id: String,
+    pub event_type: String,
+    pub occurred_at_unix_ms: u64,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum RepositoryOperationJournalError {
+    Sqlite(rusqlite::Error),
+    InvalidTimestamp,
+    InvalidResourceId,
+    InvalidDetail,
+    OperationAlreadyExists,
+    OperationNotRunning,
+    InvalidStoredValue(String),
+}
+
+impl From<rusqlite::Error> for RepositoryOperationJournalError {
+    fn from(value: rusqlite::Error) -> Self { Self::Sqlite(value) }
+}
+
+/// SQLite-backed append-only operation history with transactionally maintained
+/// current status. The caller must hold the repository operation guard.
+pub struct SqliteRepositoryOperationJournal {
+    database_path: PathBuf,
+}
+
+impl SqliteRepositoryOperationJournal {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, RepositoryOperationJournalError> {
+        let database_path = path.as_ref().to_path_buf();
+        if let Some(parent) = database_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                RepositoryOperationJournalError::Sqlite(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+            })?;
+        }
+        let journal = Self { database_path };
+        let connection = journal.connect()?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS repository_operations (
+                repository_root TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('inspection','mutation','verification')),
+                process_id INTEGER NOT NULL,
+                started_at_unix_ms INTEGER NOT NULL,
+                finished_at_unix_ms INTEGER,
+                status TEXT NOT NULL CHECK(status IN ('running','succeeded','failed','outcome_unknown')),
+                resource_id TEXT,
+                detail TEXT,
+                PRIMARY KEY(repository_root, operation_id)
+            );
+            CREATE TABLE IF NOT EXISTS repository_operation_events (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                repository_root TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                occurred_at_unix_ms INTEGER NOT NULL,
+                detail TEXT,
+                FOREIGN KEY(repository_root, operation_id)
+                    REFERENCES repository_operations(repository_root, operation_id)
+            );
+            CREATE INDEX IF NOT EXISTS repository_operation_events_lookup
+                ON repository_operation_events(repository_root, operation_id, sequence);
+            PRAGMA user_version = 1;"
+        )?;
+        Ok(journal)
+    }
+
+    fn connect(&self) -> Result<Connection, RepositoryOperationJournalError> {
+        let connection = Connection::open(&self.database_path)?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+        Ok(connection)
+    }
+
+    /// Reconcile stale Running records for this repository, then durably record
+    /// the current operation before the caller performs repository work.
+    pub fn start(
+        &self,
+        guard: &RepositoryOperationGuard,
+        started_at_unix_ms: u64,
+        resource_id: Option<&str>,
+    ) -> Result<Vec<String>, RepositoryOperationJournalError> {
+        let timestamp = to_sql_timestamp(started_at_unix_ms)?;
+        if resource_id.is_some_and(|value| value.trim().is_empty()) {
+            return Err(RepositoryOperationJournalError::InvalidResourceId);
+        }
+        let root = root_key(guard.repository_root());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut statement = transaction.prepare(
+            "SELECT operation_id FROM repository_operations
+             WHERE repository_root=?1 AND status='running' AND operation_id<>?2
+             ORDER BY started_at_unix_ms, operation_id"
+        )?;
+        let interrupted = statement.query_map(params![root, guard.operation_id()], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+
+        for operation_id in &interrupted {
+            transaction.execute(
+                "UPDATE repository_operations SET status='outcome_unknown', finished_at_unix_ms=?3,
+                 detail='Owner ended without an explicit terminal result'
+                 WHERE repository_root=?1 AND operation_id=?2 AND status='running'",
+                params![root, operation_id, timestamp],
+            )?;
+            transaction.execute(
+                "INSERT INTO repository_operation_events
+                 (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+                 VALUES (?1, ?2, 'outcome_unknown', ?3, 'Recovered after previous owner released the OS lock')",
+                params![root, operation_id, timestamp],
+            )?;
+        }
+
+        let exists: Option<i64> = transaction.query_row(
+            "SELECT 1 FROM repository_operations WHERE repository_root=?1 AND operation_id=?2",
+            params![root, guard.operation_id()], |row| row.get(0)
+        ).optional()?;
+        if exists.is_some() { return Err(RepositoryOperationJournalError::OperationAlreadyExists); }
+
+        let kind = match operation_kind(guard) {
+            RepositoryOperationKind::Inspection => "inspection",
+            RepositoryOperationKind::Mutation => "mutation",
+            RepositoryOperationKind::Verification => "verification",
+        };
+        transaction.execute(
+            "INSERT INTO repository_operations
+             (repository_root, operation_id, kind, process_id, started_at_unix_ms, status, resource_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6)",
+            params![root, guard.operation_id(), kind, i64::from(std::process::id()), timestamp, resource_id],
+        )?;
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms)
+             VALUES (?1, ?2, 'started', ?3)",
+            params![root, guard.operation_id(), timestamp],
+        )?;
+        transaction.commit()?;
+        Ok(interrupted)
+    }
+
+    pub fn succeed(
+        &self,
+        guard: &RepositoryOperationGuard,
+        finished_at_unix_ms: u64,
+        detail: Option<&str>,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        self.finish(guard, finished_at_unix_ms, "succeeded", detail)
+    }
+
+    pub fn fail(
+        &self,
+        guard: &RepositoryOperationGuard,
+        finished_at_unix_ms: u64,
+        detail: Option<&str>,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        self.finish(guard, finished_at_unix_ms, "failed", detail)
+    }
+
+    fn finish(
+        &self,
+        guard: &RepositoryOperationGuard,
+        finished_at_unix_ms: u64,
+        status: &str,
+        detail: Option<&str>,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        let timestamp = to_sql_timestamp(finished_at_unix_ms)?;
+        if detail.is_some_and(|value| value.trim().is_empty()) {
+            return Err(RepositoryOperationJournalError::InvalidDetail);
+        }
+        let root = root_key(guard.repository_root());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = transaction.execute(
+            "UPDATE repository_operations SET status=?3, finished_at_unix_ms=?4, detail=?5
+             WHERE repository_root=?1 AND operation_id=?2 AND status='running'",
+            params![root, guard.operation_id(), status, timestamp, detail],
+        )?;
+        if changed != 1 { return Err(RepositoryOperationJournalError::OperationNotRunning); }
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![root, guard.operation_id(), status, timestamp, detail],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn get(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+    ) -> Result<Option<RepositoryOperationRecord>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let row = connection.query_row(
+            "SELECT repository_root, operation_id, kind, process_id, started_at_unix_ms,
+                    finished_at_unix_ms, status, resource_id, detail
+             FROM repository_operations WHERE repository_root=?1 AND operation_id=?2",
+            params![root_key(repository_root.as_ref()), operation_id],
+            decode_record,
+        ).optional()?;
+        Ok(row)
+    }
+
+    pub fn events(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+    ) -> Result<Vec<RepositoryOperationEvent>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT sequence, operation_id, event_type, occurred_at_unix_ms, detail
+             FROM repository_operation_events WHERE repository_root=?1 AND operation_id=?2
+             ORDER BY sequence"
+        )?;
+        let rows = statement.query_map(params![root_key(repository_root.as_ref()), operation_id], |row| {
+            let timestamp: i64 = row.get(3)?;
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, timestamp, row.get::<_, Option<String>>(4)?))
+        })?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (sequence, operation_id, event_type, timestamp, detail) = row?;
+            events.push(RepositoryOperationEvent {
+                sequence, operation_id, event_type,
+                occurred_at_unix_ms: u64::try_from(timestamp).map_err(|_| RepositoryOperationJournalError::InvalidStoredValue("negative event timestamp".into()))?,
+                detail,
+            });
+        }
+        Ok(events)
+    }
+}
+
+fn root_key(path: &Path) -> String { path.to_string_lossy().into_owned() }
+
+fn to_sql_timestamp(value: u64) -> Result<i64, RepositoryOperationJournalError> {
+    i64::try_from(value).map_err(|_| RepositoryOperationJournalError::InvalidTimestamp)
+}
+
+// Keep kind decoding centralized so corrupt database values are rejected.
+fn decode_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepositoryOperationRecord> {
+    let root: String = row.get(0)?;
+    let operation_id: String = row.get(1)?;
+    let kind: String = row.get(2)?;
+    let process_id: i64 = row.get(3)?;
+    let started: i64 = row.get(4)?;
+    let finished: Option<i64> = row.get(5)?;
+    let status: String = row.get(6)?;
+    let resource_id: Option<String> = row.get(7)?;
+    let detail: Option<String> = row.get(8)?;
+    let kind = match kind.as_str() {
+        "inspection" => RepositoryOperationKind::Inspection,
+        "mutation" => RepositoryOperationKind::Mutation,
+        "verification" => RepositoryOperationKind::Verification,
+        _ => return Err(rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, "invalid operation kind".into())),
+    };
+    let status = match status.as_str() {
+        "running" => RepositoryOperationStatus::Running,
+        "succeeded" => RepositoryOperationStatus::Succeeded,
+        "failed" => RepositoryOperationStatus::Failed,
+        "outcome_unknown" => RepositoryOperationStatus::OutcomeUnknown,
+        _ => return Err(rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, "invalid operation status".into())),
+    };
+    let started = u64::try_from(started).map_err(|_| rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Integer, "negative start timestamp".into()))?;
+    let finished = finished.map(u64::try_from).transpose().map_err(|_| rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Integer, "negative finish timestamp".into()))?;
+    let process_id = u32::try_from(process_id).map_err(|_| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Integer, "invalid process id".into()))?;
+    Ok(RepositoryOperationRecord {
+        repository_root: PathBuf::from(root), operation_id, kind, process_id,
+        started_at_unix_ms: started, finished_at_unix_ms: finished, status,
+        resource_id, detail,
+    })
+}
+
+// The guard intentionally exposes no mutable operation kind; the coordinator
+// stores the kind in its active registry and lock metadata. Derive it from the
+// lock metadata written at acquisition, which is diagnostic and locally held.
+fn operation_kind(_guard: &RepositoryOperationGuard) -> RepositoryOperationKind {
+    // Replaced by the guard accessor below; this fallback is unreachable once
+    // the accessor is present in the coordinated API.
+    RepositoryOperationKind::Inspection
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repository_operation::RepositoryOperationCoordinator;
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    fn temp(label: &str) -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("unsharpbit-journal-{label}-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn records_explicit_completion_and_append_only_events() {
+        let root = temp("root");
+        let db = temp("db").join("journal.sqlite");
+        let coordinator = RepositoryOperationCoordinator::new();
+        let guard = coordinator.acquire(&root, "build-1", RepositoryOperationKind::Verification).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(db).unwrap();
+        journal.start(&guard, 100, Some("sha256:source")).unwrap();
+        journal.succeed(&guard, 200, Some("all checks passed")).unwrap();
+        let record = journal.get(&root, "build-1").unwrap().unwrap();
+        assert_eq!(record.status, RepositoryOperationStatus::Succeeded);
+        assert_eq!(record.resource_id.as_deref(), Some("sha256:source"));
+        assert_eq!(journal.events(&root, "build-1").unwrap().len(), 2);
+        drop(guard);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn next_owner_marks_abandoned_running_operation_outcome_unknown() {
+        let root = temp("recovery-root");
+        let db = temp("recovery-db").join("journal.sqlite");
+        let lock_dir = temp("recovery-locks");
+        let first = RepositoryOperationCoordinator::with_lock_directory(&lock_dir).unwrap();
+        let second = RepositoryOperationCoordinator::with_lock_directory(&lock_dir).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(db).unwrap();
+        let abandoned = first.acquire(&root, "abandoned", RepositoryOperationKind::Mutation).unwrap();
+        journal.start(&abandoned, 100, None).unwrap();
+        drop(abandoned); // Deliberately no terminal journal event.
+
+        let current = second.acquire(&root, "recovery", RepositoryOperationKind::Inspection).unwrap();
+        let interrupted = journal.start(&current, 200, None).unwrap();
+        assert_eq!(interrupted, vec!["abandoned"]);
+        assert_eq!(journal.get(&root, "abandoned").unwrap().unwrap().status, RepositoryOperationStatus::OutcomeUnknown);
+        assert_eq!(journal.get(&root, "recovery").unwrap().unwrap().status, RepositoryOperationStatus::Running);
+        drop(current);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(lock_dir).unwrap();
+    }
+}

@@ -3476,7 +3476,7 @@ mod tests {
         let root = temp("trusted-retry-root");
         let database = temp("trusted-retry-db").join("journal.sqlite");
         let coordinator = RepositoryOperationCoordinator::new();
-        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(database.clone()).unwrap();
 
         let original = coordinator
             .acquire(&root, "original", RepositoryOperationKind::Mutation)

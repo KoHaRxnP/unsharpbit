@@ -199,6 +199,8 @@ pub struct RepositoryObserverTrustAssessmentRecord {
     /// Exact registered immutable policy revision used for this assessment.
     /// `None` denotes a legacy caller-supplied policy without registry binding.
     pub policy_revision: Option<i64>,
+    /// Whether the persisted revision marker and its FK-backed link agree.
+    pub policy_revision_link_integrity_valid: bool,
     pub policy_snapshot: Option<BTreeMap<String, BTreeSet<String>>>,
     pub policy_snapshot_sha256: Option<String>,
     pub policy_snapshot_integrity_valid: bool,
@@ -212,6 +214,9 @@ impl RepositoryObserverTrustAssessmentRecord {
     /// Reconstruct the decision reason from the stored outcome, observer
     /// identity/version, and immutable policy snapshot.
     pub fn reason(&self) -> RepositoryObserverTrustAssessmentReason {
+        if !self.policy_revision_link_integrity_valid {
+            return RepositoryObserverTrustAssessmentReason::InconsistentStoredAssessment;
+        }
         match self.outcome {
             RepositoryObserverTrustAssessmentOutcome::MissingProvenance => {
                 RepositoryObserverTrustAssessmentReason::MissingProvenance
@@ -499,6 +504,7 @@ impl SqliteRepositoryOperationJournal {
                 original_operation_id TEXT NOT NULL,
                 reconciliation_id TEXT NOT NULL,
                 policy_id TEXT NOT NULL CHECK(length(trim(policy_id)) > 0),
+                registered_policy_revision INTEGER CHECK(registered_policy_revision IS NULL OR registered_policy_revision > 0),
                 observer_id TEXT,
                 observer_version TEXT,
                 outcome TEXT NOT NULL CHECK(outcome IN (
@@ -552,6 +558,20 @@ impl SqliteRepositoryOperationJournal {
             );
             PRAGMA user_version = 10;"
         )?;
+        let has_registered_revision: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('repository_operation_observer_trust_assessments') WHERE name='registered_policy_revision')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_registered_revision {
+            connection.execute(
+                "ALTER TABLE repository_operation_observer_trust_assessments
+                 ADD COLUMN registered_policy_revision INTEGER
+                 CHECK(registered_policy_revision IS NULL OR registered_policy_revision > 0)",
+                [],
+            )?;
+        }
+        connection.pragma_update(None, "user_version", 11)?;
         Ok(journal)
     }
 
@@ -1774,7 +1794,8 @@ impl SqliteRepositoryOperationJournal {
         let mut statement = connection.prepare(
             "SELECT a.assessment_id, a.retry_operation_id, a.reconciliation_id, a.policy_id,
                     a.observer_id, a.observer_version, a.outcome, a.assessed_at_unix_ms,
-                    s.policy_snapshot_json, s.policy_snapshot_sha256, pr.revision
+                    s.policy_snapshot_json, s.policy_snapshot_sha256,
+                    a.registered_policy_revision, pr.revision
              FROM repository_operation_observer_trust_assessments AS a
              LEFT JOIN repository_operation_observer_trust_policy_snapshots AS s
                ON s.assessment_id=a.assessment_id
@@ -1820,6 +1841,7 @@ impl SqliteRepositoryOperationJournal {
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, Option<i64>>(10)?,
+                    row.get::<_, Option<i64>>(11)?,
                 ))
             },
         )?;
@@ -1836,8 +1858,12 @@ impl SqliteRepositoryOperationJournal {
                 assessed_at,
                 policy_snapshot_json,
                 policy_snapshot_sha256,
-                policy_revision,
+                registered_policy_revision,
+                linked_policy_revision,
             ) = row?;
+            let policy_revision_link_integrity_valid =
+                registered_policy_revision == linked_policy_revision;
+            let policy_revision = registered_policy_revision;
             let policy_snapshot = policy_snapshot_json.as_deref().and_then(|json| {
                 serde_json::from_str::<BTreeMap<String, BTreeSet<String>>>(json).ok()
             });
@@ -1855,6 +1881,7 @@ impl SqliteRepositoryOperationJournal {
                 reconciliation_id,
                 policy_id,
                 policy_revision,
+                policy_revision_link_integrity_valid,
                 policy_snapshot,
                 policy_snapshot_integrity_valid,
                 policy_snapshot_sha256,
@@ -1901,15 +1928,16 @@ impl SqliteRepositoryOperationJournal {
         transaction.execute(
             "INSERT INTO repository_operation_observer_trust_assessments
              (repository_root, retry_operation_id, original_operation_id,
-              reconciliation_id, policy_id, observer_id, observer_version, outcome,
-              assessed_at_unix_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+              reconciliation_id, policy_id, registered_policy_revision,
+              observer_id, observer_version, outcome, assessed_at_unix_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 root_key(guard.repository_root()),
                 guard.operation_id(),
                 original_operation_id,
                 reconciliation_id,
                 policy_id,
+                policy_revision,
                 observer_id,
                 observer_version,
                 outcome,

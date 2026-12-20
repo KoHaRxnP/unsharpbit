@@ -3599,4 +3599,87 @@ mod tests {
         drop(retry);
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn observer_trust_policy_revisions_are_append_only_and_revocation_is_terminal() {
+        let root = temp("policy-lifecycle-root");
+        let database = temp("policy-lifecycle-db").join("journal.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+
+        let initial =
+            RepositoryObserverTrustPolicy::new("filesystem-observer", [("observer-a", ["1.0"])])
+                .unwrap();
+        let first = journal
+            .register_observer_trust_policy(&root, &initial, 100)
+            .unwrap();
+        assert_eq!(first.revision, 1);
+        assert_eq!(first.status, RepositoryObserverTrustPolicyRevisionStatus::Active);
+        assert!(first.snapshot_integrity_valid);
+        assert!(matches!(
+            journal.register_observer_trust_policy(&root, &initial, 101),
+            Err(RepositoryOperationJournalError::ObserverTrustPolicyAlreadyRegistered)
+        ));
+
+        let revised =
+            RepositoryObserverTrustPolicy::new("filesystem-observer", [("observer-a", ["2.0"])])
+                .unwrap();
+        let second = journal
+            .revise_observer_trust_policy(&root, &revised, 1, 200)
+            .unwrap();
+        assert_eq!(second.revision, 2);
+        assert_eq!(second.supersedes_revision, Some(1));
+        assert_ne!(first.snapshot_sha256, second.snapshot_sha256);
+        assert!(matches!(
+            journal.revise_observer_trust_policy(&root, &initial, 1, 201),
+            Err(RepositoryOperationJournalError::ObserverTrustPolicyRevisionConflict)
+        ));
+
+        let revoked = journal
+            .revoke_observer_trust_policy(&root, "filesystem-observer", 2, 300)
+            .unwrap();
+        assert_eq!(revoked.revision, 3);
+        assert_eq!(revoked.status, RepositoryObserverTrustPolicyRevisionStatus::Revoked);
+        assert_eq!(revoked.snapshot_sha256, second.snapshot_sha256);
+        assert!(matches!(
+            journal.revise_observer_trust_policy(&root, &initial, 3, 301),
+            Err(RepositoryOperationJournalError::ObserverTrustPolicyRevoked)
+        ));
+
+        let history = journal
+            .observer_trust_policy_history(&root, "filesystem-observer")
+            .unwrap();
+        assert_eq!(
+            history.iter().map(|record| record.revision).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert!(history.iter().all(|record| record.snapshot_integrity_valid));
+        assert_eq!(
+            history
+                .iter()
+                .map(|record| record.status)
+                .collect::<Vec<_>>(),
+            vec![
+                RepositoryObserverTrustPolicyRevisionStatus::Active,
+                RepositoryObserverTrustPolicyRevisionStatus::Active,
+                RepositoryObserverTrustPolicyRevisionStatus::Revoked,
+            ]
+        );
+
+        let coordinator = RepositoryOperationCoordinator::new();
+        let retry = coordinator
+            .acquire(&root, "retry", RepositoryOperationKind::Mutation)
+            .unwrap();
+        assert!(matches!(
+            journal.start_authorized_retry_with_registered_policy(
+                &retry,
+                "original",
+                "reconciliation",
+                400,
+                "filesystem-observer",
+            ),
+            Err(RepositoryOperationJournalError::ObserverTrustPolicyRevoked)
+        ));
+        drop(retry);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

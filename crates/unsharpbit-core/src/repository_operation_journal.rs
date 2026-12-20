@@ -941,29 +941,31 @@ impl SqliteRepositoryOperationJournal {
         else {
             return Ok(None);
         };
-        let observation = parse_reconciliation_observation(&observation)
-            .ok_or_else(|| RepositoryOperationJournalError::InvalidStoredValue(
-                "invalid reconciliation observation".into()
-            ))?;
-        let decision = parse_reconciliation_decision(&decision)
-            .ok_or_else(|| RepositoryOperationJournalError::InvalidStoredValue(
-                "invalid reconciliation decision".into()
-            ))?;
+        let observation = parse_reconciliation_observation(&observation).ok_or_else(|| {
+            RepositoryOperationJournalError::InvalidStoredValue(
+                "invalid reconciliation observation".into(),
+            )
+        })?;
+        let decision = parse_reconciliation_decision(&decision).ok_or_else(|| {
+            RepositoryOperationJournalError::InvalidStoredValue(
+                "invalid reconciliation decision".into(),
+            )
+        })?;
         let decode_length = |value: Option<i64>, label: &str| {
             value.map(u64::try_from).transpose().map_err(|_| {
-                RepositoryOperationJournalError::InvalidStoredValue(
-                    format!("negative {label} length")
-                )
+                RepositoryOperationJournalError::InvalidStoredValue(format!(
+                    "negative {label} length"
+                ))
             })
         };
         let occurred_at_unix_ms = u64::try_from(occurred_at).map_err(|_| {
             RepositoryOperationJournalError::InvalidStoredValue(
-                "negative reconciliation timestamp".into()
+                "negative reconciliation timestamp".into(),
             )
         })?;
         let recorded_at_unix_ms = u64::try_from(intent_at).map_err(|_| {
             RepositoryOperationJournalError::InvalidStoredValue(
-                "negative mutation intent timestamp".into()
+                "negative mutation intent timestamp".into(),
             )
         })?;
         let intent = RepositoryMutationIntent {
@@ -1010,9 +1012,7 @@ impl SqliteRepositoryOperationJournal {
                         intent.desired_length,
                     )
             }
-            RepositoryReconciliationObservation::Unavailable => {
-                observed_state.present.is_none()
-            }
+            RepositoryReconciliationObservation::Unavailable => observed_state.present.is_none(),
             RepositoryReconciliationObservation::Ambiguous => true,
         };
         Ok(Some(RepositoryReconciliationAuditRecord {
@@ -1829,11 +1829,7 @@ mod tests {
             Some(state.clone())
         );
         let audit = journal
-            .reconciliation_audit_record(
-                &root,
-                "uncertain-mutation",
-                "reconcile-state-1",
-            )
+            .reconciliation_audit_record(&root, "uncertain-mutation", "reconcile-state-1")
             .unwrap()
             .unwrap();
         assert_eq!(audit.repository_root, root.to_string_lossy());

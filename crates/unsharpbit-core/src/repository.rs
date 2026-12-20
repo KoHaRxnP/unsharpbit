@@ -1249,10 +1249,7 @@ mod tests {
             RepositoryOperationStatus::OutcomeUnknown
         );
         let policy_history = journal
-            .observer_trust_policy_history(
-                &temp.0,
-                "unsharpbit-default-filesystem-observer-v1",
-            )
+            .observer_trust_policy_history(&temp.0, "unsharpbit-default-filesystem-observer-v1")
             .unwrap();
         assert_eq!(policy_history.len(), 1);
         assert_eq!(

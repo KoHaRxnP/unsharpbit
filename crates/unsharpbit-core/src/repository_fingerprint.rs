@@ -179,4 +179,24 @@ mod tests {
         ));
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn fingerprint_accepts_a_file_larger_than_the_adapter_default_limit() {
+        let root = temporary_directory("large-file");
+        let bytes = vec![b'x'; 1_100_000];
+        fs::write(root.join("large.bin"), &bytes).unwrap();
+
+        let fingerprint = fingerprint_repository(
+            &root,
+            RepositoryFingerprintLimits {
+                max_total_bytes: 1_200_000,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(fingerprint.file_count, 1);
+        assert_eq!(fingerprint.total_bytes, 1_100_000);
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }

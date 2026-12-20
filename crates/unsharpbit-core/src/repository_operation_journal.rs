@@ -61,7 +61,7 @@ pub struct SqliteRepositoryOperationJournal {
 impl SqliteRepositoryOperationJournal {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, RepositoryOperationJournalError> {
         let database_path = path.as_ref().to_path_buf();
-        if let Some(parent) = database_path.parent() {
+        if let Some(parent) = database_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|error| {
                 RepositoryOperationJournalError::Sqlite(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
             })?;
@@ -93,6 +93,8 @@ impl SqliteRepositoryOperationJournal {
             );
             CREATE INDEX IF NOT EXISTS repository_operation_events_lookup
                 ON repository_operation_events(repository_root, operation_id, sequence);
+            CREATE INDEX IF NOT EXISTS repository_operations_recovery
+                ON repository_operations(repository_root, status, started_at_unix_ms);
             PRAGMA user_version = 1;"
         )?;
         Ok(journal)
@@ -327,6 +329,7 @@ mod tests {
         journal.succeed(&guard, 200, Some("all checks passed")).unwrap();
         let record = journal.get(&root, "build-1").unwrap().unwrap();
         assert_eq!(record.status, RepositoryOperationStatus::Succeeded);
+        assert_eq!(record.kind, RepositoryOperationKind::Verification);
         assert_eq!(record.resource_id.as_deref(), Some("sha256:source"));
         assert_eq!(journal.events(&root, "build-1").unwrap().len(), 2);
         drop(guard);

@@ -10,6 +10,9 @@ use crate::{
     repository_operation::{
         RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationKind,
     },
+    repository_operation_journal::{
+        JournaledRepositoryOperationError, SqliteRepositoryOperationJournal,
+    },
 };
 use std::{
     fs, io,
@@ -338,6 +341,31 @@ impl RepositoryAdapter {
             .map_err(CoordinatedRepositoryChangeError::Coordination)?;
         self.apply_file_change(change)
             .map_err(CoordinatedRepositoryChangeError::Repository)
+    }
+
+    /// Apply a file change with durable operation lifecycle tracking.
+    ///
+    /// The journal's Running record is committed before the filesystem mutation.
+    /// If the process exits before a terminal journal event, the next journaled
+    /// owner will recover the operation as OutcomeUnknown.
+    pub fn apply_file_change_journaled(
+        &self,
+        change: &RepositoryFileChange,
+        coordinator: &RepositoryOperationCoordinator,
+        journal: &SqliteRepositoryOperationJournal,
+        operation_id: impl Into<String>,
+    ) -> Result<
+        RepositoryChangeOutcome,
+        JournaledRepositoryOperationError<RepositoryError>,
+    > {
+        journal.execute(
+            coordinator,
+            &self.root,
+            operation_id,
+            RepositoryOperationKind::Mutation,
+            None,
+            |_| self.apply_file_change(change),
+        )
     }
 
     /// Apply one compare-and-swap style file change and verify it by re-reading.

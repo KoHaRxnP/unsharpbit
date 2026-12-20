@@ -2057,11 +2057,7 @@ mod tests {
             )
             .unwrap();
         let provenance = journal
-            .reconciliation_observer_provenance(
-                &root,
-                "uncertain-mutation",
-                "reconcile-state-1",
-            )
+            .reconciliation_observer_provenance(&root, "uncertain-mutation", "reconcile-state-1")
             .unwrap()
             .unwrap();
         assert_eq!(provenance.observer_id, "filesystem-observer");

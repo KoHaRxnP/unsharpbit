@@ -571,6 +571,23 @@ impl SqliteRepositoryOperationJournal {
                 [],
             )?;
         }
+        // Backfill the new marker from the v10 FK-backed relation so existing
+        // registered assessments retain their exact historical binding.
+        connection.execute(
+            "UPDATE repository_operation_observer_trust_assessments
+             SET registered_policy_revision = (
+                 SELECT revision
+                 FROM repository_operation_observer_trust_assessment_policy_revisions AS pr
+                 WHERE pr.assessment_id = repository_operation_observer_trust_assessments.assessment_id
+             )
+             WHERE registered_policy_revision IS NULL
+               AND EXISTS (
+                 SELECT 1
+                 FROM repository_operation_observer_trust_assessment_policy_revisions AS pr
+                 WHERE pr.assessment_id = repository_operation_observer_trust_assessments.assessment_id
+               )",
+            [],
+        )?;
         connection.pragma_update(None, "user_version", 11)?;
         Ok(journal)
     }

@@ -1937,7 +1937,7 @@ impl SqliteRepositoryOperationJournal {
     ) -> Result<RepositoryObserverTrustAssessmentCheckpoint, RepositoryOperationJournalError> {
         let root = root_key(repository_root.as_ref());
         let (last_sequence, digest) =
-            self.observer_trust_assessment_checkpoint_digest(&root, original_operation_id, None)?;
+            self.observer_trust_assessment_checkpoint_digest(\n                &root,\n                original_operation_id,\n                i64::MAX,\n            )?;
         Ok(RepositoryObserverTrustAssessmentCheckpoint {
             repository_root: root,
             original_operation_id: original_operation_id.to_owned(),
@@ -1972,7 +1972,7 @@ impl SqliteRepositoryOperationJournal {
         &self,
         repository_root: &str,
         original_operation_id: &str,
-        through_sequence: Option<i64>,
+        through_sequence: i64,
     ) -> Result<(Option<i64>, String), RepositoryOperationJournalError> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
@@ -1986,7 +1986,7 @@ impl SqliteRepositoryOperationJournal {
              LEFT JOIN repository_operation_observer_trust_assessment_policy_revisions AS pr
                ON pr.assessment_id=a.assessment_id
              WHERE a.repository_root=?1 AND a.original_operation_id=?2
-               AND (?3 IS NULL OR a.assessment_id <= ?3)
+               AND a.assessment_id <= ?3
              ORDER BY a.assessment_id",
         )?;
         let mut rows = statement.query(params![

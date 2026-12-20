@@ -14,6 +14,9 @@ use crate::knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeE
 use crate::repository_fingerprint::{
     fingerprint_repository, RepositoryFingerprintError, RepositoryFingerprintLimits,
 };
+use crate::repository_operation::{
+    RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationKind,
+};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepositoryCheck {
     CargoFormat,
@@ -407,6 +410,49 @@ pub fn run_repository_check_for_snapshot<R: RepositoryCheckRunner>(
         statement,
         evidence_revision,
     })
+}
+
+/// Failure while coordinating or running a snapshot-bound repository check.
+#[derive(Debug)]
+pub enum CoordinatedSnapshotRepositoryCheckError<E> {
+    Coordination(RepositoryCoordinationError),
+    Check(SnapshotRepositoryCheckError<E>),
+}
+
+/// Run a snapshot-bound check while holding exclusive process-local ownership
+/// of the repository. Cooperating mutation APIs using the same coordinator
+/// cannot overlap this fingerprint/check/fingerprint interval.
+pub fn run_repository_check_for_snapshot_coordinated<R: RepositoryCheckRunner>(
+    repository_root: &Path,
+    runner: &mut R,
+    check: RepositoryCheck,
+    ledger: &mut EvidenceLedger,
+    execution_id: impl Into<String>,
+    fingerprint_limits: RepositoryFingerprintLimits,
+    coordinator: &RepositoryOperationCoordinator,
+) -> Result<
+    SnapshotRepositoryCheckRecord,
+    CoordinatedSnapshotRepositoryCheckError<R::Error>,
+> {
+    let execution_id = execution_id.into();
+    let guard = coordinator
+        .acquire(
+            repository_root,
+            execution_id.clone(),
+            RepositoryOperationKind::Verification,
+        )
+        .map_err(CoordinatedSnapshotRepositoryCheckError::Coordination)?;
+    let result = run_repository_check_for_snapshot(
+        repository_root,
+        runner,
+        check,
+        ledger,
+        execution_id,
+        fingerprint_limits,
+    )
+    .map_err(CoordinatedSnapshotRepositoryCheckError::Check);
+    drop(guard);
+    result
 }
 
 #[cfg(test)]

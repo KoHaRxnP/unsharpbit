@@ -189,6 +189,16 @@ pub enum RepositoryObserverTrustAssessmentReason {
     InconsistentStoredAssessment,
 }
 
+/// Externally retainable checkpoint for one operation's observer trust audit.
+/// Store this outside the SQLite journal to detect later edits or truncation.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RepositoryObserverTrustAssessmentCheckpoint {
+    pub repository_root: String,
+    pub original_operation_id: String,
+    pub last_sequence: Option<i64>,
+    pub digest: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryObserverTrustAssessmentRecord {
     pub sequence: i64,
@@ -1915,6 +1925,101 @@ impl SqliteRepositoryOperationJournal {
             });
         }
         Ok(assessments)
+    }
+
+    /// Create a checkpoint over the raw persisted audit rows for one operation.
+    /// The checkpoint only becomes a tamper-evident anchor when retained outside
+    /// the journal (and optionally signed by an external key).
+    pub fn observer_trust_assessment_checkpoint(
+        &self,
+        repository_root: impl AsRef<Path>,
+        original_operation_id: &str,
+    ) -> Result<RepositoryObserverTrustAssessmentCheckpoint, RepositoryOperationJournalError> {
+        let root = root_key(repository_root.as_ref());
+        let (last_sequence, digest) =
+            self.observer_trust_assessment_checkpoint_digest(&root, original_operation_id, None)?;
+        Ok(RepositoryObserverTrustAssessmentCheckpoint {
+            repository_root: root,
+            original_operation_id: original_operation_id.to_owned(),
+            last_sequence,
+            digest,
+        })
+    }
+
+    /// Verify that the current journal still contains the exact audit prefix
+    /// represented by an externally retained checkpoint.
+    pub fn verify_observer_trust_assessment_checkpoint(
+        &self,
+        repository_root: impl AsRef<Path>,
+        original_operation_id: &str,
+        checkpoint: &RepositoryObserverTrustAssessmentCheckpoint,
+    ) -> Result<bool, RepositoryOperationJournalError> {
+        let root = root_key(repository_root.as_ref());
+        if checkpoint.repository_root != root
+            || checkpoint.original_operation_id != original_operation_id
+        {
+            return Ok(false);
+        }
+        let (last_sequence, digest) = self.observer_trust_assessment_checkpoint_digest(
+            &root,
+            original_operation_id,
+            checkpoint.last_sequence,
+        )?;
+        Ok(last_sequence == checkpoint.last_sequence && digest == checkpoint.digest)
+    }
+
+    fn observer_trust_assessment_checkpoint_digest(
+        &self,
+        repository_root: &str,
+        original_operation_id: &str,
+        through_sequence: Option<i64>,
+    ) -> Result<(Option<i64>, String), RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT a.assessment_id, a.retry_operation_id, a.reconciliation_id,
+                    a.policy_id, s.policy_snapshot_json, s.policy_snapshot_sha256,
+                    a.observer_id, a.observer_version, a.outcome, a.assessed_at_unix_ms,
+                    a.registered_policy_revision, pr.revision
+             FROM repository_operation_observer_trust_assessments AS a
+             LEFT JOIN repository_operation_observer_trust_policy_snapshots AS s
+               ON s.assessment_id=a.assessment_id
+             LEFT JOIN repository_operation_observer_trust_assessment_policy_revisions AS pr
+               ON pr.assessment_id=a.assessment_id
+             WHERE a.repository_root=?1 AND a.original_operation_id=?2
+               AND (?3 IS NULL OR a.assessment_id <= ?3)
+             ORDER BY a.assessment_id",
+        )?;
+        let mut rows = statement.query(params![
+            repository_root,
+            original_operation_id,
+            through_sequence
+        ])?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"unsharpbit-observer-trust-audit-checkpoint-v1\0");
+        let mut last_sequence = None;
+        while let Some(row) = rows.next()? {
+            let record = (
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, String>(8)?,
+                row.get::<_, i64>(9)?,
+                row.get::<_, Option<i64>>(10)?,
+                row.get::<_, Option<i64>>(11)?,
+            );
+            let encoded = serde_json::to_vec(&record).map_err(|error| {
+                RepositoryOperationJournalError::InvalidStoredValue(error.to_string())
+            })?;
+            hasher.update((encoded.len() as u64).to_be_bytes());
+            hasher.update(encoded);
+            last_sequence = Some(record.0);
+        }
+        Ok((last_sequence, format!("{:x}", hasher.finalize())))
     }
 
     fn record_observer_trust_assessment(

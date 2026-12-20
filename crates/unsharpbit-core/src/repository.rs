@@ -1433,6 +1433,10 @@ mod tests {
                 ),
                 (
                     2,
+                    crate::repository_operation_journal::RepositoryObserverTrustPolicyRevisionStatus::Superseded
+                ),
+                (
+                    3,
                     crate::repository_operation_journal::RepositoryObserverTrustPolicyRevisionStatus::Revoked
                 ),
             ]

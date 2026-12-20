@@ -5,11 +5,11 @@
 //! constrained to the canonical repository root.
 
 use crate::{
+    execution::{ExecutionObservation, SnapshotProvider},
+    knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeBase, KnowledgeError},
     repository_operation::{
         RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationKind,
     },
-    execution::{ExecutionObservation, SnapshotProvider},
-    knowledge::{EvidenceContext, EvidenceKind, EvidenceLedger, KnowledgeBase, KnowledgeError},
 };
 use std::{
     fs, io,
@@ -334,11 +334,7 @@ impl RepositoryAdapter {
         operation_id: impl Into<String>,
     ) -> Result<RepositoryChangeOutcome, CoordinatedRepositoryChangeError> {
         let _guard = coordinator
-            .acquire(
-                &self.root,
-                operation_id,
-                RepositoryOperationKind::Mutation,
-            )
+            .acquire(&self.root, operation_id, RepositoryOperationKind::Mutation)
             .map_err(CoordinatedRepositoryChangeError::Coordination)?;
         self.apply_file_change(change)
             .map_err(CoordinatedRepositoryChangeError::Repository)

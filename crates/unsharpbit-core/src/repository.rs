@@ -1268,14 +1268,15 @@ mod tests {
 
         // A second authorized retry must retain the exact policy revision
         // that was active when its observer provenance was assessed.
-        let revised_policy = crate::repository_operation_journal::RepositoryObserverTrustPolicy::new(
-            "unsharpbit-default-filesystem-observer-v1",
-            [
-                ("unsharpbit.filesystem-observer", ["1"]),
-                ("additional-approved-observer", ["1"]),
-            ],
-        )
-        .unwrap();
+        let revised_policy =
+            crate::repository_operation_journal::RepositoryObserverTrustPolicy::new(
+                "unsharpbit-default-filesystem-observer-v1",
+                [
+                    ("unsharpbit.filesystem-observer", ["1"]),
+                    ("additional-approved-observer", ["1"]),
+                ],
+            )
+            .unwrap();
         let revised = journal
             .revise_observer_trust_policy(&temp.0, &revised_policy, 1, 350)
             .unwrap();

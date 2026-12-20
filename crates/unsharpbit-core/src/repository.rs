@@ -463,9 +463,9 @@ impl RepositoryAdapter {
                 DEFAULT_POLICY_ID,
                 [("unsharpbit.filesystem-observer", ["1"])],
             )
-            .map_err(JournaledRepositoryOperationError::JournalStart)?,
+            .map_err(JournaledRepositoryOperationError::Operation)?,
             current_unix_ms_for_repository_retry(&self.root)
-                .map_err(JournaledRepositoryOperationError::JournalStart)?,
+                .map_err(JournaledRepositoryOperationError::Operation)?,
         ) {
             Ok(_) | Err(RepositoryOperationJournalError::ObserverTrustPolicyAlreadyRegistered) => {}
             Err(error) => return Err(JournaledRepositoryOperationError::JournalStart(error)),

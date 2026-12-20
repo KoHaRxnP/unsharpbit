@@ -153,6 +153,7 @@ impl RepositoryObserverTrustPolicy {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepositoryObserverTrustPolicyRevisionStatus {
     Active,
+    Superseded,
     Revoked,
 }
 
@@ -843,6 +844,12 @@ impl SqliteRepositoryOperationJournal {
                 })?,
                 supersedes_revision,
             });
+        }
+        let last_index = history.len().saturating_sub(1);
+        for (index, record) in history.iter_mut().enumerate() {
+            if index < last_index {
+                record.status = RepositoryObserverTrustPolicyRevisionStatus::Superseded;
+            }
         }
         Ok(history)
     }
@@ -3670,8 +3677,8 @@ mod tests {
                 .map(|record| record.status)
                 .collect::<Vec<_>>(),
             vec![
-                RepositoryObserverTrustPolicyRevisionStatus::Active,
-                RepositoryObserverTrustPolicyRevisionStatus::Active,
+                RepositoryObserverTrustPolicyRevisionStatus::Superseded,
+                RepositoryObserverTrustPolicyRevisionStatus::Superseded,
                 RepositoryObserverTrustPolicyRevisionStatus::Revoked,
             ]
         );

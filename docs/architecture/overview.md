@@ -1443,7 +1443,13 @@ assessment timestamp. Outcomes distinguish trusted, missing provenance,
 invalid provenance integrity, and an untrusted observer/version. Repeated
 policy attempts are retained as separate sequence-numbered records rather than
 overwriting one another. `observer_trust_assessments()` reconstructs this
-history in insertion order.
+history in insertion order. Each returned record's `reason()` method derives a
+typed explanation from the recorded outcome, observer ID/version, and the
+policy snapshot: missing provenance, invalid provenance integrity, observer
+not allowlisted, version not allowlisted, or trusted. If the snapshot is absent,
+its digest is invalid, or the stored outcome contradicts the snapshot, the
+method reports an unavailable/inconsistent reason rather than inventing a
+successful explanation.
 
 Each assessment also stores the exact canonical allowlist snapshot used at that
 moment: observer IDs and their permitted versions, serialized from ordered

@@ -1374,6 +1374,30 @@ underlying file-state comparison auditable without storing raw file contents.
 The schema is advanced to version 5. Existing journal databases receive the
 new table through idempotent schema initialization.
 
+### Reconstructable reconciliation audit view
+
+`reconciliation_audit_record()` reads the reconciliation classification,
+decision, timestamp, evidence note, original mutation intent, and concrete
+observed file state through one SQLite read transaction. The returned
+`RepositoryReconciliationAuditRecord` includes the journal's repository-root
+identifier, operation and reconciliation IDs, relative target path, expected
+and desired state digests/lengths, the observed presence/digest/length, and
+whether the stored classification is consistent with the concrete observation.
+
+The consistency flag is recomputed on read; it is not an independently trusted
+stored assertion. For example, `ExpectedStateObserved` must match the intent's
+expected presence, digest, and length. `DesiredStateObserved` must match the
+desired state; `Diverged` must be a known state matching neither; and
+`Unavailable` must have unknown presence. An inconsistent historical record
+remains visible for audit but is explicitly marked inconsistent.
+
+This is a reconstructable journal view, not cryptographic proof of who made
+the observation or that the filesystem remained unchanged afterward. The
+timestamp and repository-root string are caller/environment supplied; the
+journal does not authenticate the actor, and the filesystem may change after
+observation. Retry execution therefore still performs its exact-byte
+compare-and-swap under the exclusive repository lease.
+
 ### Authorized mutation retry execution
 
 `RepositoryAdapter::apply_file_change_authorized_retry` executes an authorized

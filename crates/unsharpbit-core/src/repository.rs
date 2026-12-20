@@ -1507,6 +1507,53 @@ mod tests {
             )
             .unwrap());
 
+        // A checkpoint is anchored only after its signature and exact journal
+        // prefix have both been verified.
+        let anchor_store = crate::observer_trust_checkpoint_store::SqliteObserverTrustCheckpointStore::open(
+            journal_dir.0.join("observer-checkpoint-anchors.sqlite"),
+        )
+        .unwrap();
+        let anchor = anchor_store
+            .advance_verified(
+                &journal,
+                None,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            )
+            .unwrap();
+        assert_eq!(anchor.sequence, restored.checkpoint.last_sequence.unwrap());
+        assert_eq!(
+            anchor_store.get(&anchor.repository_root, &anchor.original_operation_id).unwrap(),
+            Some(anchor.clone())
+        );
+        assert_eq!(
+            anchor_store.advance_verified(
+                &journal,
+                Some(&anchor),
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::StaleCheckpoint)
+        );
+
+        // A correctly signed checkpoint for another operation is not accepted
+        // merely because the same key signed it.
+        let mut other_operation = restored.checkpoint.clone();
+        other_operation.original_operation_id = "different-operation".into();
+        let other_operation = other_operation.sign("audit-key-v1", &signing_key);
+        assert_eq!(
+            anchor_store.advance_verified(
+                &journal,
+                None,
+                &other_operation,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal)
+        );
+
         // A missing FK-backed revision link must not be mistaken for a
         // legacy caller-supplied policy assessment.
         let assessment_id = migrated[0].sequence;

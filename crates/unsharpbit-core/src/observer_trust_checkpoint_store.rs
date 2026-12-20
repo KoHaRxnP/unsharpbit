@@ -3,7 +3,9 @@
 //! A separate file is only logical separation. A separately protected monotonic
 //! provider is required against an attacker who can rewrite both files.
 
-use crate::repository_operation_journal::SignedRepositoryObserverTrustAssessmentCheckpoint;
+use crate::repository_operation_journal::{
+    SignedRepositoryObserverTrustAssessmentCheckpoint, SqliteRepositoryOperationJournal,
+};
 use ed25519_dalek::VerifyingKey;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{
@@ -29,6 +31,8 @@ pub enum ObserverTrustCheckpointStoreError {
     IdentityMismatch,
     StaleCheckpoint,
     CompareAndSwapConflict,
+    CheckpointDoesNotMatchJournal,
+    JournalVerification(String),
 }
 
 impl From<rusqlite::Error> for ObserverTrustCheckpointStoreError {
@@ -103,7 +107,39 @@ impl SqliteObserverTrustCheckpointStore {
     /// journal. This method verifies its signature and enforces monotonicity,
     /// but does not independently establish that the digest describes a real
     /// journal prefix.
-    pub fn advance(
+    /// Verify the signed checkpoint against the current journal before retaining it.
+    ///
+    /// The journal and checkpoint store should use separate persistence locations.
+    pub fn advance_verified(
+        &self,
+        journal: &SqliteRepositoryOperationJournal,
+        expected_previous: Option<&ObserverTrustCheckpointAnchor>,
+        signed: &SignedRepositoryObserverTrustAssessmentCheckpoint,
+        expected_key_id: &str,
+        trusted_key: &VerifyingKey,
+    ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
+        if !signed.verify(expected_key_id, trusted_key) {
+            return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
+        }
+        let checkpoint = &signed.checkpoint;
+        let matches = journal
+            .verify_signed_observer_trust_assessment_checkpoint(
+                &PathBuf::from(&checkpoint.repository_root),
+                &checkpoint.original_operation_id,
+                signed,
+                expected_key_id,
+                trusted_key,
+            )
+            .map_err(|error| {
+                ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+            })?;
+        if !matches {
+            return Err(ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal);
+        }
+        self.advance(expected_previous, signed, expected_key_id, trusted_key)
+    }
+
+    fn advance(
         &self,
         expected_previous: Option<&ObserverTrustCheckpointAnchor>,
         signed: &SignedRepositoryObserverTrustAssessmentCheckpoint,

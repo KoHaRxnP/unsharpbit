@@ -779,18 +779,24 @@ mod tests {
         drop(recovery);
 
         assert_eq!(
-            journal.get(&root, "uncertain-mutation").unwrap().unwrap().status,
+            journal
+                .get(&root, "uncertain-mutation")
+                .unwrap()
+                .unwrap()
+                .status,
             RepositoryOperationStatus::OutcomeUnknown
         );
-        journal.record_reconciliation(
-            &root,
-            "uncertain-mutation",
-            "reconcile-1",
-            RepositoryReconciliationObservation::ExpectedStateObserved,
-            RepositoryReconciliationDecision::AuthorizeRetry,
-            300,
-            Some("A fresh safe read matched the recorded precondition"),
-        ).unwrap();
+        journal
+            .record_reconciliation(
+                &root,
+                "uncertain-mutation",
+                "reconcile-1",
+                RepositoryReconciliationObservation::ExpectedStateObserved,
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                Some("A fresh safe read matched the recorded precondition"),
+            )
+            .unwrap();
         assert!(matches!(
             journal.record_reconciliation(
                 &root,
@@ -804,12 +810,21 @@ mod tests {
             Err(RepositoryOperationJournalError::DuplicateReconciliation)
         ));
         assert_eq!(
-            journal.get(&root, "uncertain-mutation").unwrap().unwrap().status,
+            journal
+                .get(&root, "uncertain-mutation")
+                .unwrap()
+                .unwrap()
+                .status,
             RepositoryOperationStatus::OutcomeUnknown
         );
-        let history = journal.reconciliations(&root, "uncertain-mutation").unwrap();
+        let history = journal
+            .reconciliations(&root, "uncertain-mutation")
+            .unwrap();
         assert_eq!(history.len(), 1);
-        assert_eq!(history[0].decision, RepositoryReconciliationDecision::AuthorizeRetry);
+        assert_eq!(
+            history[0].decision,
+            RepositoryReconciliationDecision::AuthorizeRetry
+        );
         assert_eq!(
             journal.events(&root, "uncertain-mutation").unwrap().len(),
             3

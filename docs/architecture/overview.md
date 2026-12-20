@@ -1335,3 +1335,19 @@ lease for the same repository. A terminal journal write failure after the
 operation returns is reported distinctly; the operation may have taken effect,
 so callers must treat the still-Running record as uncertain until recovery.
 
+
+Retry authorization consumption is persisted in
+`repository_operation_retry_authorizations`. The
+`consume_retry_authorization` method atomically verifies that the referenced
+reconciliation belongs to the operation, records `AuthorizeRetry` against an
+`ExpectedStateObserved` observation, and inserts a unique consumption record.
+The primary key permits at most one consumption per operation, and the
+transaction also appends a `retry_authorization_consumed` event. Repeated
+consumption is rejected. This is a one-use authorization claim, not execution:
+it does not mutate files, clear `OutcomeUnknown`, or guarantee that the expected
+state still holds. A retry executor must acquire the repository lease, re-read
+the file immediately before mutation, re-check the exact expected bytes using
+the existing compare-and-swap mutation API, and treat any mismatch as a new
+uncertain/diverged condition. Applications must not interpret consumption as
+permission to bypass those preconditions. Authorization records currently have
+no expiry; revocation and time-bounded approval remain future work.

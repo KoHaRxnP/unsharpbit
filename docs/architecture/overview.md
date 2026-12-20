@@ -1285,8 +1285,9 @@ commits either Succeeded or Failed before releasing the lease. If the closure
 panics or the process terminates, no terminal event is fabricated; a later
 journaled owner recovers the still-Running row as OutcomeUnknown.
 
-`RepositoryAdapter::apply_file_change_journaled` uses this boundary for
-compare-and-swap file mutations.
+`RepositoryAdapter::inspect_journaled` uses this boundary for bounded
+repository inspection. `RepositoryAdapter::apply_file_change_journaled` uses
+it for compare-and-swap file mutations.
 `run_repository_check_for_snapshot_journaled` uses it for the complete
 fingerprint/check/fingerprint verification workflow. The journal's Succeeded
 status means the orchestration returned a result and its terminal event was

@@ -125,13 +125,15 @@ impl RepositoryOperationGuard {
 
 impl Drop for RepositoryOperationGuard {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.active.lock() {
-            if active
-                .get(&self.root)
-                .is_some_and(|operation| operation.operation_id == self.operation_id)
-            {
-                active.remove(&self.root);
-            }
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active
+            .get(&self.root)
+            .is_some_and(|operation| operation.operation_id == self.operation_id)
+        {
+            active.remove(&self.root);
         }
     }
 }

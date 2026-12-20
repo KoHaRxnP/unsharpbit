@@ -459,6 +459,7 @@ pub fn run_repository_check_for_snapshot_coordinated<R: RepositoryCheckRunner>(
 /// durable operation journal. The journal records orchestration completion;
 /// a returned check status of Failed or TimedOut is still a completed operation,
 /// not a successful verification claim.
+#[allow(clippy::too_many_arguments)]
 pub fn run_repository_check_for_snapshot_journaled<R: RepositoryCheckRunner>(
     repository_root: &Path,
     runner: &mut R,

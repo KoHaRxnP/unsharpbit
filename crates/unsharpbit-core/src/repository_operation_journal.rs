@@ -808,13 +808,20 @@ impl SqliteRepositoryOperationJournal {
                 "SELECT observed_present, observed_sha256, observed_length
              FROM repository_operation_reconciliation_states
              WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3",
-            params![root_key(repository_root.as_ref()), operation_id, reconciliation_id],
-            |row| Ok((
-                row.get::<_, Option<i64>>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<i64>>(2)?
-            )),
-        ).optional()?;
+                params![
+                    root_key(repository_root.as_ref()),
+                    operation_id,
+                    reconciliation_id
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
         row.map(|(present, sha256, length)| {
             let present = present.map(|value| decode_presence(value)).transpose()?;
             let length = length.map(|value| u64::try_from(value).map_err(|_| {
@@ -1258,7 +1265,7 @@ fn observed_state_is_valid(state: &RepositoryReconciliationObservedState) -> boo
             state.sha256.as_ref().is_some_and(|digest| {
                 digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
             }) && state.length.is_some()
-        },
+        }
     }
 }
 

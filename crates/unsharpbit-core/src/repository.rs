@@ -164,6 +164,15 @@ impl RepositoryAdapter {
     }
 
     pub fn inspect(&self) -> Result<RepositorySnapshot, RepositoryError> {
+        self.inspect_excluding_root_directories(&[])
+    }
+
+    /// Inspect the repository while omitting named directories directly below
+    /// the root. Exclusions happen during traversal, before entry limits apply.
+    pub fn inspect_excluding_root_directories(
+        &self,
+        excluded: &[&str],
+    ) -> Result<RepositorySnapshot, RepositoryError> {
         let mut entries = Vec::new();
         let mut truncated = false;
         let mut stack = vec![(self.root.clone(), 0usize)];
@@ -187,11 +196,13 @@ impl RepositoryAdapter {
 
             for path in children.into_iter().rev() {
                 let relative = path.strip_prefix(&self.root).expect("child is below root");
-                if relative
-                    .components()
-                    .next()
-                    .is_some_and(|part| part.as_os_str() == ".git")
-                {
+                let root_component = relative.components().next();
+                if root_component.is_some_and(|part| {
+                    part.as_os_str() == ".git"
+                        || excluded
+                            .iter()
+                            .any(|name| part.as_os_str() == std::ffi::OsStr::new(name))
+                }) {
                     continue;
                 }
                 let metadata =

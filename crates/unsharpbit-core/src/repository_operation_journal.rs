@@ -448,10 +448,8 @@ impl SqliteRepositoryOperationJournal {
              WHERE repository_root=?1 AND status='outcome_unknown'
              ORDER BY started_at_unix_ms, operation_id",
         )?;
-        let rows = statement.query_map(
-            params![root_key(repository_root.as_ref())],
-            decode_record,
-        )?;
+        let rows =
+            statement.query_map(params![root_key(repository_root.as_ref())], decode_record)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
@@ -577,22 +575,20 @@ impl SqliteRepositoryOperationJournal {
             )| {
                 let expected_present = decode_presence(expected_present)?;
                 let desired_present = decode_presence(desired_present)?;
-                let expected_length = expected_length
-                    .map(u64::try_from)
-                    .transpose()
-                    .map_err(|_| {
-                        RepositoryOperationJournalError::InvalidStoredValue(
-                            "negative expected length".into(),
-                        )
-                    })?;
-                let desired_length = desired_length
-                    .map(u64::try_from)
-                    .transpose()
-                    .map_err(|_| {
-                        RepositoryOperationJournalError::InvalidStoredValue(
-                            "negative desired length".into(),
-                        )
-                    })?;
+                let expected_length =
+                    expected_length
+                        .map(u64::try_from)
+                        .transpose()
+                        .map_err(|_| {
+                            RepositoryOperationJournalError::InvalidStoredValue(
+                                "negative expected length".into(),
+                            )
+                        })?;
+                let desired_length = desired_length.map(u64::try_from).transpose().map_err(|_| {
+                    RepositoryOperationJournalError::InvalidStoredValue(
+                        "negative desired length".into(),
+                    )
+                })?;
                 let recorded_at_unix_ms = u64::try_from(timestamp).map_err(|_| {
                     RepositoryOperationJournalError::InvalidStoredValue(
                         "negative mutation intent timestamp".into(),

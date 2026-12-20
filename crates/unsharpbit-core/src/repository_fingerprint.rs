@@ -89,7 +89,16 @@ pub fn fingerprint_repository(
             }
             RepositoryEntryKind::File => {
                 hasher.update([1]);
-                let bytes = adapter.read_file(&entry.path)?;
+                let bytes = match adapter.read_file(&entry.path) {
+                    Ok(bytes) => bytes,
+                    Err(RepositoryError::FileTooLarge { size, .. }) => {
+                        return Err(RepositoryFingerprintError::TotalBytesExceeded {
+                            limit: limits.max_total_bytes,
+                            attempted: size,
+                        });
+                    }
+                    Err(error) => return Err(RepositoryFingerprintError::Repository(error)),
+                };
                 let attempted = total_bytes.checked_add(bytes.len() as u64).ok_or(
                     RepositoryFingerprintError::TotalBytesExceeded {
                         limit: limits.max_total_bytes,

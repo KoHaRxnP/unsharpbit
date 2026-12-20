@@ -435,6 +435,26 @@ impl SqliteRepositoryOperationJournal {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// List operations whose outcome remains unknown, ordered by start time.
+    pub fn outcome_unknown_operations(
+        &self,
+        repository_root: impl AsRef<Path>,
+    ) -> Result<Vec<RepositoryOperationRecord>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT repository_root, operation_id, kind, process_id, started_at_unix_ms,
+                    finished_at_unix_ms, status, resource_id, detail
+             FROM repository_operations
+             WHERE repository_root=?1 AND status='outcome_unknown'
+             ORDER BY started_at_unix_ms, operation_id",
+        )?;
+        let rows = statement.query_map(
+            params![root_key(repository_root.as_ref())],
+            decode_record,
+        )?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     /// Persist a bounded description of a file mutation before applying it.
     /// Raw file contents are never stored; SHA-256 and lengths support later
     /// state comparison but do not authenticate the repository or the actor.

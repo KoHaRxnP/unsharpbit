@@ -95,6 +95,8 @@ pub enum RepositoryOperationJournalError {
     OperationNotOutcomeUnknown,
     InvalidReconciliation,
     DuplicateReconciliation,
+    RetryAuthorizationUnavailable,
+    RetryAuthorizationAlreadyConsumed,
     InvalidStoredValue(String),
 }
 
@@ -206,7 +208,19 @@ impl SqliteRepositoryOperationJournal {
                 CHECK((desired_present=0 AND desired_sha256 IS NULL AND desired_length IS NULL)
                    OR (desired_present=1 AND desired_sha256 IS NOT NULL AND desired_length IS NOT NULL))
             );
-            PRAGMA user_version = 3;"
+            CREATE TABLE IF NOT EXISTS repository_operation_retry_authorizations (
+                repository_root TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                reconciliation_id TEXT NOT NULL,
+                consumed_at_unix_ms INTEGER NOT NULL,
+                consumer_id TEXT NOT NULL,
+                PRIMARY KEY(repository_root, operation_id),
+                FOREIGN KEY(repository_root, operation_id)
+                    REFERENCES repository_operations(repository_root, operation_id),
+                FOREIGN KEY(repository_root, operation_id, reconciliation_id)
+                    REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id)
+            );
+            PRAGMA user_version = 4;"
         )?;
         Ok(journal)
     }
@@ -671,6 +685,70 @@ impl SqliteRepositoryOperationJournal {
              (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
              VALUES (?1, ?2, 'reconciliation_recorded', ?3, ?4)",
             params![root, operation_id, timestamp, detail],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Atomically consume a previously recorded retry authorization exactly once.
+    /// This grants a one-use claim only; it does not perform the mutation.
+    pub fn consume_retry_authorization(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+        reconciliation_id: &str,
+        consumer_id: &str,
+        consumed_at_unix_ms: u64,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        if reconciliation_id.trim().is_empty() || consumer_id.trim().is_empty() {
+            return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
+        }
+        let timestamp = to_sql_timestamp(consumed_at_unix_ms)?;
+        let root = root_key(repository_root.as_ref());
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let status: Option<String> = transaction
+            .query_row(
+                "SELECT status FROM repository_operations WHERE repository_root=?1 AND operation_id=?2",
+                params![root, operation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if status.as_deref() != Some("outcome_unknown") {
+            return Err(RepositoryOperationJournalError::OperationNotOutcomeUnknown);
+        }
+        let authorized: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM repository_operation_reconciliations
+                 WHERE repository_root=?1 AND operation_id=?2
+                   AND reconciliation_id=?3 AND decision='authorize_retry'
+                   AND observation='expected_state_observed'",
+                params![root, operation_id, reconciliation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if authorized.is_none() {
+            return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
+        }
+        let inserted = transaction.execute(
+            "INSERT OR IGNORE INTO repository_operation_retry_authorizations
+             (repository_root, operation_id, reconciliation_id, consumed_at_unix_ms, consumer_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![root, operation_id, reconciliation_id, timestamp, consumer_id],
+        )?;
+        if inserted != 1 {
+            return Err(RepositoryOperationJournalError::RetryAuthorizationAlreadyConsumed);
+        }
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+             VALUES (?1, ?2, 'retry_authorization_consumed', ?3, ?4)",
+            params![
+                root,
+                operation_id,
+                timestamp,
+                format!("reconciliation_id={reconciliation_id}; consumer_id={consumer_id}")
+            ],
         )?;
         transaction.commit()?;
         Ok(())

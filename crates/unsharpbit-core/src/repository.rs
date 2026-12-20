@@ -12,7 +12,8 @@ use crate::{
     },
     repository_operation_journal::{
         JournaledRepositoryOperationError, RepositoryOperationStatus,
-        RepositoryReconciliationObservation, SqliteRepositoryOperationJournal,
+        RepositoryReconciliationDecision, RepositoryReconciliationObservation,
+        SqliteRepositoryOperationJournal,
     },
 };
 use std::{
@@ -495,6 +496,41 @@ impl RepositoryAdapter {
             observed_sha256,
             observed_length,
         })
+    }
+
+    /// Observe an unknown mutation and append an operator decision under the
+    /// repository lease. This never executes or retries the original mutation.
+    pub fn reconcile_mutation(
+        &self,
+        coordinator: &RepositoryOperationCoordinator,
+        journal: &SqliteRepositoryOperationJournal,
+        operation_id: &str,
+        reconciliation_id: &str,
+        decision: RepositoryReconciliationDecision,
+        occurred_at_unix_ms: u64,
+        evidence_note: Option<&str>,
+    ) -> Result<RepositoryMutationReconciliationObservation, RepositoryError> {
+        let guard = coordinator
+            .acquire(
+                &self.root,
+                format!("reconcile:{reconciliation_id}"),
+                RepositoryOperationKind::Inspection,
+            )
+            .map_err(RepositoryError::Coordination)?;
+        let observation = self.observe_mutation_intent(journal, operation_id)?;
+        journal
+            .record_reconciliation(
+                &self.root,
+                operation_id,
+                reconciliation_id,
+                observation.observation,
+                decision,
+                occurred_at_unix_ms,
+                evidence_note,
+            )
+            .map_err(RepositoryError::Journal)?;
+        drop(guard);
+        Ok(observation)
     }
 
     /// Apply one compare-and-swap style file change and verify it by re-reading.

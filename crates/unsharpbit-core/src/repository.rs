@@ -382,11 +382,9 @@ impl RepositoryAdapter {
             |guard| {
                 let recorded_at_unix_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|_| {
-                        RepositoryError::Io {
-                            path: change.path.clone(),
-                            source: io::Error::other("system clock precedes Unix epoch"),
-                        }
+                    .map_err(|_| RepositoryError::Io {
+                        path: change.path.clone(),
+                        source: io::Error::other("system clock precedes Unix epoch"),
                     })?
                     .as_millis()
                     .try_into()

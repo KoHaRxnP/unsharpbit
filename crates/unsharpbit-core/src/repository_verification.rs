@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn journaled_check_records_completed_orchestration_even_when_check_fails() {
         let root = temporary_repository("journaled-failed-check");
-        let journal_path = root.join(".operation-journal.sqlite");
+        let journal_path = temporary_repository("journal-database").join("operations.sqlite");
         let journal = SqliteRepositoryOperationJournal::open(journal_path).unwrap();
         let coordinator = RepositoryOperationCoordinator::new();
         let mut runner = FixedRunner(RepositoryCheckStatus::Failed { exit_code: 101 });

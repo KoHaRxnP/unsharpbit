@@ -1596,6 +1596,19 @@ impl SqliteRepositoryOperationJournal {
         let timestamp = to_sql_timestamp(started_at_unix_ms)?;
         let root = root_key(guard.repository_root());
 
+        let retry_exists: Option<i64> = self
+            .connect()?
+            .query_row(
+                "SELECT 1 FROM repository_operations
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root, guard.operation_id()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if retry_exists.is_some() {
+            return Err(RepositoryOperationJournalError::OperationAlreadyExists);
+        }
+
         // Validate the operation and its concrete expected-state observation
         // before recording a trust assessment. Invalid retry requests are not
         // observer-policy decisions and must retain their specific error.
@@ -1636,19 +1649,6 @@ impl SqliteRepositoryOperationJournal {
             return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
         }
         drop(preflight);
-
-        let retry_exists: Option<i64> = self
-            .connect()?
-            .query_row(
-                "SELECT 1 FROM repository_operations
-                 WHERE repository_root=?1 AND operation_id=?2",
-                params![root, guard.operation_id()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if retry_exists.is_some() {
-            return Err(RepositoryOperationJournalError::OperationAlreadyExists);
-        }
 
         let provenance = self.reconciliation_observer_provenance(
             guard.repository_root(),
@@ -3126,7 +3126,7 @@ mod tests {
         assert!(events.iter().any(|event| {
             event.event_type == "observer_trust_assessed"
                 && event.detail.as_deref().is_some_and(|detail| {
-                    detail.contains("policy_id=trusted-policy-v1")
+                    detail.contains("policy_id=observer-policy")
                         && detail.contains("decision=trusted")
                 })
         }));

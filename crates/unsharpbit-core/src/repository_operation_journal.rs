@@ -147,6 +147,7 @@ pub enum RepositoryObserverTrustAssessmentOutcome {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryObserverTrustAssessmentRecord {
+    pub sequence: i64,
     pub retry_operation_id: String,
     pub original_operation_id: String,
     pub reconciliation_id: String,
@@ -369,6 +370,7 @@ impl SqliteRepositoryOperationJournal {
                     REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id)
             );
             CREATE TABLE IF NOT EXISTS repository_operation_observer_trust_assessments (
+                assessment_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 repository_root TEXT NOT NULL,
                 retry_operation_id TEXT NOT NULL,
                 original_operation_id TEXT NOT NULL,
@@ -380,14 +382,13 @@ impl SqliteRepositoryOperationJournal {
                     'trusted','missing_provenance','invalid_provenance_integrity','untrusted_observer'
                 )),
                 assessed_at_unix_ms INTEGER NOT NULL CHECK(assessed_at_unix_ms >= 0),
-                PRIMARY KEY(repository_root, retry_operation_id),
                 FOREIGN KEY(repository_root, original_operation_id)
                     REFERENCES repository_operations(repository_root, operation_id),
                 FOREIGN KEY(repository_root, original_operation_id, reconciliation_id)
                     REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id)
             );
             CREATE INDEX IF NOT EXISTS repository_operation_observer_trust_assessments_lookup
-                ON repository_operation_observer_trust_assessments(repository_root, original_operation_id, assessed_at_unix_ms);
+                ON repository_operation_observer_trust_assessments(repository_root, original_operation_id, assessment_id);
             PRAGMA user_version = 7;"
         )?;
         Ok(journal)
@@ -1300,11 +1301,11 @@ impl SqliteRepositoryOperationJournal {
     ) -> Result<Vec<RepositoryObserverTrustAssessmentRecord>, RepositoryOperationJournalError> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
-            "SELECT retry_operation_id, reconciliation_id, policy_id, observer_id,
+            "SELECT assessment_id, retry_operation_id, reconciliation_id, policy_id, observer_id,
                     observer_version, outcome, assessed_at_unix_ms
              FROM repository_operation_observer_trust_assessments
              WHERE repository_root=?1 AND original_operation_id=?2
-             ORDER BY assessed_at_unix_ms, retry_operation_id",
+             ORDER BY assessment_id",
         )?;
         let rows = statement.query_map(
             params![root_key(repository_root.as_ref()), original_operation_id],
@@ -1322,21 +1323,23 @@ impl SqliteRepositoryOperationJournal {
                     )),
                 };
                 Ok((
-                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
                     outcome,
-                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
                 ))
             },
         )?;
         let mut assessments = Vec::new();
         for row in rows {
-            let (retry_operation_id, reconciliation_id, policy_id, observer_id,
+            let (sequence, retry_operation_id, reconciliation_id, policy_id, observer_id,
                 observer_version, outcome, assessed_at) = row?;
             assessments.push(RepositoryObserverTrustAssessmentRecord {
+                sequence,
                 retry_operation_id,
                 original_operation_id: original_operation_id.to_owned(),
                 reconciliation_id,

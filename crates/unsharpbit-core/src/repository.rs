@@ -92,6 +92,7 @@ pub enum RepositoryError {
         source: io::Error,
     },
     Knowledge(KnowledgeError),
+    Journal(crate::repository_operation_journal::RepositoryOperationJournalError),
 }
 impl From<KnowledgeError> for RepositoryError {
     fn from(value: KnowledgeError) -> Self {
@@ -378,7 +379,32 @@ impl RepositoryAdapter {
             operation_id,
             RepositoryOperationKind::Mutation,
             None,
-            |_| self.apply_file_change(change),
+            |guard| {
+                let recorded_at_unix_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| {
+                        RepositoryError::Io {
+                            path: change.path.clone(),
+                            source: io::Error::other("system clock precedes Unix epoch"),
+                        }
+                    })?
+                    .as_millis()
+                    .try_into()
+                    .map_err(|_| RepositoryError::Io {
+                        path: change.path.clone(),
+                        source: io::Error::other("mutation intent timestamp overflow"),
+                    })?;
+                journal
+                    .record_mutation_intent(
+                        guard,
+                        &change.path,
+                        change.expected_content.as_deref(),
+                        change.replacement_content.as_deref(),
+                        recorded_at_unix_ms,
+                    )
+                    .map_err(RepositoryError::Journal)?;
+                self.apply_file_change(change)
+            },
         )
     }
 

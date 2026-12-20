@@ -734,7 +734,13 @@ impl SqliteRepositoryOperationJournal {
             "INSERT OR IGNORE INTO repository_operation_retry_authorizations
              (repository_root, operation_id, reconciliation_id, consumed_at_unix_ms, consumer_id)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![root, operation_id, reconciliation_id, timestamp, consumer_id],
+            params![
+                root,
+                operation_id,
+                reconciliation_id,
+                timestamp,
+                consumer_id
+            ],
         )?;
         if inserted != 1 {
             return Err(RepositoryOperationJournalError::RetryAuthorizationAlreadyConsumed);

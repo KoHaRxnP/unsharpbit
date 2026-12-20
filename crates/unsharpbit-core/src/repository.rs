@@ -1123,6 +1123,195 @@ mod tests {
     }
 
     #[test]
+    fn authorized_retry_rechecks_original_intent_and_records_new_lifecycle() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("config.txt"), b"before").unwrap();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal_dir = TempDir::new();
+        let journal =
+            SqliteRepositoryOperationJournal::open(journal_dir.0.join("operations.sqlite"))
+                .unwrap();
+
+        let original = coordinator
+            .acquire(
+                &temp.0,
+                "original-mutation",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("config.txt"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+
+        let recovery = coordinator
+            .acquire(
+                &temp.0,
+                "recovery-owner",
+                RepositoryOperationKind::Inspection,
+            )
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+
+        let observation = adapter
+            .reconcile_mutation(
+                &coordinator,
+                &journal,
+                "original-mutation",
+                "reconciliation-1",
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                Some("Expected bytes still present"),
+            )
+            .unwrap();
+        assert_eq!(
+            observation.observation,
+            RepositoryReconciliationObservation::ExpectedStateObserved
+        );
+
+        journal
+            .consume_retry_authorization(
+                &temp.0,
+                "original-mutation",
+                "reconciliation-1",
+                "retry-mutation-1",
+                301,
+            )
+            .unwrap();
+
+        let outcome = adapter
+            .apply_file_change_authorized_retry(
+                &RepositoryFileChange {
+                    path: PathBuf::from("config.txt"),
+                    expected_content: Some(b"before".to_vec()),
+                    replacement_content: Some(b"after".to_vec()),
+                },
+                &coordinator,
+                &journal,
+                "original-mutation",
+                "reconciliation-1",
+                "retry-mutation-1",
+            )
+            .unwrap();
+        assert_eq!(outcome.status, RepositoryChangeStatus::Replaced);
+        assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"after");
+        assert_eq!(
+            journal
+                .get(&temp.0, "retry-mutation-1")
+                .unwrap()
+                .unwrap()
+                .status,
+            RepositoryOperationStatus::Succeeded
+        );
+        assert_eq!(
+            journal
+                .get(&temp.0, "original-mutation")
+                .unwrap()
+                .unwrap()
+                .status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+    }
+
+    #[test]
+    fn authorized_retry_rejects_change_not_matching_original_intent() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("config.txt"), b"before").unwrap();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal_dir = TempDir::new();
+        let journal =
+            SqliteRepositoryOperationJournal::open(journal_dir.0.join("operations.sqlite"))
+                .unwrap();
+
+        let original = coordinator
+            .acquire(
+                &temp.0,
+                "original-mutation",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("config.txt"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+        let recovery = coordinator
+            .acquire(
+                &temp.0,
+                "recovery-owner",
+                RepositoryOperationKind::Inspection,
+            )
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+
+        adapter
+            .reconcile_mutation(
+                &coordinator,
+                &journal,
+                "original-mutation",
+                "reconciliation-1",
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                None,
+            )
+            .unwrap();
+        journal
+            .consume_retry_authorization(
+                &temp.0,
+                "original-mutation",
+                "reconciliation-1",
+                "retry-mutation-1",
+                301,
+            )
+            .unwrap();
+
+        let result = adapter.apply_file_change_authorized_retry(
+            &RepositoryFileChange {
+                path: PathBuf::from("config.txt"),
+                expected_content: Some(b"before".to_vec()),
+                replacement_content: Some(b"unexpected".to_vec()),
+            },
+            &coordinator,
+            &journal,
+            "original-mutation",
+            "reconciliation-1",
+            "retry-mutation-1",
+        );
+        assert!(matches!(
+            result,
+            Err(JournaledRepositoryOperationError::Operation(
+                RepositoryError::InvalidChange(_)
+            ))
+        ));
+        assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"before");
+        assert_eq!(
+            journal
+                .get(&temp.0, "retry-mutation-1")
+                .unwrap()
+                .unwrap()
+                .status,
+            RepositoryOperationStatus::Failed
+        );
+    }
+
+    #[test]
     fn bounded_scan_is_sorted_and_detects_cargo_section_hints() {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("src")).unwrap();

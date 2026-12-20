@@ -1445,9 +1445,32 @@ mod tests {
             .iter()
             .all(|record| record.snapshot_integrity_valid));
 
+        // Simulate a v10 database and verify that migration backfills the
+        // registered revision marker without losing historical bindings.
+        drop(journal);
+        let migration_connection = rusqlite::Connection::open(&journal_path).unwrap();
+        migration_connection
+            .execute_batch(
+                "ALTER TABLE repository_operation_observer_trust_assessments
+                 DROP COLUMN registered_policy_revision;
+                 PRAGMA user_version = 10;",
+            )
+            .unwrap();
+        drop(migration_connection);
+        let journal = SqliteRepositoryOperationJournal::open(&journal_path).unwrap();
+        let migrated = journal
+            .observer_trust_assessments(&temp.0, "original-mutation")
+            .unwrap();
+        assert_eq!(migrated[0].policy_revision, Some(1));
+        assert!(migrated[0].policy_revision_link_integrity_valid);
+        assert_eq!(
+            migrated[0].reason(),
+            crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::Trusted
+        );
+
         // A missing FK-backed revision link must not be mistaken for a
         // legacy caller-supplied policy assessment.
-        let assessment_id = restored_first[0].sequence;
+        let assessment_id = migrated[0].sequence;
         drop(journal);
         let tamper_connection = rusqlite::Connection::open(&journal_path).unwrap();
         tamper_connection

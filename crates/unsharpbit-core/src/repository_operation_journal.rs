@@ -883,6 +883,18 @@ impl SqliteRepositoryOperationJournal {
                 |row| row.get(0),
             )
             .optional()?;
+        let retry_exists: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM repository_operations
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root, guard.operation_id()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if retry_exists.is_some() {
+            return Err(RepositoryOperationJournalError::OperationAlreadyExists);
+        }
+
         let authorized_state = transaction
             .query_row(
                 "SELECT i.expected_present, i.expected_sha256, i.expected_length,
@@ -944,17 +956,6 @@ impl SqliteRepositoryOperationJournal {
             && observed_length == expected_length;
         if has_intent.is_none() || !state_matches_intent {
             return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
-        }
-        let retry_exists: Option<i64> = transaction
-            .query_row(
-                "SELECT 1 FROM repository_operations
-                 WHERE repository_root=?1 AND operation_id=?2",
-                params![root, guard.operation_id()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if retry_exists.is_some() {
-            return Err(RepositoryOperationJournalError::OperationAlreadyExists);
         }
         let already_consumed: Option<i64> = transaction
             .query_row(

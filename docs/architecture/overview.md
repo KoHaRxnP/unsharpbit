@@ -1173,8 +1173,13 @@ outcome is likewise recorded as inconclusive. A pre-check fingerprint failure
 prevents the runner from being invoked.
 
 The generated resource identity is a versioned SHA-256 digest of the adapter's
-visible repository content, not a cryptographically authenticated identity or
-an atomic filesystem snapshot. Concurrent writes during either scan can still
+visible source content, not a cryptographically authenticated identity or an
+atomic filesystem snapshot. The conventional workspace `target/` subtree is
+excluded because Cargo creates and mutates build outputs there during checks;
+`.git` and symlinks are also excluded. This means the fingerprint identifies
+the source-oriented repository view, not every byte physically present in the
+working directory. The fingerprint format version changes when these inclusion
+semantics change. Concurrent writes during either scan can still
 produce a mixed-time digest, and a change that is reverted before the second
 scan may not be detected. Applications requiring stronger guarantees must
 prevent concurrent writes for the entire fingerprint/check/fingerprint

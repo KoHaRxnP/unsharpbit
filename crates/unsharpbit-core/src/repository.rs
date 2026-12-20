@@ -1167,9 +1167,8 @@ mod tests {
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let coordinator = RepositoryOperationCoordinator::new();
         let journal_dir = TempDir::new();
-        let journal =
-            SqliteRepositoryOperationJournal::open(journal_dir.0.join("operations.sqlite"))
-                .unwrap();
+        let journal_path = journal_dir.0.join("operations.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(&journal_path).unwrap();
 
         let original = coordinator
             .acquire(
@@ -1395,6 +1394,52 @@ mod tests {
             .unwrap()
             .is_none());
         assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"final");
+
+        // Reopening the SQLite journal must reconstruct both historical
+        // assessment-to-policy revision links and the terminal revocation.
+        drop(journal);
+        let journal = SqliteRepositoryOperationJournal::open(&journal_path).unwrap();
+        let restored_first = journal
+            .observer_trust_assessments(&temp.0, "original-mutation")
+            .unwrap();
+        let restored_second = journal
+            .observer_trust_assessments(&temp.0, "original-mutation-2")
+            .unwrap();
+        assert_eq!(restored_first.len(), 1);
+        assert_eq!(restored_first[0].policy_revision, Some(1));
+        assert_eq!(
+            restored_first[0].reason(),
+            crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::Trusted
+        );
+        assert_eq!(restored_second.len(), 1);
+        assert_eq!(restored_second[0].policy_revision, Some(2));
+        assert_eq!(
+            restored_second[0].reason(),
+            crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::Trusted
+        );
+
+        let restored_policy_history = journal
+            .observer_trust_policy_history(&temp.0, "unsharpbit-default-filesystem-observer-v1")
+            .unwrap();
+        assert_eq!(
+            restored_policy_history
+                .iter()
+                .map(|record| (record.revision, record.status))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    1,
+                    crate::repository_operation_journal::RepositoryObserverTrustPolicyRevisionStatus::Superseded
+                ),
+                (
+                    2,
+                    crate::repository_operation_journal::RepositoryObserverTrustPolicyRevisionStatus::Revoked
+                ),
+            ]
+        );
+        assert!(restored_policy_history
+            .iter()
+            .all(|record| record.snapshot_integrity_valid));
     }
 
     #[test]

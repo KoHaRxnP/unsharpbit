@@ -1134,7 +1134,8 @@ impl SqliteRepositoryOperationJournal {
         repository_root: impl AsRef<Path>,
         operation_id: &str,
         reconciliation_id: &str,
-    ) -> Result<Option<RepositoryReconciliationObserverProvenance>, RepositoryOperationJournalError> {
+    ) -> Result<Option<RepositoryReconciliationObserverProvenance>, RepositoryOperationJournalError>
+    {
         let connection = self.connect()?;
         let row = connection
             .query_row(
@@ -1142,39 +1143,65 @@ impl SqliteRepositoryOperationJournal {
                         observed_at_unix_ms, recorded_at_unix_ms, integrity_sha256
                  FROM repository_operation_reconciliation_provenance
                  WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3",
-                params![root_key(repository_root.as_ref()), operation_id, reconciliation_id],
-                |row| Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, String>(5)?,
-                )),
+                params![
+                    root_key(repository_root.as_ref()),
+                    operation_id,
+                    reconciliation_id
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                },
             )
             .optional()?;
-        row.map(|(observer_id, observer_version, observation_run_id, observed_at, recorded_at, stored_digest)| {
-            let observed_at_unix_ms = u64::try_from(observed_at).map_err(|_| {
-                RepositoryOperationJournalError::InvalidStoredValue("negative observer timestamp".into())
-            })?;
-            let recorded_at_unix_ms = u64::try_from(recorded_at).map_err(|_| {
-                RepositoryOperationJournalError::InvalidStoredValue("negative provenance timestamp".into())
-            })?;
-            let root = root_key(repository_root.as_ref());
-            let expected = reconciliation_provenance_digest(
-                &root, operation_id, reconciliation_id, &observer_id, &observer_version,
-                &observation_run_id, observed_at_unix_ms, recorded_at_unix_ms,
-            );
-            Ok(RepositoryReconciliationObserverProvenance {
+        row.map(
+            |(
                 observer_id,
                 observer_version,
                 observation_run_id,
-                observed_at_unix_ms,
-                recorded_at_unix_ms,
-                integrity_sha256: stored_digest.clone(),
-                integrity_valid: stored_digest == expected,
-            })
-        }).transpose()
+                observed_at,
+                recorded_at,
+                stored_digest,
+            )| {
+                let observed_at_unix_ms = u64::try_from(observed_at).map_err(|_| {
+                    RepositoryOperationJournalError::InvalidStoredValue(
+                        "negative observer timestamp".into(),
+                    )
+                })?;
+                let recorded_at_unix_ms = u64::try_from(recorded_at).map_err(|_| {
+                    RepositoryOperationJournalError::InvalidStoredValue(
+                        "negative provenance timestamp".into(),
+                    )
+                })?;
+                let root = root_key(repository_root.as_ref());
+                let expected = reconciliation_provenance_digest(
+                    &root,
+                    operation_id,
+                    reconciliation_id,
+                    &observer_id,
+                    &observer_version,
+                    &observation_run_id,
+                    observed_at_unix_ms,
+                    recorded_at_unix_ms,
+                );
+                Ok(RepositoryReconciliationObserverProvenance {
+                    observer_id,
+                    observer_version,
+                    observation_run_id,
+                    observed_at_unix_ms,
+                    recorded_at_unix_ms,
+                    integrity_sha256: stored_digest.clone(),
+                    integrity_valid: stored_digest == expected,
+                })
+            },
+        )
+        .transpose()
     }
 
     /// Atomically consume the original operation's retry authorization and

@@ -447,8 +447,12 @@ impl SqliteRepositoryOperationJournal {
         recorded_at_unix_ms: u64,
     ) -> Result<(), RepositoryOperationJournalError> {
         if relative_path.as_os_str().is_empty()
-            || relative_path.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
+            || relative_path
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
             || (expected_content.is_none() && desired_content.is_none())
+            || expected_content.is_some_and(|bytes| bytes.len() > i64::MAX as usize)
+            || desired_content.is_some_and(|bytes| bytes.len() > i64::MAX as usize)
         {
             return Err(RepositoryOperationJournalError::InvalidDetail);
         }
@@ -456,7 +460,7 @@ impl SqliteRepositoryOperationJournal {
             content.map(|bytes| {
                 use sha2::{Digest, Sha256};
                 let hash = Sha256::digest(bytes);
-                (format!("{hash:x}"), i64::try_from(bytes.len()).unwrap_or(i64::MAX))
+                (format!("{hash:x}"), bytes.len() as i64)
             })
         };
         let expected = digest(expected_content);
@@ -480,8 +484,8 @@ impl SqliteRepositoryOperationJournal {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 root, guard.operation_id(), relative_path.to_string_lossy(),
-                i64::from(expected.is_some()), expected.as_ref().map(|v| v.0.as_str()),
-                expected.as_ref().map(|v| v.1), i64::from(desired.is_some()),
+                if expected.is_some() { 1i64 } else { 0i64 }, expected.as_ref().map(|v| v.0.as_str()),
+                expected.as_ref().map(|v| v.1), if desired.is_some() { 1i64 } else { 0i64 },
                 desired.as_ref().map(|v| v.0.as_str()), desired.as_ref().map(|v| v.1),
                 timestamp
             ],

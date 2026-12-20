@@ -530,6 +530,38 @@ mod tests {
     }
 
     #[test]
+    fn journaled_check_records_completed_orchestration_even_when_check_fails() {
+        let root = temporary_repository("journaled-failed-check");
+        let journal_path = root.join(".operation-journal.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(journal_path).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let mut runner = FixedRunner(RepositoryCheckStatus::Failed { exit_code: 101 });
+        let mut ledger = EvidenceLedger::new();
+
+        let record = run_repository_check_for_snapshot_journaled(
+            &root,
+            &mut runner,
+            RepositoryCheck::CargoTest,
+            &mut ledger,
+            "journaled-check-1",
+            RepositoryFingerprintLimits::default(),
+            &coordinator,
+            &journal,
+        )
+        .unwrap();
+
+        assert_eq!(record.status, RepositoryCheckStatus::Failed { exit_code: 101 });
+        let operation = journal.get(&root, "journaled-check-1").unwrap().unwrap();
+        assert_eq!(operation.kind, RepositoryOperationKind::Verification);
+        assert_eq!(
+            operation.status,
+            crate::repository_operation_journal::RepositoryOperationStatus::Succeeded
+        );
+        assert_eq!(journal.events(&root, "journaled-check-1").unwrap().len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn cargo_runner_requires_explicit_execution_consent_and_nonzero_timeout() {
         assert!(matches!(
             CargoRepositoryCheckRunner::new(

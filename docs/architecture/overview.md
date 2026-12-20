@@ -1135,3 +1135,36 @@ This API is the commit phase after an external adapter operation. The adapter mu
 
 
 The controller now provides `run_cycle_persisted_with_epistemic_state`, which is the integrated path for durable revalidation. It requires the caller to supply the complete epistemic snapshot and first verifies that it matches SQLite before scheduling or calling an adapter. Each adapter invocation operates on private clones of KnowledgeBase, EvidenceLedger, and ObservationLedger. The resulting observation lifecycle changes, batch audit, retry result, tracker snapshots, and Pending/Running-to-Completed transition are committed through `complete_item_with_epistemic_state`. Only after commit are the caller's knowledge/evidence/observation and retry values updated. The earlier `run_cycle_persisted` remains as a compatibility path and does not provide this expanded atomicity guarantee.
+
+## Repository verification runner
+
+`CargoRepositoryCheckRunner` implements the closed `RepositoryCheck` set:
+format check, workspace Clippy, workspace tests, and workspace build. It invokes
+the `cargo` executable directly with fixed argument arrays; it does not use a
+shell or accept caller-provided command strings. Construction requires an
+explicit `RepositoryExecutionConsent::AllowProjectCodeExecution` value because
+Cargo may execute build scripts, procedural macros, and test code from the
+repository and its dependencies.
+
+The runner requires an existing directory, uses a caller-configured nonzero
+timeout, polls the child process, and kills and reaps the Cargo process when
+the timeout expires. Standard input, output, and error are disconnected to
+avoid unbounded output buffering. Consequently, the core records the observed
+exit status but does not retain diagnostic output. An application that needs
+diagnostics should supply a separate bounded output-capture facility.
+
+The timeout currently controls the Cargo child process itself; it is not an
+operating-system sandbox and does not establish that every descendant process
+has been terminated. Applications must run checks only in an appropriately
+trusted or isolated workspace. The runner inherits the process environment
+and resolves Cargo through the host process PATH. It is a local execution
+adapter, not a security boundary against hostile repositories.
+
+`run_repository_check` records the runner's returned process outcome as
+evidence scoped by caller-supplied execution and resource identities. Only an
+observed zero exit status creates the success statement. Failure, timeout, and
+not-started outcomes are recorded distinctly. The resource identity must
+identify the exact repository revision or content snapshot being checked;
+the core does not yet compute or authenticate that identity. A repository
+mutation is therefore not verified merely because a check passed against a
+different or unspecified resource identity.

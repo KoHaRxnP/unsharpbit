@@ -769,10 +769,12 @@ impl SqliteRepositoryOperationJournal {
         }
         let policy = RepositoryObserverTrustPolicy::new(
             policy_id,
-            current
-                .snapshot
-                .iter()
-                .map(|(observer, versions)| (observer.clone(), versions.iter().cloned().collect::<Vec<_>>())),
+            current.snapshot.iter().map(|(observer, versions)| {
+                (
+                    observer.clone(),
+                    versions.iter().cloned().collect::<Vec<_>>(),
+                )
+            }),
         )?;
         self.start_authorized_retry_with_policy(
             guard,
@@ -3631,7 +3633,10 @@ mod tests {
             .register_observer_trust_policy(&root, &initial, 100)
             .unwrap();
         assert_eq!(first.revision, 1);
-        assert_eq!(first.status, RepositoryObserverTrustPolicyRevisionStatus::Active);
+        assert_eq!(
+            first.status,
+            RepositoryObserverTrustPolicyRevisionStatus::Active
+        );
         assert!(first.snapshot_integrity_valid);
         assert!(matches!(
             journal.register_observer_trust_policy(&root, &initial, 101),
@@ -3656,7 +3661,10 @@ mod tests {
             .revoke_observer_trust_policy(&root, "filesystem-observer", 2, 300)
             .unwrap();
         assert_eq!(revoked.revision, 3);
-        assert_eq!(revoked.status, RepositoryObserverTrustPolicyRevisionStatus::Revoked);
+        assert_eq!(
+            revoked.status,
+            RepositoryObserverTrustPolicyRevisionStatus::Revoked
+        );
         assert_eq!(revoked.snapshot_sha256, second.snapshot_sha256);
         assert!(matches!(
             journal.revise_observer_trust_policy(&root, &initial, 3, 301),
@@ -3667,7 +3675,10 @@ mod tests {
             .observer_trust_policy_history(&root, "filesystem-observer")
             .unwrap();
         assert_eq!(
-            history.iter().map(|record| record.revision).collect::<Vec<_>>(),
+            history
+                .iter()
+                .map(|record| record.revision)
+                .collect::<Vec<_>>(),
             vec![1, 2, 3]
         );
         assert!(history.iter().all(|record| record.snapshot_integrity_valid));

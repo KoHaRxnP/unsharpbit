@@ -1398,6 +1398,32 @@ journal does not authenticate the actor, and the filesystem may change after
 observation. Retry execution therefore still performs its exact-byte
 compare-and-swap under the exclusive repository lease.
 
+### Reconciliation observer provenance
+
+Schema version 6 adds an immutable
+`repository_operation_reconciliation_provenance` record keyed to a specific
+reconciliation. It captures a caller-supplied observer/provider ID, provider
+version, observation-run ID, observed-at timestamp, and provenance-recorded
+timestamp. `record_reconciliation_provenance()` attaches this metadata once;
+a second attachment is rejected. `reconciliation_observer_provenance()`
+reconstructs it and recomputes a versioned SHA-256 integrity digest.
+
+The digest detects accidental or direct-field inconsistency in the stored
+provenance tuple. It is not a digital signature, keyed MAC, or authenticated
+identity: a writer able to modify the SQLite database can also recompute the
+digest. Provider identifiers, versions, run IDs, and timestamps remain
+caller-supplied claims. Legacy reconciliation rows and rows without attached
+provenance remain valid historical records with provenance unavailable.
+
+**Important limitation:** this metadata is currently audit-only. It does not
+establish provider trust and must not be interpreted as authorization to retry.
+The existing retry authorization path still relies on its existing explicit
+reconciliation decision, concrete observed-state binding, and final
+compare-and-swap. A subsequent hardening step must introduce a separately
+configured observer trust policy and require trusted observer evidence before
+a retry authorization can be consumed; a boolean or trust label supplied by
+the observer itself would not be sufficient.
+
 ### Authorized mutation retry execution
 
 `RepositoryAdapter::apply_file_change_authorized_retry` executes an authorized

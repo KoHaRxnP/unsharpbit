@@ -158,6 +158,16 @@ pub struct RepositoryObserverTrustAssessmentRecord {
     pub assessed_at_unix_ms: u64,
 }
 
+struct RepositoryObserverTrustAssessmentInput<'a> {
+    original_operation_id: &'a str,
+    reconciliation_id: &'a str,
+    policy_id: &'a str,
+    observer_id: Option<&'a str>,
+    observer_version: Option<&'a str>,
+    outcome: RepositoryObserverTrustAssessmentOutcome,
+    assessed_at_unix_ms: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryReconciliationObserverMetadata {
     pub observer_id: String,
@@ -1378,14 +1388,17 @@ impl SqliteRepositoryOperationJournal {
     fn record_observer_trust_assessment(
         &self,
         guard: &RepositoryOperationGuard,
-        original_operation_id: &str,
-        reconciliation_id: &str,
-        policy_id: &str,
-        observer_id: Option<&str>,
-        observer_version: Option<&str>,
-        outcome: RepositoryObserverTrustAssessmentOutcome,
-        assessed_at_unix_ms: u64,
+        assessment: RepositoryObserverTrustAssessmentInput<'_>,
     ) -> Result<(), RepositoryOperationJournalError> {
+        let RepositoryObserverTrustAssessmentInput {
+            original_operation_id,
+            reconciliation_id,
+            policy_id,
+            observer_id,
+            observer_version,
+            outcome,
+            assessed_at_unix_ms,
+        } = assessment;
         let outcome = match outcome {
             RepositoryObserverTrustAssessmentOutcome::Trusted => "trusted",
             RepositoryObserverTrustAssessmentOutcome::MissingProvenance => "missing_provenance",
@@ -1546,13 +1559,15 @@ impl SqliteRepositoryOperationJournal {
         };
         self.record_observer_trust_assessment(
             guard,
-            original_operation_id,
-            reconciliation_id,
-            &trust_policy.policy_id,
-            observer_id.as_deref(),
-            observer_version.as_deref(),
-            assessment_outcome,
-            started_at_unix_ms,
+            RepositoryObserverTrustAssessmentInput {
+                original_operation_id,
+                reconciliation_id,
+                policy_id: &trust_policy.policy_id,
+                observer_id: observer_id.as_deref(),
+                observer_version: observer_version.as_deref(),
+                outcome: assessment_outcome,
+                assessed_at_unix_ms: started_at_unix_ms,
+            },
         )?;
         match assessment_outcome {
             RepositoryObserverTrustAssessmentOutcome::MissingProvenance

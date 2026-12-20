@@ -212,7 +212,7 @@ impl RepositoryOperationCoordinator {
     }
 
     fn lock_path_for(&self, root: &Path) -> PathBuf {
-        let digest = Sha256::digest(root.to_string_lossy().as_bytes());
+        let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
         let name = digest
             .iter()
             .map(|byte| format!("{byte:02x}"))

@@ -761,6 +761,46 @@ impl SqliteRepositoryOperationJournal {
         Ok(())
     }
 
+    /// Check that a one-use authorization was consumed for this exact retry
+    /// operation. The caller must already hold the repository operation lease.
+    pub fn retry_authorization_matches(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+        reconciliation_id: &str,
+        consumer_id: &str,
+    ) -> Result<bool, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let matches: Option<i64> = connection
+            .query_row(
+                "SELECT 1
+                 FROM repository_operation_retry_authorizations AS authorization
+                 JOIN repository_operations AS operation
+                   ON operation.repository_root=authorization.repository_root
+                  AND operation.operation_id=authorization.operation_id
+                 JOIN repository_operation_reconciliations AS reconciliation
+                   ON reconciliation.repository_root=authorization.repository_root
+                  AND reconciliation.operation_id=authorization.operation_id
+                  AND reconciliation.reconciliation_id=authorization.reconciliation_id
+                 WHERE authorization.repository_root=?1
+                   AND authorization.operation_id=?2
+                   AND authorization.reconciliation_id=?3
+                   AND authorization.consumer_id=?4
+                   AND operation.status='outcome_unknown'
+                   AND reconciliation.decision='authorize_retry'
+                   AND reconciliation.observation='expected_state_observed'",
+                params![
+                    root_key(repository_root.as_ref()),
+                    operation_id,
+                    reconciliation_id,
+                    consumer_id
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(matches.is_some())
+    }
+
     /// Return append-only reconciliation history in insertion order.
     pub fn reconciliations(
         &self,

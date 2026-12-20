@@ -1467,6 +1467,16 @@ mod tests {
             migrated[0].reason(),
             crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::Trusted
         );
+        let external_checkpoint = journal
+            .observer_trust_assessment_checkpoint(&temp.0, "original-mutation")
+            .unwrap();
+        assert!(journal
+            .verify_observer_trust_assessment_checkpoint(
+                &temp.0,
+                "original-mutation",
+                &external_checkpoint,
+            )
+            .unwrap());
 
         // A missing FK-backed revision link must not be mistaken for a
         // legacy caller-supplied policy assessment.
@@ -1493,6 +1503,20 @@ mod tests {
             tampered[0].reason(),
             crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::InconsistentStoredAssessment
         );
+        assert!(!journal
+            .verify_observer_trust_assessment_checkpoint(
+                &temp.0,
+                "original-mutation",
+                &external_checkpoint,
+            )
+            .unwrap());
+        assert!(!journal
+            .verify_observer_trust_assessment_checkpoint(
+                &temp.0,
+                "different-operation",
+                &external_checkpoint,
+            )
+            .unwrap());
     }
 
     #[test]

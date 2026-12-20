@@ -474,7 +474,8 @@ impl SqliteRepositoryOperationJournal {
             params![root, guard.operation_id()],
             |row| row.get(0),
         ).optional()?;
-        if status.as_deref() != Some("running") || guard.kind() != RepositoryOperationKind::Mutation {
+        if status.as_deref() != Some("running") || guard.kind() != RepositoryOperationKind::Mutation
+        {
             return Err(RepositoryOperationJournalError::OperationNotRunning);
         }
         transaction.execute(
@@ -483,10 +484,15 @@ impl SqliteRepositoryOperationJournal {
               expected_length, desired_present, desired_sha256, desired_length, recorded_at_unix_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
-                root, guard.operation_id(), relative_path.to_string_lossy(),
-                if expected.is_some() { 1i64 } else { 0i64 }, expected.as_ref().map(|v| v.0.as_str()),
-                expected.as_ref().map(|v| v.1), if desired.is_some() { 1i64 } else { 0i64 },
-                desired.as_ref().map(|v| v.0.as_str()), desired.as_ref().map(|v| v.1),
+                root,
+                guard.operation_id(),
+                relative_path.to_string_lossy(),
+                if expected.is_some() { 1i64 } else { 0i64 },
+                expected.as_ref().map(|v| v.0.as_str()),
+                expected.as_ref().map(|v| v.1),
+                if desired.is_some() { 1i64 } else { 0i64 },
+                desired.as_ref().map(|v| v.0.as_str()),
+                desired.as_ref().map(|v| v.1),
                 timestamp
             ],
         )?;
@@ -494,7 +500,12 @@ impl SqliteRepositoryOperationJournal {
             "INSERT INTO repository_operation_events
              (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
              VALUES (?1, ?2, 'mutation_intent_recorded', ?3, ?4)",
-            params![root, guard.operation_id(), timestamp, relative_path.to_string_lossy().as_ref()],
+            params![
+                root,
+                guard.operation_id(),
+                timestamp,
+                relative_path.to_string_lossy().as_ref()
+            ],
         )?;
         transaction.commit()?;
         Ok(())
@@ -507,51 +518,74 @@ impl SqliteRepositoryOperationJournal {
         operation_id: &str,
     ) -> Result<Option<RepositoryMutationIntent>, RepositoryOperationJournalError> {
         let connection = self.connect()?;
-        let row = connection.query_row(
-            "SELECT relative_path, expected_present, expected_sha256, expected_length,
-                    desired_present, desired_sha256, desired_length, recorded_at_unix_ms
-             FROM repository_operation_mutation_intents
-             WHERE repository_root=?1 AND operation_id=?2",
-            params![root_key(repository_root.as_ref()), operation_id],
-            |row| {
-                let expected_present: i64 = row.get(1)?;
-                let expected_length: Option<i64> = row.get(3)?;
-                let desired_present: i64 = row.get(4)?;
-                let desired_length: Option<i64> = row.get(6)?;
-                let timestamp: i64 = row.get(7)?;
-                Ok((
-                    row.get::<_, String>(0)?,
-                    expected_present,
-                    row.get::<_, Option<String>>(2)?,
-                    expected_length,
-                    desired_present,
-                    row.get::<_, Option<String>>(5)?,
-                    desired_length,
-                    timestamp,
-                ))
-            },
-        ).optional()?;
-        row.map(|(path, expected_present, expected_sha256, expected_length,
-                  desired_present, desired_sha256, desired_length, timestamp)| {
-            let expected_present = decode_presence(expected_present)?;
-            let desired_present = decode_presence(desired_present)?;
-            let expected_length = expected_length.map(u64::try_from).transpose()
-                .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue("negative expected length".into()))?;
-            let desired_length = desired_length.map(u64::try_from).transpose()
-                .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue("negative desired length".into()))?;
-            let recorded_at_unix_ms = u64::try_from(timestamp)
-                .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue("negative mutation intent timestamp".into()))?;
-            Ok(RepositoryMutationIntent {
-                relative_path: PathBuf::from(path),
+        let row = connection
+            .query_row(
+                "SELECT relative_path, expected_present, expected_sha256, expected_length,
+                        desired_present, desired_sha256, desired_length, recorded_at_unix_ms
+                 FROM repository_operation_mutation_intents
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root_key(repository_root.as_ref()), operation_id],
+                |row| {
+                    let expected_present: i64 = row.get(1)?;
+                    let expected_length: Option<i64> = row.get(3)?;
+                    let desired_present: i64 = row.get(4)?;
+                    let desired_length: Option<i64> = row.get(6)?;
+                    let timestamp: i64 = row.get(7)?;
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        expected_present,
+                        row.get::<_, Option<String>>(2)?,
+                        expected_length,
+                        desired_present,
+                        row.get::<_, Option<String>>(5)?,
+                        desired_length,
+                        timestamp,
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(
+            |(
+                path,
                 expected_present,
                 expected_sha256,
                 expected_length,
                 desired_present,
                 desired_sha256,
                 desired_length,
-                recorded_at_unix_ms,
-            })
-        }).transpose()
+                timestamp,
+            )| {
+                let expected_present = decode_presence(expected_present)?;
+                let desired_present = decode_presence(desired_present)?;
+                let expected_length =
+                    expected_length.map(u64::try_from).transpose().map_err(|_| {
+                        RepositoryOperationJournalError::InvalidStoredValue(
+                            "negative expected length".into(),
+                        )
+                    })?;
+                let desired_length = desired_length.map(u64::try_from).transpose().map_err(|_| {
+                    RepositoryOperationJournalError::InvalidStoredValue(
+                        "negative desired length".into(),
+                    )
+                })?;
+                let recorded_at_unix_ms = u64::try_from(timestamp).map_err(|_| {
+                    RepositoryOperationJournalError::InvalidStoredValue(
+                        "negative mutation intent timestamp".into(),
+                    )
+                })?;
+                Ok(RepositoryMutationIntent {
+                    relative_path: PathBuf::from(path),
+                    expected_present,
+                    expected_sha256,
+                    expected_length,
+                    desired_present,
+                    desired_sha256,
+                    desired_length,
+                    recorded_at_unix_ms,
+                })
+            },
+        )
+        .transpose()
     }
 
     /// Persist an explicit reconciliation assessment for an OutcomeUnknown
@@ -937,14 +971,30 @@ mod tests {
         let root = temp("intent-root");
         let database = temp("intent-db").join("journal.sqlite");
         let lock_directory = temp("intent-locks");
-        let coordinator = RepositoryOperationCoordinator::with_lock_directory(&lock_directory).unwrap();
+        let coordinator =
+            RepositoryOperationCoordinator::with_lock_directory(&lock_directory).unwrap();
         let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
-        let guard = coordinator.acquire(&root, "mutation-with-intent", RepositoryOperationKind::Mutation).unwrap();
+        let guard = coordinator
+            .acquire(
+                &root,
+                "mutation-with-intent",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
         journal.start(&guard, 100, None).unwrap();
-        journal.record_mutation_intent(
-            &guard, Path::new("src/main.rs"), Some(b"before"), Some(b"after"), 101
-        ).unwrap();
-        let intent = journal.mutation_intent(&root, "mutation-with-intent").unwrap().unwrap();
+        journal
+            .record_mutation_intent(
+                &guard,
+                Path::new("src/main.rs"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        let intent = journal
+            .mutation_intent(&root, "mutation-with-intent")
+            .unwrap()
+            .unwrap();
         assert_eq!(intent.relative_path, PathBuf::from("src/main.rs"));
         assert!(intent.expected_present);
         assert!(intent.desired_present);

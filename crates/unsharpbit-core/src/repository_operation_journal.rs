@@ -230,7 +230,8 @@ impl RepositoryObserverTrustAssessmentRecord {
                     }
                     Some(versions)
                         if versions.contains(observer_version)
-                            && self.outcome == RepositoryObserverTrustAssessmentOutcome::Trusted =>
+                            && self.outcome
+                                == RepositoryObserverTrustAssessmentOutcome::Trusted =>
                     {
                         RepositoryObserverTrustAssessmentReason::Trusted
                     }
@@ -1466,9 +1467,9 @@ impl SqliteRepositoryOperationJournal {
                 policy_snapshot_json,
                 policy_snapshot_sha256,
             ) = row?;
-            let policy_snapshot = policy_snapshot_json
-                .as_deref()
-                .and_then(|json| serde_json::from_str::<BTreeMap<String, BTreeSet<String>>>(json).ok());
+            let policy_snapshot = policy_snapshot_json.as_deref().and_then(|json| {
+                serde_json::from_str::<BTreeMap<String, BTreeSet<String>>>(json).ok()
+            });
             let policy_snapshot_integrity_valid = match (
                 policy_snapshot_json.as_deref(),
                 policy_snapshot_sha256.as_deref(),

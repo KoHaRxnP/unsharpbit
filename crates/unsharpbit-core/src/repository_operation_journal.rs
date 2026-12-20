@@ -737,6 +737,44 @@ impl SqliteRepositoryOperationJournal {
         })
     }
 
+    /// Load the latest active registered policy and apply it to a retry.
+    /// Unlike the compatibility API, this path refuses unregistered or revoked
+    /// policies and requires the supplied policy ID to identify a registered
+    /// revision for this repository.
+    pub fn start_authorized_retry_with_registered_policy(
+        &self,
+        guard: &RepositoryOperationGuard,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        started_at_unix_ms: u64,
+        policy_id: &str,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        let history = self.observer_trust_policy_history(guard.repository_root(), policy_id)?;
+        let Some(current) = history.last() else {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevisionConflict);
+        };
+        if current.status == RepositoryObserverTrustPolicyRevisionStatus::Revoked {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicyRevoked);
+        }
+        if !current.snapshot_integrity_valid {
+            return Err(RepositoryOperationJournalError::ObserverTrustPolicySnapshotMismatch);
+        }
+        let policy = RepositoryObserverTrustPolicy::new(
+            policy_id,
+            current
+                .snapshot
+                .iter()
+                .map(|(observer, versions)| (observer.clone(), versions.iter().cloned().collect::<Vec<_>>())),
+        )?;
+        self.start_authorized_retry_with_policy(
+            guard,
+            original_operation_id,
+            reconciliation_id,
+            started_at_unix_ms,
+            &policy,
+        )
+    }
+
     /// Return all immutable revisions, including revoked revisions, in order.
     pub fn observer_trust_policy_history(
         &self,
@@ -778,8 +816,8 @@ impl SqliteRepositoryOperationJournal {
         for row in rows {
             let (revision, status, snapshot_json, snapshot_sha256, created_at, supersedes_revision) = row?;
             let snapshot = serde_json::from_str(&snapshot_json).ok();
-            let snapshot_integrity_valid =
-                observer_trust_policy_snapshot_digest(&snapshot_json) == snapshot_sha256;
+            let snapshot_integrity_valid = snapshot.is_some()
+                && observer_trust_policy_snapshot_digest(&snapshot_json) == snapshot_sha256;
             history.push(RepositoryObserverTrustPolicyRevisionRecord {
                 policy_id: policy_id.to_owned(),
                 revision,

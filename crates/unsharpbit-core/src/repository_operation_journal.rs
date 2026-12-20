@@ -7,6 +7,7 @@ use crate::repository_operation::{
     RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationGuard,
     RepositoryOperationKind,
 };
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::{
@@ -197,6 +198,67 @@ pub struct RepositoryObserverTrustAssessmentCheckpoint {
     pub original_operation_id: String,
     pub last_sequence: Option<i64>,
     pub digest: String,
+}
+
+impl RepositoryObserverTrustAssessmentCheckpoint {
+    /// Sign a checkpoint using an externally managed Ed25519 signing key.
+    /// The caller is responsible for keeping the seed outside the journal.
+    pub fn sign(
+        &self,
+        key_id: impl Into<String>,
+        signing_key: &SigningKey,
+    ) -> SignedRepositoryObserverTrustAssessmentCheckpoint {
+        let key_id = key_id.into();
+        let signature = signing_key.sign(&self.signing_payload(&key_id));
+        SignedRepositoryObserverTrustAssessmentCheckpoint {
+            checkpoint: self.clone(),
+            key_id,
+            public_key: signing_key.verifying_key().to_bytes(),
+            signature: signature.to_bytes().to_vec(),
+        }
+    }
+
+    fn signing_payload(&self, key_id: &str) -> Vec<u8> {
+        let mut payload = b"unsharpbit-observer-trust-signed-checkpoint-v1\\0".to_vec();
+        for field in [
+            key_id.as_bytes(),
+            self.repository_root.as_bytes(),
+            self.original_operation_id.as_bytes(),
+            self.digest.as_bytes(),
+        ] {
+            payload.extend_from_slice(&(field.len() as u64).to_be_bytes());
+            payload.extend_from_slice(field);
+        }
+        payload.extend_from_slice(&self.last_sequence.unwrap_or(0).to_be_bytes());
+        payload.push(u8::from(self.last_sequence.is_some()));
+        payload
+    }
+}
+
+/// A portable checkpoint signed by an externally managed Ed25519 key.
+/// The public key is descriptive; verification must pin the expected key separately.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SignedRepositoryObserverTrustAssessmentCheckpoint {
+    pub checkpoint: RepositoryObserverTrustAssessmentCheckpoint,
+    pub key_id: String,
+    pub public_key: [u8; 32],
+    pub signature: Vec<u8>,
+}
+
+impl SignedRepositoryObserverTrustAssessmentCheckpoint {
+    /// Verify against a separately trusted key and exact key identifier.
+    pub fn verify(&self, expected_key_id: &str, trusted_key: &VerifyingKey) -> bool {
+        if self.key_id != expected_key_id || self.public_key != trusted_key.to_bytes() {
+            return false;
+        }
+        let Ok(signature_bytes) = <[u8; 64]>::try_from(self.signature.as_slice()) else {
+            return false;
+        };
+        let signature = Signature::from_bytes(&signature_bytes);
+        trusted_key
+            .verify(&self.checkpoint.signing_payload(&self.key_id), &signature)
+            .is_ok()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

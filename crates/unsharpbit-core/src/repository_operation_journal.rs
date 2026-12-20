@@ -2403,6 +2403,69 @@ impl SqliteRepositoryOperationJournal {
         }
     }
 
+    /// Execute a retry using the latest active repository-registered trust policy.
+    pub fn execute_authorized_retry_with_registered_policy<T, E, F>(
+        &self,
+        coordinator: &RepositoryOperationCoordinator,
+        repository_root: impl AsRef<Path>,
+        retry_operation_id: impl Into<String>,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        policy_id: &str,
+        operation: F,
+    ) -> Result<T, JournaledRepositoryOperationError<E>>
+    where
+        F: FnOnce(&RepositoryOperationGuard) -> Result<T, E>,
+    {
+        let retry_operation_id = retry_operation_id.into();
+        let guard = coordinator
+            .acquire(
+                repository_root,
+                retry_operation_id,
+                RepositoryOperationKind::Mutation,
+            )
+            .map_err(JournaledRepositoryOperationError::Coordination)?;
+        let started_at =
+            current_unix_ms().map_err(JournaledRepositoryOperationError::JournalStart)?;
+        self.start_authorized_retry_with_registered_policy(
+            &guard,
+            original_operation_id,
+            reconciliation_id,
+            started_at,
+            policy_id,
+        )
+        .map_err(JournaledRepositoryOperationError::JournalStart)?;
+
+        match operation(&guard) {
+            Ok(value) => {
+                let finished_at = current_unix_ms()
+                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                self.succeed(
+                    &guard,
+                    finished_at,
+                    Some("authorized retry returned successfully"),
+                )
+                .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                Ok(value)
+            }
+            Err(operation_error) => {
+                let finished_at = current_unix_ms()
+                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                match self.fail(
+                    &guard,
+                    finished_at,
+                    Some("authorized retry closure returned an error"),
+                ) {
+                    Ok(()) => Err(JournaledRepositoryOperationError::Operation(operation_error)),
+                    Err(journal) => Err(JournaledRepositoryOperationError::OperationAndJournal {
+                        operation: operation_error,
+                        journal,
+                    }),
+                }
+            }
+        }
+    }
+
     /// Atomically consume a previously recorded retry authorization exactly once.
     /// This grants a one-use claim only; it does not perform the mutation.
     pub fn consume_retry_authorization(

@@ -354,10 +354,7 @@ impl RepositoryAdapter {
         coordinator: &RepositoryOperationCoordinator,
         journal: &SqliteRepositoryOperationJournal,
         operation_id: impl Into<String>,
-    ) -> Result<
-        RepositoryChangeOutcome,
-        JournaledRepositoryOperationError<RepositoryError>,
-    > {
+    ) -> Result<RepositoryChangeOutcome, JournaledRepositoryOperationError<RepositoryError>> {
         journal.execute(
             coordinator,
             &self.root,
@@ -753,7 +750,10 @@ mod tests {
         assert_eq!(fs::read(temp.0.join("config.txt")).unwrap(), b"after");
         let record = journal.get(&temp.0, "mutation-1").unwrap().unwrap();
         assert_eq!(record.kind, RepositoryOperationKind::Mutation);
-        assert_eq!(record.status, crate::repository_operation_journal::RepositoryOperationStatus::Succeeded);
+        assert_eq!(
+            record.status,
+            crate::repository_operation_journal::RepositoryOperationStatus::Succeeded
+        );
         assert_eq!(journal.events(&temp.0, "mutation-1").unwrap().len(), 2);
         assert!(coordinator.active_operation(&temp.0).unwrap().is_none());
     }

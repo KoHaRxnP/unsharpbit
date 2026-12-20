@@ -1826,8 +1826,25 @@ mod tests {
             journal
                 .reconciliation_observed_state(&root, "uncertain-mutation", "reconcile-state-1")
                 .unwrap(),
-            Some(state)
+            Some(state.clone())
         );
+        let audit = journal
+            .reconciliation_audit_record(
+                &root,
+                "uncertain-mutation",
+                "reconcile-state-1",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(audit.repository_root, root.to_string_lossy());
+        assert_eq!(audit.intent.relative_path, PathBuf::from("config.toml"));
+        assert!(audit.intent.expected_present);
+        assert_eq!(
+            audit.intent.expected_sha256,
+            Some(format!("{:x}", Sha256::digest(b"before")))
+        );
+        assert_eq!(audit.observed_state, state);
+        assert!(audit.classification_matches_state);
         assert!(matches!(
             journal.record_reconciliation_with_state(
                 &root,

@@ -1470,7 +1470,7 @@ visible without its corresponding snapshot (or vice versa).
 ### Observer trust policy lifecycle
 
 The journal also maintains an optional repository-scoped policy registry
-(schema version 9). A policy ID is registered once at revision 1. Changes are
+(schema version 10). A policy ID is registered once at revision 1. Changes are
 appended as new revisions with an explicit expected-current-revision check;
 stale writers cannot silently replace a newer policy. Revocation appends a
 terminal `revoked` revision that retains the last allowlist for audit purposes.
@@ -1491,9 +1491,13 @@ revocation rather than silently restoring trust. A revoked built-in policy
 therefore blocks further authorized retries until an explicit policy lifecycle
 decision is made by the caller.
 
-Assessment records continue to preserve the exact allowlist snapshot used for
-each decision. This allows historical decisions to be compared with later
-policy revisions without reinterpreting old outcomes under today's policy.
+Assessment records preserve both the exact allowlist snapshot and, when the
+registered-policy path is used, a direct `policy_revision` reference. The
+revision link is stored in the same transaction as the assessment and enforced
+by foreign keys against the repository-scoped immutable policy registry.
+Legacy caller-managed policies remain explicitly unbound (`policy_revision =
+None`). Historical assessments can therefore identify the exact registered
+revision that made the decision without inferring it from a matching snapshot.
 The registry is an audit/configuration mechanism, not authenticated identity
 or a security boundary: database writers can rewrite records and recompute
 unkeyed hashes. The caller remains responsible for protecting the SQLite

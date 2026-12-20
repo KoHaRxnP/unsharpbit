@@ -1936,12 +1936,11 @@ impl SqliteRepositoryOperationJournal {
         original_operation_id: &str,
     ) -> Result<RepositoryObserverTrustAssessmentCheckpoint, RepositoryOperationJournalError> {
         let root = root_key(repository_root.as_ref());
-        let (last_sequence, digest) =
-            self.observer_trust_assessment_checkpoint_digest(
-                &root,
-                original_operation_id,
-                i64::MAX,
-            )?;
+        let (last_sequence, digest) = self.observer_trust_assessment_checkpoint_digest(
+            &root,
+            original_operation_id,
+            i64::MAX,
+        )?;
         Ok(RepositoryObserverTrustAssessmentCheckpoint {
             repository_root: root,
             original_operation_id: original_operation_id.to_owned(),

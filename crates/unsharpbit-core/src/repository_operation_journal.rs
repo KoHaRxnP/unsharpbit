@@ -100,20 +100,41 @@ pub struct RepositoryObserverTrustPolicy {
     trusted_observers: BTreeMap<String, BTreeSet<String>>,
 }
 impl RepositoryObserverTrustPolicy {
-    pub fn new<I, V, S>(policy_id: impl Into<String>, observers: I) -> Result<Self, RepositoryOperationJournalError>
-    where I: IntoIterator<Item=(S,V)>, V: IntoIterator<Item=S>, S: Into<String> {
-        let policy_id=policy_id.into();
-        if policy_id.trim().is_empty() { return Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy); }
-        let mut trusted_observers=BTreeMap::new();
+    pub fn new<I, V, S>(
+        policy_id: impl Into<String>,
+        observers: I,
+    ) -> Result<Self, RepositoryOperationJournalError>
+    where
+        I: IntoIterator<Item = (S, V)>,
+        V: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let policy_id = policy_id.into();
+        if policy_id.trim().is_empty() {
+            return Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy);
+        }
+        let mut trusted_observers = BTreeMap::new();
         for (id, versions) in observers {
-            let id=id.into(); let versions:BTreeSet<String>=versions.into_iter().map(Into::into).collect();
-            if id.trim().is_empty() || versions.is_empty() || versions.iter().any(|v|v.trim().is_empty()) || trusted_observers.insert(id,versions).is_some() {
+            let id = id.into();
+            let versions: BTreeSet<String> = versions.into_iter().map(Into::into).collect();
+            if id.trim().is_empty()
+                || versions.is_empty()
+                || versions.iter().any(|v| v.trim().is_empty())
+                || trusted_observers.insert(id, versions).is_some()
+            {
                 return Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy);
             }
         }
-        Ok(Self{policy_id,trusted_observers})
+        Ok(Self {
+            policy_id,
+            trusted_observers,
+        })
     }
-    fn allows(&self,id:&str,version:&str)->bool { self.trusted_observers.get(id).is_some_and(|v|v.contains(version)) }
+    fn allows(&self, id: &str, version: &str) -> bool {
+        self.trusted_observers
+            .get(id)
+            .is_some_and(|v| v.contains(version))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1232,14 +1253,32 @@ impl SqliteRepositoryOperationJournal {
     /// Atomically consume the original operation's retry authorization and
     /// create the new Running retry operation. Both records commit or neither
     /// does. The caller must hold the repository's exclusive operation lease.
-        pub fn start_authorized_retry(&self, guard:&RepositoryOperationGuard, original_operation_id:&str, reconciliation_id:&str, started_at_unix_ms:u64) -> Result<(),RepositoryOperationJournalError> {
-        let deny=RepositoryObserverTrustPolicy::new("deny-by-default",std::iter::empty::<(String,Vec<String>)>())?;
-        self.start_authorized_retry_with_policy(guard,original_operation_id,reconciliation_id,started_at_unix_ms,&deny)
+        pub fn start_authorized_retry(
+        &self,
+        guard: &RepositoryOperationGuard,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        started_at_unix_ms: u64,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        let deny = RepositoryObserverTrustPolicy::new(
+            "deny-by-default",
+            std::iter::empty::<(String, Vec<String>)>(),
+        )?;
+        self.start_authorized_retry_with_policy(
+            guard,
+            original_operation_id,
+            reconciliation_id,
+            started_at_unix_ms,
+            &deny,
+        )
     }
 
-pub fn start_authorized_retry_with_policy(
-        &self, guard: &RepositoryOperationGuard, original_operation_id: &str,
-        reconciliation_id: &str, started_at_unix_ms: u64,
+    pub fn start_authorized_retry_with_policy(
+        &self,
+        guard: &RepositoryOperationGuard,
+        original_operation_id: &str,
+        reconciliation_id: &str,
+        started_at_unix_ms: u64,
         trust_policy: &RepositoryObserverTrustPolicy,
     ) -> Result<(), RepositoryOperationJournalError> {
         if guard.kind() != RepositoryOperationKind::Mutation
@@ -1328,13 +1367,49 @@ pub fn start_authorized_retry_with_policy(
         let provenance = transaction.query_row(
             "SELECT observer_id, observer_version, observation_run_id, observed_at_unix_ms, recorded_at_unix_ms, integrity_sha256 FROM repository_operation_reconciliation_provenance WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3",
             params![root, original_operation_id, reconciliation_id],
-            |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,i64>(4)?,row.get::<_,String>(5)?)),
-        ).optional()?.ok_or(RepositoryOperationJournalError::MissingObserverProvenance)?;
-        let observed_at=u64::try_from(provenance.3).map_err(|_|RepositoryOperationJournalError::InvalidStoredValue("negative observer timestamp".into()))?;
-        let recorded_at=u64::try_from(provenance.4).map_err(|_|RepositoryOperationJournalError::InvalidStoredValue("negative provenance timestamp".into()))?;
-        let metadata=RepositoryReconciliationObserverMetadata{observer_id:provenance.0.clone(),observer_version:provenance.1.clone(),observation_run_id:provenance.2,observed_at_unix_ms:observed_at,recorded_at_unix_ms:recorded_at};
-        if provenance.5 != reconciliation_provenance_digest(&root,original_operation_id,reconciliation_id,&metadata) { return Err(RepositoryOperationJournalError::MissingObserverProvenance); }
-        if !trust_policy.allows(&metadata.observer_id,&metadata.observer_version) { return Err(RepositoryOperationJournalError::UntrustedObserver); }
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(RepositoryOperationJournalError::MissingObserverProvenance)?;
+        let observed_at = u64::try_from(provenance.3).map_err(|_| {
+            RepositoryOperationJournalError::InvalidStoredValue(
+                "negative observer timestamp".into(),
+            )
+        })?;
+        let recorded_at = u64::try_from(provenance.4).map_err(|_| {
+            RepositoryOperationJournalError::InvalidStoredValue(
+                "negative provenance timestamp".into(),
+            )
+        })?;
+        let metadata = RepositoryReconciliationObserverMetadata {
+            observer_id: provenance.0.clone(),
+            observer_version: provenance.1.clone(),
+            observation_run_id: provenance.2,
+            observed_at_unix_ms: observed_at,
+            recorded_at_unix_ms: recorded_at,
+        };
+        if provenance.5
+            != reconciliation_provenance_digest(
+                &root,
+                original_operation_id,
+                reconciliation_id,
+                &metadata,
+            )
+        {
+            return Err(RepositoryOperationJournalError::MissingObserverProvenance);
+        }
+        if !trust_policy.allows(&metadata.observer_id, &metadata.observer_version) {
+            return Err(RepositoryOperationJournalError::UntrustedObserver);
+        }
         transaction.execute(
             "INSERT INTO repository_operation_events
              (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)

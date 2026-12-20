@@ -417,6 +417,80 @@ mod tests {
     }
 
     #[test]
+    fn child_process_holds_os_lock() {
+        let Ok(root) = std::env::var("UNSHARPBIT_LOCK_TEST_ROOT") else {
+            return;
+        };
+        let lock_directory = std::env::var("UNSHARPBIT_LOCK_TEST_DIRECTORY").unwrap();
+        let ready = std::env::var("UNSHARPBIT_LOCK_TEST_READY").unwrap();
+        let coordinator =
+            RepositoryOperationCoordinator::with_lock_directory(lock_directory).unwrap();
+        let _guard = coordinator
+            .acquire(
+                root,
+                "child-process-owner",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        fs::write(ready, b"ready").unwrap();
+        loop {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    #[test]
+    fn operating_system_releases_lock_after_owner_process_terminates() {
+        use std::process::{Command, Stdio};
+
+        let root = temporary_directory("process-death-root");
+        let lock_directory = temporary_directory("process-death-locks");
+        let ready = lock_directory.join("child-ready");
+        let current_exe = std::env::current_exe().unwrap();
+        let mut child = Command::new(current_exe)
+            .args([
+                "--exact",
+                "repository_operation::tests::child_process_holds_os_lock",
+                "--nocapture",
+            ])
+            .env("UNSHARPBIT_LOCK_TEST_ROOT", &root)
+            .env("UNSHARPBIT_LOCK_TEST_DIRECTORY", &lock_directory)
+            .env("UNSHARPBIT_LOCK_TEST_READY", &ready)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ready.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("lock-holder child exited before acquiring its lock: {status}");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready.exists(), "child did not acquire its OS lock in time");
+
+        let parent = RepositoryOperationCoordinator::with_lock_directory(&lock_directory).unwrap();
+        assert!(matches!(
+            parent.acquire(&root, "parent-before-kill", RepositoryOperationKind::Verification),
+            Err(RepositoryCoordinationError::LockBusy(_))
+        ));
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        let recovered = parent
+            .acquire(
+                &root,
+                "parent-after-kill",
+                RepositoryOperationKind::Verification,
+            )
+            .unwrap();
+        drop(recovered);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(lock_directory).unwrap();
+    }
+
+    #[test]
     fn acquisition_timeout_is_bounded() {
         let root = temporary_directory("lock-timeout");
         let lock_dir = temporary_directory("lock-timeout-dir");

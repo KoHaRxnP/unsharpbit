@@ -1439,6 +1439,47 @@ impl SqliteRepositoryOperationJournal {
         let timestamp = to_sql_timestamp(started_at_unix_ms)?;
         let root = root_key(guard.repository_root());
 
+        // Validate the operation and its concrete expected-state observation
+        // before recording a trust assessment. Invalid retry requests are not
+        // observer-policy decisions and must retain their specific error.
+        let preflight = self.connect()?;
+        let original_status: Option<String> = preflight
+            .query_row(
+                "SELECT status FROM repository_operations
+                 WHERE repository_root=?1 AND operation_id=?2",
+                params![root, original_operation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if original_status.as_deref() != Some("outcome_unknown") {
+            return Err(RepositoryOperationJournalError::OperationNotOutcomeUnknown);
+        }
+        let authorized_state_matches: Option<i64> = preflight
+            .query_row(
+                "SELECT 1
+                 FROM repository_operation_mutation_intents AS i
+                 JOIN repository_operation_reconciliations AS r
+                   ON r.repository_root=i.repository_root AND r.operation_id=i.operation_id
+                 JOIN repository_operation_reconciliation_states AS s
+                   ON s.repository_root=r.repository_root
+                  AND s.operation_id=r.operation_id
+                  AND s.reconciliation_id=r.reconciliation_id
+                 WHERE i.repository_root=?1 AND i.operation_id=?2
+                   AND r.reconciliation_id=?3
+                   AND r.decision='authorize_retry'
+                   AND r.observation='expected_state_observed'
+                   AND i.expected_present IS s.observed_present
+                   AND i.expected_sha256 IS s.observed_sha256
+                   AND i.expected_length IS s.observed_length",
+                params![root, original_operation_id, reconciliation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if authorized_state_matches.is_none() {
+            return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
+        }
+        drop(preflight);
+
         let retry_exists: Option<i64> = self.connect()?.query_row(
             "SELECT 1 FROM repository_operations
              WHERE repository_root=?1 AND operation_id=?2",

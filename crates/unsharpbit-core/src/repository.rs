@@ -13,7 +13,7 @@ use crate::{
     repository_operation_journal::{
         JournaledRepositoryOperationError, RepositoryOperationStatus,
         RepositoryReconciliationDecision, RepositoryReconciliationObservation,
-        SqliteRepositoryOperationJournal,
+        RepositoryReconciliationObservedState, SqliteRepositoryOperationJournal,
     },
 };
 use std::{
@@ -596,8 +596,13 @@ impl RepositoryAdapter {
             )
             .map_err(RepositoryError::Coordination)?;
         let observation = self.observe_mutation_intent(journal, operation_id)?;
+        let observed_state = RepositoryReconciliationObservedState {
+            present: observation.observed_present,
+            sha256: observation.observed_sha256.clone(),
+            length: observation.observed_length,
+        };
         journal
-            .record_reconciliation(
+            .record_reconciliation_with_state(
                 &self.root,
                 operation_id,
                 reconciliation_id,
@@ -605,6 +610,7 @@ impl RepositoryAdapter {
                 decision,
                 occurred_at_unix_ms,
                 evidence_note,
+                &observed_state,
             )
             .map_err(RepositoryError::Journal)?;
         drop(guard);

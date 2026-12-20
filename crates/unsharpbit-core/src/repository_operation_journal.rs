@@ -570,7 +570,8 @@ mod tests {
         let database = std::env::var("UNSHARPBIT_JOURNAL_TEST_DATABASE").unwrap();
         let lock_directory = std::env::var("UNSHARPBIT_JOURNAL_TEST_LOCKS").unwrap();
         let ready = std::env::var("UNSHARPBIT_JOURNAL_TEST_READY").unwrap();
-        let coordinator = RepositoryOperationCoordinator::with_lock_directory(lock_directory).unwrap();
+        let coordinator =
+            RepositoryOperationCoordinator::with_lock_directory(lock_directory).unwrap();
         let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
         let guard = coordinator
             .acquire(root, "crashed-owner", RepositoryOperationKind::Mutation)

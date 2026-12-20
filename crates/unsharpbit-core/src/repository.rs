@@ -440,26 +440,13 @@ impl RepositoryAdapter {
         retry_operation_id: impl Into<String>,
     ) -> Result<RepositoryChangeOutcome, JournaledRepositoryOperationError<RepositoryError>> {
         let retry_operation_id = retry_operation_id.into();
-        journal.execute(
+        journal.execute_authorized_retry(
             coordinator,
             &self.root,
-            retry_operation_id.clone(),
-            RepositoryOperationKind::Mutation,
-            None,
+            retry_operation_id,
+            original_operation_id,
+            reconciliation_id,
             |guard| {
-                let authorized = journal
-                    .retry_authorization_matches(
-                        &self.root,
-                        original_operation_id,
-                        reconciliation_id,
-                        &retry_operation_id,
-                    )
-                    .map_err(RepositoryError::Journal)?;
-                if !authorized {
-                    return Err(RepositoryError::Journal(
-                        crate::repository_operation_journal::RepositoryOperationJournalError::RetryAuthorizationUnavailable,
-                    ));
-                }
                 let original_intent = journal
                     .mutation_intent(&self.root, original_operation_id)
                     .map_err(RepositoryError::Journal)?

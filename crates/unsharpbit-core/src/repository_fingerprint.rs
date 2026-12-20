@@ -72,12 +72,17 @@ pub fn fingerprint_repository(
     }
 
     let mut hasher = Sha256::new();
-    hasher.update(b"unsharpbit-repository-fingerprint-v1\0");
+    hasher.update(b"unsharpbit-repository-fingerprint-v2\0");
     let mut file_count = 0usize;
     let mut directory_count = 0usize;
     let mut total_bytes = 0u64;
 
     for entry in &snapshot.entries {
+        // Cargo writes build products under the conventional workspace target
+        // directory. They are outputs of verification, not source inputs.
+        if entry.path == "target" || entry.path.starts_with("target/") {
+            continue;
+        }
         let path = entry.path.as_bytes();
         hasher.update((path.len() as u64).to_le_bytes());
         hasher.update(path);
@@ -127,7 +132,7 @@ pub fn fingerprint_repository(
     }
 
     Ok(RepositoryFingerprint {
-        resource_id: format!("sha256:unsharpbit-repository-v1:{hex}"),
+        resource_id: format!("sha256:unsharpbit-repository-v2:{hex}"),
         file_count,
         directory_count,
         total_bytes,
@@ -172,6 +177,22 @@ mod tests {
         fs::write(root.join("a.txt"), b"changed").unwrap();
         let changed = fingerprint_repository(&root, limits).unwrap();
         assert_ne!(first.resource_id, changed.resource_id);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fingerprint_ignores_cargo_build_outputs_under_target() {
+        let root = temporary_directory("target-output");
+        fs::write(root.join("Cargo.toml"), b"[workspace]").unwrap();
+        let first = fingerprint_repository(&root, RepositoryFingerprintLimits::default()).unwrap();
+
+        fs::create_dir_all(root.join("target/debug")).unwrap();
+        fs::write(root.join("target/debug/build-output"), b"generated").unwrap();
+        let after_build_output = fingerprint_repository(&root, RepositoryFingerprintLimits::default()).unwrap();
+
+        assert_eq!(first.resource_id, after_build_output.resource_id);
+        assert_eq!(after_build_output.file_count, 1);
+        assert_eq!(after_build_output.total_bytes, 11);
         fs::remove_dir_all(root).unwrap();
     }
 

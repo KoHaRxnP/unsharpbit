@@ -39,6 +39,7 @@ pub struct RepositoryOperationCoordinator {
     active: Arc<Mutex<BTreeMap<PathBuf, ActiveRepositoryOperation>>>,
 }
 
+#[derive(Debug)]
 pub struct RepositoryOperationGuard {
     active: Arc<Mutex<BTreeMap<PathBuf, ActiveRepositoryOperation>>>,
     root: PathBuf,

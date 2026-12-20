@@ -8,6 +8,7 @@ use crate::repository_operation::{
     RepositoryOperationKind,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -89,6 +90,24 @@ pub struct RepositoryOperationReconciliation {
     pub decision: RepositoryReconciliationDecision,
     pub occurred_at_unix_ms: u64,
     pub evidence_note: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryReconciliationObserverProvenance {
+    /// Caller-supplied observer/provider identifier; not an authenticated identity.
+    pub observer_id: String,
+    /// Caller-supplied implementation or protocol version.
+    pub observer_version: String,
+    /// Unique identifier for the observation invocation.
+    pub observation_run_id: String,
+    /// Caller-supplied time at which the observer performed the read.
+    pub observed_at_unix_ms: u64,
+    /// Time at which this provenance was attached to the journal record.
+    pub recorded_at_unix_ms: u64,
+    /// SHA-256 over the canonical provenance fields and reconciliation key.
+    pub integrity_sha256: String,
+    /// True only when the stored fields reproduce the integrity digest.
+    pub integrity_valid: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -258,7 +277,21 @@ impl SqliteRepositoryOperationJournal {
                 FOREIGN KEY(repository_root, operation_id, reconciliation_id)
                     REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id)
             );
-            PRAGMA user_version = 5;"
+            CREATE TABLE IF NOT EXISTS repository_operation_reconciliation_provenance (
+                repository_root TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                reconciliation_id TEXT NOT NULL,
+                observer_id TEXT NOT NULL CHECK(length(trim(observer_id)) > 0),
+                observer_version TEXT NOT NULL CHECK(length(trim(observer_version)) > 0),
+                observation_run_id TEXT NOT NULL CHECK(length(trim(observation_run_id)) > 0),
+                observed_at_unix_ms INTEGER NOT NULL CHECK(observed_at_unix_ms >= 0),
+                recorded_at_unix_ms INTEGER NOT NULL CHECK(recorded_at_unix_ms >= 0),
+                integrity_sha256 TEXT NOT NULL CHECK(length(integrity_sha256) = 64),
+                PRIMARY KEY(repository_root, operation_id, reconciliation_id),
+                FOREIGN KEY(repository_root, operation_id, reconciliation_id)
+                    REFERENCES repository_operation_reconciliations(repository_root, operation_id, reconciliation_id)
+            );
+            PRAGMA user_version = 6;"
         )?;
         Ok(journal)
     }
@@ -1029,6 +1062,121 @@ impl SqliteRepositoryOperationJournal {
         }))
     }
 
+    /// Attach immutable, caller-supplied observer provenance to an existing
+    /// reconciliation. This metadata is auditable but does not authenticate
+    /// the observer or establish that it is trusted for retry authorization.
+    pub fn record_reconciliation_provenance(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+        reconciliation_id: &str,
+        observer_id: &str,
+        observer_version: &str,
+        observation_run_id: &str,
+        observed_at_unix_ms: u64,
+        recorded_at_unix_ms: u64,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        if operation_id.trim().is_empty()
+            || reconciliation_id.trim().is_empty()
+            || observer_id.trim().is_empty()
+            || observer_version.trim().is_empty()
+            || observation_run_id.trim().is_empty()
+        {
+            return Err(RepositoryOperationJournalError::InvalidReconciliation);
+        }
+        let observed_at = to_sql_timestamp(observed_at_unix_ms)?;
+        let recorded_at = to_sql_timestamp(recorded_at_unix_ms)?;
+        let root = root_key(repository_root.as_ref());
+        let digest = reconciliation_provenance_digest(
+            &root,
+            operation_id,
+            reconciliation_id,
+            observer_id,
+            observer_version,
+            observation_run_id,
+            observed_at_unix_ms,
+            recorded_at_unix_ms,
+        );
+        let connection = self.connect()?;
+        let inserted = connection.execute(
+            "INSERT OR IGNORE INTO repository_operation_reconciliation_provenance
+             (repository_root, operation_id, reconciliation_id, observer_id,
+              observer_version, observation_run_id, observed_at_unix_ms,
+              recorded_at_unix_ms, integrity_sha256)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+             WHERE EXISTS (
+                 SELECT 1 FROM repository_operation_reconciliations
+                 WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3
+             )",
+            params![
+                root,
+                operation_id,
+                reconciliation_id,
+                observer_id,
+                observer_version,
+                observation_run_id,
+                observed_at,
+                recorded_at,
+                digest
+            ],
+        )?;
+        if inserted != 1 {
+            return Err(RepositoryOperationJournalError::InvalidReconciliation);
+        }
+        Ok(())
+    }
+
+    /// Retrieve observer provenance and verify its stored digest. A valid
+    /// digest detects accidental/tampered-field inconsistency but is not a
+    /// signature and cannot authenticate the caller.
+    pub fn reconciliation_observer_provenance(
+        &self,
+        repository_root: impl AsRef<Path>,
+        operation_id: &str,
+        reconciliation_id: &str,
+    ) -> Result<Option<RepositoryReconciliationObserverProvenance>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let row = connection
+            .query_row(
+                "SELECT observer_id, observer_version, observation_run_id,
+                        observed_at_unix_ms, recorded_at_unix_ms, integrity_sha256
+                 FROM repository_operation_reconciliation_provenance
+                 WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3",
+                params![root_key(repository_root.as_ref()), operation_id, reconciliation_id],
+                |row| Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                )),
+            )
+            .optional()?;
+        row.map(|(observer_id, observer_version, observation_run_id, observed_at, recorded_at, stored_digest)| {
+            let observed_at_unix_ms = u64::try_from(observed_at).map_err(|_| {
+                RepositoryOperationJournalError::InvalidStoredValue("negative observer timestamp".into())
+            })?;
+            let recorded_at_unix_ms = u64::try_from(recorded_at).map_err(|_| {
+                RepositoryOperationJournalError::InvalidStoredValue("negative provenance timestamp".into())
+            })?;
+            let root = root_key(repository_root.as_ref());
+            let expected = reconciliation_provenance_digest(
+                &root, operation_id, reconciliation_id, &observer_id, &observer_version,
+                &observation_run_id, observed_at_unix_ms, recorded_at_unix_ms,
+            );
+            Ok(RepositoryReconciliationObserverProvenance {
+                observer_id,
+                observer_version,
+                observation_run_id,
+                observed_at_unix_ms,
+                recorded_at_unix_ms,
+                integrity_sha256: stored_digest.clone(),
+                integrity_valid: stored_digest == expected,
+            })
+        }).transpose()
+    }
+
     /// Atomically consume the original operation's retry authorization and
     /// create the new Running retry operation. Both records commit or neither
     /// does. The caller must hold the repository's exclusive operation lease.
@@ -1593,6 +1741,34 @@ fn current_unix_ms() -> Result<u64, RepositoryOperationJournalError> {
         .map_err(|_| RepositoryOperationJournalError::InvalidTimestamp)?;
     u64::try_from(duration.as_millis())
         .map_err(|_| RepositoryOperationJournalError::InvalidTimestamp)
+}
+
+fn reconciliation_provenance_digest(
+    repository_root: &str,
+    operation_id: &str,
+    reconciliation_id: &str,
+    observer_id: &str,
+    observer_version: &str,
+    observation_run_id: &str,
+    observed_at_unix_ms: u64,
+    recorded_at_unix_ms: u64,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"unsharpbit-reconciliation-observer-provenance-v1\\0");
+    for field in [
+        repository_root,
+        operation_id,
+        reconciliation_id,
+        observer_id,
+        observer_version,
+        observation_run_id,
+    ] {
+        hasher.update((field.len() as u64).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    hasher.update(observed_at_unix_ms.to_be_bytes());
+    hasher.update(recorded_at_unix_ms.to_be_bytes());
+    format!("{:x}", hasher.finalize())
 }
 
 fn root_key(path: &Path) -> String {

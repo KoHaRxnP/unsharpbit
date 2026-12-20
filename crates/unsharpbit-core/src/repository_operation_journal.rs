@@ -1253,7 +1253,7 @@ impl SqliteRepositoryOperationJournal {
     /// Atomically consume the original operation's retry authorization and
     /// create the new Running retry operation. Both records commit or neither
     /// does. The caller must hold the repository's exclusive operation lease.
-        pub fn start_authorized_retry(
+    pub fn start_authorized_retry(
         &self,
         guard: &RepositoryOperationGuard,
         original_operation_id: &str,
@@ -1287,7 +1287,9 @@ impl SqliteRepositoryOperationJournal {
         {
             return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
         }
-        if trust_policy.policy_id.trim().is_empty() { return Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy); }
+        if trust_policy.policy_id.trim().is_empty() {
+            return Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy);
+        }
         let timestamp = to_sql_timestamp(started_at_unix_ms)?;
         let root = root_key(guard.repository_root());
         let mut connection = self.connect()?;

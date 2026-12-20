@@ -2017,6 +2017,44 @@ mod tests {
         );
         assert_eq!(audit.observed_state, state);
         assert!(audit.classification_matches_state);
+        journal
+            .record_reconciliation_provenance(
+                &root,
+                "uncertain-mutation",
+                "reconcile-state-1",
+                "filesystem-observer",
+                "1.2.0",
+                "observation-run-7",
+                299,
+                301,
+            )
+            .unwrap();
+        let provenance = journal
+            .reconciliation_observer_provenance(
+                &root,
+                "uncertain-mutation",
+                "reconcile-state-1",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(provenance.observer_id, "filesystem-observer");
+        assert_eq!(provenance.observer_version, "1.2.0");
+        assert_eq!(provenance.observation_run_id, "observation-run-7");
+        assert_eq!(provenance.observed_at_unix_ms, 299);
+        assert_eq!(provenance.recorded_at_unix_ms, 301);
+        assert!(provenance.integrity_valid);
+        assert!(journal
+            .record_reconciliation_provenance(
+                &root,
+                "uncertain-mutation",
+                "reconcile-state-1",
+                "different-observer",
+                "1.0",
+                "observation-run-8",
+                302,
+                303,
+            )
+            .is_err());
         assert!(matches!(
             journal.record_reconciliation_with_state(
                 &root,

@@ -557,17 +557,22 @@ impl SqliteRepositoryOperationJournal {
             )| {
                 let expected_present = decode_presence(expected_present)?;
                 let desired_present = decode_presence(desired_present)?;
-                let expected_length =
-                    expected_length.map(u64::try_from).transpose().map_err(|_| {
+                let expected_length = expected_length
+                    .map(u64::try_from)
+                    .transpose()
+                    .map_err(|_| {
                         RepositoryOperationJournalError::InvalidStoredValue(
                             "negative expected length".into(),
                         )
                     })?;
-                let desired_length = desired_length.map(u64::try_from).transpose().map_err(|_| {
-                    RepositoryOperationJournalError::InvalidStoredValue(
-                        "negative desired length".into(),
-                    )
-                })?;
+                let desired_length = desired_length
+                    .map(u64::try_from)
+                    .transpose()
+                    .map_err(|_| {
+                        RepositoryOperationJournalError::InvalidStoredValue(
+                            "negative desired length".into(),
+                        )
+                    })?;
                 let recorded_at_unix_ms = u64::try_from(timestamp).map_err(|_| {
                     RepositoryOperationJournalError::InvalidStoredValue(
                         "negative mutation intent timestamp".into(),

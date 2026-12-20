@@ -119,7 +119,6 @@ pub enum RepositoryChangeStatus {
     Deleted,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
 /// Failure to acquire coordination or apply a coordinated repository change.
 #[derive(Debug)]
 pub enum CoordinatedRepositoryChangeError {
@@ -127,6 +126,7 @@ pub enum CoordinatedRepositoryChangeError {
     Repository(RepositoryError),
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryChangeOutcome {
     pub path: String,
     pub status: RepositoryChangeStatus,

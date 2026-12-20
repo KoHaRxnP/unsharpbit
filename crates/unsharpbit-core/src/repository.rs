@@ -1444,6 +1444,32 @@ mod tests {
         assert!(restored_policy_history
             .iter()
             .all(|record| record.snapshot_integrity_valid));
+
+        // A missing FK-backed revision link must not be mistaken for a
+        // legacy caller-supplied policy assessment.
+        let assessment_id = restored_first[0].sequence;
+        drop(journal);
+        let tamper_connection = rusqlite::Connection::open(&journal_path).unwrap();
+        tamper_connection
+            .execute(
+                "DELETE FROM repository_operation_observer_trust_assessment_policy_revisions
+                 WHERE assessment_id=?1",
+                [assessment_id],
+            )
+            .unwrap();
+        drop(tamper_connection);
+
+        let journal = SqliteRepositoryOperationJournal::open(&journal_path).unwrap();
+        let tampered = journal
+            .observer_trust_assessments(&temp.0, "original-mutation")
+            .unwrap();
+        assert_eq!(tampered.len(), 1);
+        assert_eq!(tampered[0].policy_revision, Some(1));
+        assert!(!tampered[0].policy_revision_link_integrity_valid);
+        assert_eq!(
+            tampered[0].reason(),
+            crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::InconsistentStoredAssessment
+        );
     }
 
     #[test]

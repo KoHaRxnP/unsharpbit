@@ -824,11 +824,22 @@ impl SqliteRepositoryOperationJournal {
             .optional()?;
         row.map(|(present, sha256, length)| {
             let present = present.map(|value| decode_presence(value)).transpose()?;
-            let length = length.map(|value| u64::try_from(value).map_err(|_| {
-                RepositoryOperationJournalError::InvalidStoredValue("negative observed length".into())
-            })).transpose()?;
-            Ok(RepositoryReconciliationObservedState { present, sha256, length })
-        }).transpose()
+            let length = length
+                .map(|value| {
+                    u64::try_from(value).map_err(|_| {
+                        RepositoryOperationJournalError::InvalidStoredValue(
+                            "negative observed length".into(),
+                        )
+                    })
+                })
+                .transpose()?;
+            Ok(RepositoryReconciliationObservedState {
+                present,
+                sha256,
+                length,
+            })
+        })
+        .transpose()
     }
 
     /// Atomically consume the original operation's retry authorization and

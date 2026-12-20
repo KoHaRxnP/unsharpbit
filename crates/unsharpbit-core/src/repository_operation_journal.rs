@@ -237,6 +237,22 @@ impl SqliteRepositoryOperationJournal {
         Ok(row)
     }
 
+    /// Return the repository's operation history in deterministic start order.
+    pub fn operations(
+        &self,
+        repository_root: impl AsRef<Path>,
+    ) -> Result<Vec<RepositoryOperationRecord>, RepositoryOperationJournalError> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT repository_root, operation_id, kind, process_id, started_at_unix_ms,
+                    finished_at_unix_ms, status, resource_id, detail
+             FROM repository_operations WHERE repository_root=?1
+             ORDER BY started_at_unix_ms, operation_id"
+        )?;
+        let rows = statement.query_map(params![root_key(repository_root.as_ref())], decode_record)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn events(
         &self,
         repository_root: impl AsRef<Path>,
@@ -332,6 +348,7 @@ mod tests {
         assert_eq!(record.kind, RepositoryOperationKind::Verification);
         assert_eq!(record.resource_id.as_deref(), Some("sha256:source"));
         assert_eq!(journal.events(&root, "build-1").unwrap().len(), 2);
+        assert_eq!(journal.operations(&root).unwrap().len(), 1);
         drop(guard);
         fs::remove_dir_all(root).unwrap();
     }

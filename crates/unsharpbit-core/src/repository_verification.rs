@@ -545,4 +545,93 @@ mod tests {
         assert!(matches!(result, Err(RepositoryCheckError::InvalidContext)));
         assert!(ledger.entries().is_empty());
     }
+    struct MutatingRunner {
+        path: std::path::PathBuf,
+    }
+
+    impl RepositoryCheckRunner for MutatingRunner {
+        type Error = &'static str;
+
+        fn run(
+            &mut self,
+            _repository_root: &Path,
+            _check: RepositoryCheck,
+        ) -> Result<RepositoryCheckStatus, Self::Error> {
+            std::fs::write(&self.path, b"changed during check").unwrap();
+            Ok(RepositoryCheckStatus::Passed)
+        }
+    }
+
+    fn temporary_repository(label: &str) -> std::path::PathBuf {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "unsharpbit-check-snapshot-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("input.txt"), b"before").unwrap();
+        root
+    }
+
+    #[test]
+    fn snapshot_check_records_success_only_when_content_is_unchanged() {
+        let root = temporary_repository("stable");
+        let mut ledger = EvidenceLedger::new();
+        let mut runner = FixedRunner(RepositoryCheckStatus::Passed);
+        let record = run_repository_check_for_snapshot(
+            &root,
+            &mut runner,
+            RepositoryCheck::CargoTest,
+            &mut ledger,
+            "stable-run",
+            RepositoryFingerprintLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(record.consistency, RepositorySnapshotConsistency::Unchanged);
+        assert_eq!(record.before_resource_id, record.after_resource_id.unwrap());
+        let scope = VerificationScope {
+            execution_id: Some("stable-run".into()),
+            resource: Some(record.before_resource_id),
+            max_revision: None,
+        };
+        assert!(test_spec().verify_ledger(&ledger, &scope).is_verified());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn snapshot_check_does_not_verify_success_when_runner_changes_content() {
+        let root = temporary_repository("mutated");
+        let file = root.join("input.txt");
+        let mut ledger = EvidenceLedger::new();
+        let mut runner = MutatingRunner { path: file };
+        let record = run_repository_check_for_snapshot(
+            &root,
+            &mut runner,
+            RepositoryCheck::CargoTest,
+            &mut ledger,
+            "mutated-run",
+            RepositoryFingerprintLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(record.status, RepositoryCheckStatus::Passed);
+        assert_eq!(record.consistency, RepositorySnapshotConsistency::Changed);
+        assert!(!record.statement.contains("repository check passed"));
+        let scope = VerificationScope {
+            execution_id: Some("mutated-run".into()),
+            resource: Some(record.before_resource_id),
+            max_revision: None,
+        };
+        assert_eq!(
+            test_spec().verify_ledger(&ledger, &scope).results[0].status,
+            ClaimStatus::MissingEvidence
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
 }

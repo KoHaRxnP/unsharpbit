@@ -531,7 +531,7 @@ mod tests {
             .detail
             .as_deref()
             .unwrap()
-            .contains("inspection adapter failed"));
+            .contains("operation closure returned an error"));
         assert_eq!(journal.events(&root, "operation-failed").unwrap().len(), 2);
         assert!(coordinator.active_operation(&root).unwrap().is_none());
 

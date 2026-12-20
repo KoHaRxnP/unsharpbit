@@ -200,7 +200,7 @@ impl RepositoryObserverTrustAssessmentRecord {
             RepositoryObserverTrustAssessmentOutcome::UntrustedObserver
             | RepositoryObserverTrustAssessmentOutcome::Trusted => {
                 if !self.policy_snapshot_integrity_valid {
-                    return if self.policy_snapshot.is_some() {
+                    return if self.policy_snapshot_sha256.is_some() {
                         RepositoryObserverTrustAssessmentReason::PolicySnapshotIntegrityInvalid
                     } else {
                         RepositoryObserverTrustAssessmentReason::PolicySnapshotUnavailable
@@ -1463,11 +1463,7 @@ impl SqliteRepositoryOperationJournal {
             ) = row?;
             let policy_snapshot = policy_snapshot_json
                 .as_deref()
-                .map(serde_json::from_str::<BTreeMap<String, BTreeSet<String>>>)
-                .transpose()
-                .map_err(|error| {
-                    RepositoryOperationJournalError::InvalidStoredValue(error.to_string())
-                })?;
+                .and_then(|json| serde_json::from_str::<BTreeMap<String, BTreeSet<String>>>(json).ok());
             let policy_snapshot_integrity_valid = match (
                 policy_snapshot_json.as_deref(),
                 policy_snapshot_sha256.as_deref(),

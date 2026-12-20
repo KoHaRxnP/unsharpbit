@@ -94,6 +94,14 @@ pub struct RepositoryOperationReconciliation {
 }
 
 /// Application-owned allowlist for observers permitted to authorize retries.
+fn observer_trust_policy_snapshot_digest(snapshot_json: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"unsharpbit-observer-trust-policy-snapshot-v1\\0");
+    hasher.update((snapshot_json.len() as u64).to_be_bytes());
+    hasher.update(snapshot_json.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryObserverTrustPolicy {
     pub policy_id: String,
@@ -130,6 +138,11 @@ impl RepositoryObserverTrustPolicy {
             trusted_observers,
         })
     }
+    fn snapshot_json(&self) -> Result<String, RepositoryOperationJournalError> {
+        serde_json::to_string(&self.trusted_observers)
+            .map_err(|error| RepositoryOperationJournalError::InvalidStoredValue(error.to_string()))
+    }
+
     fn allows(&self, id: &str, version: &str) -> bool {
         self.trusted_observers
             .get(id)
@@ -152,6 +165,9 @@ pub struct RepositoryObserverTrustAssessmentRecord {
     pub original_operation_id: String,
     pub reconciliation_id: String,
     pub policy_id: String,
+    pub policy_snapshot: BTreeMap<String, BTreeSet<String>>,
+    pub policy_snapshot_sha256: String,
+    pub policy_snapshot_integrity_valid: bool,
     pub observer_id: Option<String>,
     pub observer_version: Option<String>,
     pub outcome: RepositoryObserverTrustAssessmentOutcome,
@@ -162,6 +178,8 @@ struct RepositoryObserverTrustAssessmentInput<'a> {
     original_operation_id: &'a str,
     reconciliation_id: &'a str,
     policy_id: &'a str,
+    policy_snapshot_json: &'a str,
+    policy_snapshot_sha256: &'a str,
     observer_id: Option<&'a str>,
     observer_version: Option<&'a str>,
     outcome: RepositoryObserverTrustAssessmentOutcome,
@@ -399,7 +417,15 @@ impl SqliteRepositoryOperationJournal {
             );
             CREATE INDEX IF NOT EXISTS repository_operation_observer_trust_assessments_lookup
                 ON repository_operation_observer_trust_assessments(repository_root, original_operation_id, assessment_id);
-            PRAGMA user_version = 7;"
+            CREATE TABLE IF NOT EXISTS repository_operation_observer_trust_policy_snapshots (
+                assessment_id INTEGER PRIMARY KEY,
+                policy_snapshot_json TEXT NOT NULL,
+                policy_snapshot_sha256 TEXT NOT NULL CHECK(length(policy_snapshot_sha256) = 64),
+                FOREIGN KEY(assessment_id)
+                    REFERENCES repository_operation_observer_trust_assessments(assessment_id)
+                    ON DELETE CASCADE
+            );
+            PRAGMA user_version = 8;"
         )?;
         Ok(journal)
     }
@@ -1311,11 +1337,14 @@ impl SqliteRepositoryOperationJournal {
     ) -> Result<Vec<RepositoryObserverTrustAssessmentRecord>, RepositoryOperationJournalError> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
-            "SELECT assessment_id, retry_operation_id, reconciliation_id, policy_id, observer_id,
-                    observer_version, outcome, assessed_at_unix_ms
-             FROM repository_operation_observer_trust_assessments
-             WHERE repository_root=?1 AND original_operation_id=?2
-             ORDER BY assessment_id",
+            "SELECT a.assessment_id, a.retry_operation_id, a.reconciliation_id, a.policy_id,
+                    a.observer_id, a.observer_version, a.outcome, a.assessed_at_unix_ms,
+                    s.policy_snapshot_json, s.policy_snapshot_sha256
+             FROM repository_operation_observer_trust_assessments AS a
+             JOIN repository_operation_observer_trust_policy_snapshots AS s
+               ON s.assessment_id=a.assessment_id
+             WHERE a.repository_root=?1 AND a.original_operation_id=?2
+             ORDER BY a.assessment_id",
         )?;
         let rows = statement.query_map(
             params![root_key(repository_root.as_ref()), original_operation_id],
@@ -1351,6 +1380,8 @@ impl SqliteRepositoryOperationJournal {
                     row.get::<_, Option<String>>(5)?,
                     outcome,
                     row.get::<_, i64>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
                 ))
             },
         )?;
@@ -1365,13 +1396,23 @@ impl SqliteRepositoryOperationJournal {
                 observer_version,
                 outcome,
                 assessed_at,
+                policy_snapshot_json,
+                policy_snapshot_sha256,
             ) = row?;
+            let policy_snapshot: BTreeMap<String, BTreeSet<String>> =
+                serde_json::from_str(&policy_snapshot_json).map_err(|error| {
+                    RepositoryOperationJournalError::InvalidStoredValue(error.to_string())
+                })?;
+            let expected_digest = observer_trust_policy_snapshot_digest(&policy_snapshot_json);
             assessments.push(RepositoryObserverTrustAssessmentRecord {
                 sequence,
                 retry_operation_id,
                 original_operation_id: original_operation_id.to_owned(),
                 reconciliation_id,
                 policy_id,
+                policy_snapshot,
+                policy_snapshot_integrity_valid: expected_digest == policy_snapshot_sha256,
+                policy_snapshot_sha256,
                 observer_id,
                 observer_version,
                 outcome,
@@ -1394,6 +1435,8 @@ impl SqliteRepositoryOperationJournal {
             original_operation_id,
             reconciliation_id,
             policy_id,
+            policy_snapshot_json,
+            policy_snapshot_sha256,
             observer_id,
             observer_version,
             outcome,
@@ -1407,8 +1450,9 @@ impl SqliteRepositoryOperationJournal {
             }
             RepositoryObserverTrustAssessmentOutcome::UntrustedObserver => "untrusted_observer",
         };
-        let connection = self.connect()?;
-        connection.execute(
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute(
             "INSERT INTO repository_operation_observer_trust_assessments
              (repository_root, retry_operation_id, original_operation_id,
               reconciliation_id, policy_id, observer_id, observer_version, outcome,
@@ -1426,6 +1470,14 @@ impl SqliteRepositoryOperationJournal {
                 to_sql_timestamp(assessed_at_unix_ms)?
             ],
         )?;
+        let assessment_id = transaction.last_insert_rowid();
+        transaction.execute(
+            "INSERT INTO repository_operation_observer_trust_policy_snapshots
+             (assessment_id, policy_snapshot_json, policy_snapshot_sha256)
+             VALUES (?1, ?2, ?3)",
+            params![assessment_id, policy_snapshot_json, policy_snapshot_sha256],
+        )?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -1557,12 +1609,17 @@ impl SqliteRepositoryOperationJournal {
                 Some(provenance.observer_version),
             ),
         };
+        let policy_snapshot_json = trust_policy.snapshot_json()?;
+        let policy_snapshot_sha256 =
+            observer_trust_policy_snapshot_digest(&policy_snapshot_json);
         self.record_observer_trust_assessment(
             guard,
             RepositoryObserverTrustAssessmentInput {
                 original_operation_id,
                 reconciliation_id,
                 policy_id: &trust_policy.policy_id,
+                policy_snapshot_json: &policy_snapshot_json,
+                policy_snapshot_sha256: &policy_snapshot_sha256,
                 observer_id: observer_id.as_deref(),
                 observer_version: observer_version.as_deref(),
                 outcome: assessment_outcome,

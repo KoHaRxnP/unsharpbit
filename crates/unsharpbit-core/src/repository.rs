@@ -343,6 +343,23 @@ impl RepositoryAdapter {
             .map_err(CoordinatedRepositoryChangeError::Repository)
     }
 
+    /// Inspect the repository under a durable operation lifecycle record.
+    pub fn inspect_journaled(
+        &self,
+        coordinator: &RepositoryOperationCoordinator,
+        journal: &SqliteRepositoryOperationJournal,
+        operation_id: impl Into<String>,
+    ) -> Result<RepositorySnapshot, JournaledRepositoryOperationError<RepositoryError>> {
+        journal.execute(
+            coordinator,
+            &self.root,
+            operation_id,
+            RepositoryOperationKind::Inspection,
+            None,
+            |_| self.inspect(),
+        )
+    }
+
     /// Apply a file change with durable operation lifecycle tracking.
     ///
     /// The journal's Running record is committed before the filesystem mutation.
@@ -721,6 +738,30 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn journaled_inspection_records_operation_lifecycle() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("source.txt"), "data").unwrap();
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal_dir = TempDir::new();
+        let journal = SqliteRepositoryOperationJournal::open(
+            journal_dir.0.join("operations.sqlite"),
+        )
+        .unwrap();
+
+        let snapshot = adapter
+            .inspect_journaled(&coordinator, &journal, "inspection-1")
+            .unwrap();
+        assert!(snapshot.entries.iter().any(|entry| entry.path == "source.txt"));
+        let record = journal.get(&temp.0, "inspection-1").unwrap().unwrap();
+        assert_eq!(record.kind, RepositoryOperationKind::Inspection);
+        assert_eq!(
+            record.status,
+            crate::repository_operation_journal::RepositoryOperationStatus::Succeeded
+        );
     }
 
     #[test]

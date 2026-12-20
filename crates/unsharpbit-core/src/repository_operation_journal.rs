@@ -2033,6 +2033,26 @@ impl SqliteRepositoryOperationJournal {
         Ok(last_sequence == checkpoint.last_sequence && digest == checkpoint.digest)
     }
 
+    /// Verify both the external Ed25519 signature and the journal contents.
+    /// The trusted key must come from outside this journal.
+    pub fn verify_signed_observer_trust_assessment_checkpoint(
+        &self,
+        repository_root: impl AsRef<Path>,
+        original_operation_id: &str,
+        signed_checkpoint: &SignedRepositoryObserverTrustAssessmentCheckpoint,
+        expected_key_id: &str,
+        trusted_key: &VerifyingKey,
+    ) -> Result<bool, RepositoryOperationJournalError> {
+        if !signed_checkpoint.verify(expected_key_id, trusted_key) {
+            return Ok(false);
+        }
+        self.verify_observer_trust_assessment_checkpoint(
+            repository_root,
+            original_operation_id,
+            &signed_checkpoint.checkpoint,
+        )
+    }
+
     fn observer_trust_assessment_checkpoint_digest(
         &self,
         repository_root: &str,

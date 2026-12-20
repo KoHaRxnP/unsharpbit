@@ -1435,10 +1435,28 @@ one-use authorization is consumed.
 
 The selected policy is supplied by the application at retry time; it is not
 loaded from observer metadata or treated as a trust claim stored in SQLite.
-A successful assessment appends an `observer_trust_assessed` event containing
-the policy ID and matched observer/version. The allowlist is an application
-configuration decision, not a cryptographic identity system. The built-in
-filesystem adapter identifies its observer as
+Every assessment is also appended to
+`repository_operation_observer_trust_assessments`, including rejected
+attempts. The durable record binds the retry operation ID, original operation,
+reconciliation, policy ID, observer ID/version when available, outcome, and
+assessment timestamp. Outcomes distinguish trusted, missing provenance,
+invalid provenance integrity, and an untrusted observer/version. Repeated
+policy attempts are retained as separate sequence-numbered records rather than
+overwriting one another. `observer_trust_assessments()` reconstructs this
+history in insertion order.
+
+The assessment record is committed in its own SQLite transaction before retry
+startup proceeds. Therefore a rejected attempt remains auditable even though
+the retry-start transaction is never entered; it does not consume authorization,
+create a retry operation, or change the original `OutcomeUnknown` status.
+A successful assessment is likewise recorded before the separate atomic retry
+startup transaction. If later startup validation fails, the trusted assessment
+remains visible but is not evidence that a retry actually started. The
+successful retry-start transaction still appends an `observer_trust_assessed`
+operation event alongside authorization consumption and retry creation.
+
+The allowlist is an application configuration decision, not a cryptographic
+identity system. The built-in filesystem adapter identifies its observer as
 `unsharpbit.filesystem-observer` version `1` and uses a narrowly scoped
 policy for that adapter.
 

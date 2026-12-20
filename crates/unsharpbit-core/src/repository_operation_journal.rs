@@ -1996,6 +1996,10 @@ impl SqliteRepositoryOperationJournal {
         ])?;
         let mut hasher = Sha256::new();
         hasher.update(b"unsharpbit-observer-trust-audit-checkpoint-v1\0");
+        for field in [repository_root.as_bytes(), original_operation_id.as_bytes()] {
+            hasher.update((field.len() as u64).to_be_bytes());
+            hasher.update(field);
+        }
         let mut last_sequence = None;
         while let Some(row) = rows.next()? {
             let record = (

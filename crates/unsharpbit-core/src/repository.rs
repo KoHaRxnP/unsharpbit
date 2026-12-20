@@ -1264,6 +1264,7 @@ mod tests {
             trust_assessments[0].reason(),
             crate::repository_operation_journal::RepositoryObserverTrustAssessmentReason::Trusted
         );
+        assert_eq!(trust_assessments[0].policy_revision, Some(1));
 
         journal
             .revoke_observer_trust_policy(

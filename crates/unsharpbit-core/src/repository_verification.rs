@@ -430,10 +430,7 @@ pub fn run_repository_check_for_snapshot_coordinated<R: RepositoryCheckRunner>(
     execution_id: impl Into<String>,
     fingerprint_limits: RepositoryFingerprintLimits,
     coordinator: &RepositoryOperationCoordinator,
-) -> Result<
-    SnapshotRepositoryCheckRecord,
-    CoordinatedSnapshotRepositoryCheckError<R::Error>,
-> {
+) -> Result<SnapshotRepositoryCheckRecord, CoordinatedSnapshotRepositoryCheckError<R::Error>> {
     let execution_id = execution_id.into();
     let guard = coordinator
         .acquire(

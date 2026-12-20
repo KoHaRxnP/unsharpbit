@@ -83,6 +83,7 @@ pub struct RepositoryOperationGuard {
     operation_id: String,
     lock_file: File,
     lock_path: PathBuf,
+    kind: RepositoryOperationKind,
 }
 
 impl RepositoryOperationCoordinator {
@@ -191,6 +192,7 @@ impl RepositoryOperationCoordinator {
             operation_id,
             lock_file,
             lock_path,
+            kind,
         })
     }
 
@@ -316,6 +318,10 @@ impl RepositoryOperationGuard {
 
     pub fn lock_file_path(&self) -> &Path {
         &self.lock_path
+    }
+
+    pub fn kind(&self) -> RepositoryOperationKind {
+        self.kind
     }
 }
 

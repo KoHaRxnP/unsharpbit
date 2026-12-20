@@ -627,6 +627,7 @@ impl SqliteRepositoryOperationJournal {
     /// Persist an explicit reconciliation assessment for an OutcomeUnknown
     /// operation. This records an operator decision; it never executes or retries
     /// the operation and never changes the original lifecycle outcome.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_reconciliation(
         &self,
         repository_root: impl AsRef<Path>,

@@ -2578,4 +2578,205 @@ mod tests {
             Err(RepositoryOperationJournalError::InvalidObserverTrustPolicy)
         ));
     }
+
+
+    #[test]
+    fn retry_start_requires_trusted_observer_and_preserves_authorization_on_rejection() {
+        use sha2::{Digest, Sha256};
+
+        let root = temp("trusted-retry-root");
+        let database = temp("trusted-retry-db").join("journal.sqlite");
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+
+        let original = coordinator
+            .acquire(&root, "original", RepositoryOperationKind::Mutation)
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("settings.toml"),
+                Some(b"expected"),
+                Some(b"desired"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+
+        let recovery = coordinator
+            .acquire(&root, "recovery", RepositoryOperationKind::Inspection)
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+
+        let observed = RepositoryReconciliationObservedState {
+            present: Some(true),
+            sha256: Some(format!("{:x}", Sha256::digest(b"expected"))),
+            length: Some(8),
+        };
+        journal
+            .record_reconciliation_with_state(
+                &root,
+                "original",
+                "reconciliation",
+                RepositoryReconciliationObservation::ExpectedStateObserved,
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                None,
+                &observed,
+            )
+            .unwrap();
+        journal
+            .record_reconciliation_provenance(
+                &root,
+                "original",
+                "reconciliation",
+                &RepositoryReconciliationObserverMetadata {
+                    observer_id: "trusted-observer".into(),
+                    observer_version: "1.2.0".into(),
+                    observation_run_id: "run-1".into(),
+                    observed_at_unix_ms: 299,
+                    recorded_at_unix_ms: 301,
+                },
+            )
+            .unwrap();
+
+        let retry = coordinator
+            .acquire(&root, "retry", RepositoryOperationKind::Mutation)
+            .unwrap();
+        let untrusted = RepositoryObserverTrustPolicy::new(
+            "untrusted-policy",
+            [("another-observer", ["1.2.0"])],
+        )
+        .unwrap();
+        assert!(matches!(
+            journal.start_authorized_retry_with_policy(
+                &retry,
+                "original",
+                "reconciliation",
+                400,
+                &untrusted,
+            ),
+            Err(RepositoryOperationJournalError::UntrustedObserver)
+        ));
+        assert!(!journal
+            .retry_authorization_matches(&root, "original", "reconciliation", "retry")
+            .unwrap());
+        assert_eq!(
+            journal.get(&root, "original").unwrap().unwrap().status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+
+        let trusted = RepositoryObserverTrustPolicy::new(
+            "trusted-policy-v1",
+            [("trusted-observer", ["1.2.0"])],
+        )
+        .unwrap();
+        journal
+            .start_authorized_retry_with_policy(
+                &retry,
+                "original",
+                "reconciliation",
+                401,
+                &trusted,
+            )
+            .unwrap();
+        assert!(journal
+            .retry_authorization_matches(&root, "original", "reconciliation", "retry")
+            .unwrap());
+        assert_eq!(
+            journal.get(&root, "retry").unwrap().unwrap().status,
+            RepositoryOperationStatus::Running
+        );
+        let events = journal.events(&root, "original").unwrap();
+        assert!(events.iter().any(|event| {
+            event.event_type == "observer_trust_assessed"
+                && event.detail.as_deref().is_some_and(|detail| {
+                    detail.contains("policy_id=trusted-policy-v1")
+                        && detail.contains("decision=trusted")
+                })
+        }));
+
+        drop(retry);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn retry_start_rejects_missing_observer_provenance_without_consuming_authorization() {
+        use sha2::{Digest, Sha256};
+
+        let root = temp("missing-provenance-root");
+        let database = temp("missing-provenance-db").join("journal.sqlite");
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+
+        let original = coordinator
+            .acquire(&root, "original", RepositoryOperationKind::Mutation)
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("settings.toml"),
+                Some(b"expected"),
+                Some(b"desired"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+
+        let recovery = coordinator
+            .acquire(&root, "recovery", RepositoryOperationKind::Inspection)
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+
+        let observed = RepositoryReconciliationObservedState {
+            present: Some(true),
+            sha256: Some(format!("{:x}", Sha256::digest(b"expected"))),
+            length: Some(8),
+        };
+        journal
+            .record_reconciliation_with_state(
+                &root,
+                "original",
+                "reconciliation",
+                RepositoryReconciliationObservation::ExpectedStateObserved,
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                None,
+                &observed,
+            )
+            .unwrap();
+
+        let retry = coordinator
+            .acquire(&root, "retry", RepositoryOperationKind::Mutation)
+            .unwrap();
+        let policy = RepositoryObserverTrustPolicy::new(
+            "policy",
+            [("trusted-observer", ["1.2.0"])],
+        )
+        .unwrap();
+        assert!(matches!(
+            journal.start_authorized_retry_with_policy(
+                &retry,
+                "original",
+                "reconciliation",
+                400,
+                &policy,
+            ),
+            Err(RepositoryOperationJournalError::MissingObserverProvenance)
+        ));
+        assert!(!journal
+            .retry_authorization_matches(&root, "original", "reconciliation", "retry")
+            .unwrap());
+        assert_eq!(
+            journal.get(&root, "original").unwrap().unwrap().status,
+            RepositoryOperationStatus::OutcomeUnknown
+        );
+
+        drop(retry);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

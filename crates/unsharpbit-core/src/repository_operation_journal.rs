@@ -1507,6 +1507,89 @@ mod tests {
     }
 
     #[test]
+    fn reconciliation_persists_concrete_observed_state_atomically() {
+        let root = temp("reconcile-state-root");
+        let database = temp("reconcile-state-db").join("journal.sqlite");
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
+
+        let guard = coordinator
+            .acquire(&root, "uncertain-mutation", RepositoryOperationKind::Mutation)
+            .unwrap();
+        journal.start(&guard, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &guard,
+                Path::new("config.toml"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        drop(guard);
+
+        let recovery = coordinator
+            .acquire(&root, "recovery-owner", RepositoryOperationKind::Inspection)
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+
+        let state = RepositoryReconciliationObservedState {
+            present: Some(true),
+            sha256: Some(format!("{:x}", Sha256::digest(b"before"))),
+            length: Some(6),
+        };
+        journal
+            .record_reconciliation_with_state(
+                &root,
+                "uncertain-mutation",
+                "reconcile-state-1",
+                RepositoryReconciliationObservation::ExpectedStateObserved,
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                Some("Observed exact expected bytes"),
+                &state,
+            )
+            .unwrap();
+
+        assert_eq!(
+            journal
+                .reconciliation_observed_state(
+                    &root,
+                    "uncertain-mutation",
+                    "reconcile-state-1"
+                )
+                .unwrap(),
+            Some(state)
+        );
+        assert!(matches!(
+            journal.record_reconciliation_with_state(
+                &root,
+                "uncertain-mutation",
+                "invalid-state",
+                RepositoryReconciliationObservation::ExpectedStateObserved,
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                301,
+                None,
+                &RepositoryReconciliationObservedState {
+                    present: Some(false),
+                    sha256: Some("invalid".into()),
+                    length: Some(6),
+                }
+            ),
+            Err(RepositoryOperationJournalError::InvalidReconciliation)
+        ));
+        assert_eq!(
+            journal
+                .reconciliations(&root, "uncertain-mutation")
+                .unwrap()
+                .len(),
+            1
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn reconciliation_requires_unknown_state_and_never_retries_implicitly() {
         let root = temp("reconcile-root");
         let database = temp("reconcile-db").join("journal.sqlite");

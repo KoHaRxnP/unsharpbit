@@ -883,18 +883,62 @@ impl SqliteRepositoryOperationJournal {
                 |row| row.get(0),
             )
             .optional()?;
-        let authorized: Option<i64> = transaction
+        let authorized_state = transaction
             .query_row(
-                "SELECT 1 FROM repository_operation_reconciliations
-                 WHERE repository_root=?1 AND operation_id=?2
-                   AND reconciliation_id=?3
-                   AND decision='authorize_retry'
-                   AND observation='expected_state_observed'",
+                "SELECT i.expected_present, i.expected_sha256, i.expected_length,
+                        s.observed_present, s.observed_sha256, s.observed_length
+                 FROM repository_operation_mutation_intents AS i
+                 JOIN repository_operation_reconciliations AS r
+                   ON r.repository_root=i.repository_root
+                  AND r.operation_id=i.operation_id
+                 JOIN repository_operation_reconciliation_states AS s
+                   ON s.repository_root=r.repository_root
+                  AND s.operation_id=r.operation_id
+                  AND s.reconciliation_id=r.reconciliation_id
+                 WHERE i.repository_root=?1 AND i.operation_id=?2
+                   AND r.reconciliation_id=?3
+                   AND r.decision='authorize_retry'
+                   AND r.observation='expected_state_observed'",
                 params![root, original_operation_id, reconciliation_id],
-                |row| row.get(0),
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<i64>>(5)?,
+                    ))
+                },
             )
             .optional()?;
-        if has_intent.is_none() || authorized.is_none() {
+        let Some((
+            expected_present,
+            expected_sha256,
+            expected_length,
+            observed_present,
+            observed_sha256,
+            observed_length,
+        )) = authorized_state
+        else {
+            return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
+        };
+        let expected_length = expected_length
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue(
+                "negative expected mutation length".into(),
+            ))?;
+        let observed_length = observed_length
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| RepositoryOperationJournalError::InvalidStoredValue(
+                "negative observed reconciliation length".into(),
+            ))?;
+        let state_matches_intent = observed_present == Some(expected_present)
+            && observed_sha256 == expected_sha256
+            && observed_length == expected_length;
+        if has_intent.is_none() || !state_matches_intent {
             return Err(RepositoryOperationJournalError::RetryAuthorizationUnavailable);
         }
         let retry_exists: Option<i64> = transaction

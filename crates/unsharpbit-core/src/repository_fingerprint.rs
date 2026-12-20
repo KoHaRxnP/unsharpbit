@@ -66,7 +66,7 @@ pub fn fingerprint_repository(
             max_file_bytes: limits.max_total_bytes,
         },
     )?;
-    let snapshot = adapter.inspect()?;
+    let snapshot = adapter.inspect_excluding_root_directories(&["target"])?;
     if snapshot.truncated {
         return Err(RepositoryFingerprintError::TruncatedRepositoryScan);
     }
@@ -78,11 +78,6 @@ pub fn fingerprint_repository(
     let mut total_bytes = 0u64;
 
     for entry in &snapshot.entries {
-        // Cargo writes build products under the conventional workspace target
-        // directory. They are outputs of verification, not source inputs.
-        if entry.path == "target" || entry.path.starts_with("target/") {
-            continue;
-        }
         let path = entry.path.as_bytes();
         hasher.update((path.len() as u64).to_le_bytes());
         hasher.update(path);

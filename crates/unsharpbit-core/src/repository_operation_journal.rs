@@ -3,7 +3,10 @@
 //! A dropped guard does not imply success. Operations left Running are changed
 //! to OutcomeUnknown when the next lock owner starts a journaled operation.
 
-use crate::repository_operation::{RepositoryOperationGuard, RepositoryOperationKind};
+use crate::repository_operation::{
+    RepositoryOperationCoordinator, RepositoryOperationGuard, RepositoryOperationKind,
+    RepositoryCoordinationError,
+};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{path::{Path, PathBuf}, time::Duration};
 
@@ -46,6 +49,21 @@ pub enum RepositoryOperationJournalError {
     OperationAlreadyExists,
     OperationNotRunning,
     InvalidStoredValue(String),
+}
+
+/// Failure from a journaled operation. A JournalCompletion error means the
+/// operation returned successfully but its terminal result could not be made
+/// durable; callers must treat the operation outcome as uncertain.
+#[derive(Debug)]
+pub enum JournaledRepositoryOperationError<E> {
+    Coordination(RepositoryCoordinationError),
+    JournalStart(RepositoryOperationJournalError),
+    Operation(E),
+    OperationAndJournal {
+        operation: E,
+        journal: RepositoryOperationJournalError,
+    },
+    JournalCompletion(RepositoryOperationJournalError),
 }
 
 impl From<rusqlite::Error> for RepositoryOperationJournalError {
@@ -237,6 +255,57 @@ impl SqliteRepositoryOperationJournal {
         Ok(row)
     }
 
+    /// Acquire the repository lease, persist Running before invoking work,
+    /// and persist an explicit terminal state before releasing the lease.
+    ///
+    /// If the closure returns an error, Failed is recorded. If terminal journal
+    /// persistence itself fails, the returned error preserves that distinction;
+    /// a later owner will conservatively recover the still-Running row as
+    /// OutcomeUnknown.
+    pub fn execute<T, E, F>(
+        &self,
+        coordinator: &RepositoryOperationCoordinator,
+        repository_root: impl AsRef<Path>,
+        operation_id: impl Into<String>,
+        kind: RepositoryOperationKind,
+        resource_id: Option<&str>,
+        operation: F,
+    ) -> Result<T, JournaledRepositoryOperationError<E>>
+    where
+        E: std::fmt::Display,
+        F: FnOnce(&RepositoryOperationGuard) -> Result<T, E>,
+    {
+        let operation_id = operation_id.into();
+        let guard = coordinator
+            .acquire(repository_root, operation_id, kind)
+            .map_err(JournaledRepositoryOperationError::Coordination)?;
+        let started_at = current_unix_ms()
+            .map_err(JournaledRepositoryOperationError::JournalStart)?;
+        self.start(&guard, started_at, resource_id)
+            .map_err(JournaledRepositoryOperationError::JournalStart)?;
+
+        match operation(&guard) {
+            Ok(value) => {
+                let finished_at = current_unix_ms()
+                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                self.succeed(&guard, finished_at, Some("operation returned successfully"))
+                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                Ok(value)
+            }
+            Err(operation_error) => {
+                let finished_at = current_unix_ms()
+                    .map_err(JournaledRepositoryOperationError::JournalCompletion)?;
+                match self.fail(&guard, finished_at, Some(&operation_error.to_string())) {
+                    Ok(()) => Err(JournaledRepositoryOperationError::Operation(operation_error)),
+                    Err(journal) => Err(JournaledRepositoryOperationError::OperationAndJournal {
+                        operation: operation_error,
+                        journal,
+                    }),
+                }
+            }
+        }
+    }
+
     /// Return the repository's operation history in deterministic start order.
     pub fn operations(
         &self,
@@ -279,6 +348,15 @@ impl SqliteRepositoryOperationJournal {
         }
         Ok(events)
     }
+}
+
+fn current_unix_ms() -> Result<u64, RepositoryOperationJournalError> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| RepositoryOperationJournalError::InvalidTimestamp)?;
+    u64::try_from(duration.as_millis())
+        .map_err(|_| RepositoryOperationJournalError::InvalidTimestamp)
 }
 
 fn root_key(path: &Path) -> String { path.to_string_lossy().into_owned() }

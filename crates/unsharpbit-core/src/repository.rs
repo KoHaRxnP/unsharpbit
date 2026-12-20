@@ -11,7 +11,8 @@ use crate::{
         RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationKind,
     },
     repository_operation_journal::{
-        JournaledRepositoryOperationError, SqliteRepositoryOperationJournal,
+        JournaledRepositoryOperationError, RepositoryOperationStatus,
+        RepositoryReconciliationObservation, SqliteRepositoryOperationJournal,
     },
 };
 use std::{
@@ -128,6 +129,16 @@ pub enum RepositoryChangeStatus {
 pub enum CoordinatedRepositoryChangeError {
     Coordination(RepositoryCoordinationError),
     Repository(RepositoryError),
+}
+
+/// Read-only comparison of a journaled mutation intent with current filesystem state.
+/// A match describes present state only; it does not establish which actor caused it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryMutationReconciliationObservation {
+    pub observation: RepositoryReconciliationObservation,
+    pub observed_present: Option<bool>,
+    pub observed_sha256: Option<String>,
+    pub observed_length: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -404,6 +415,86 @@ impl RepositoryAdapter {
                 self.apply_file_change(change)
             },
         )
+    }
+
+    /// Compare a durable mutation intent with the current file state.
+    ///
+    /// This is observational only: it never retries or changes the journal. A
+    /// desired-state match is not proof that the journaled operation caused it.
+    pub fn observe_mutation_intent(
+        &self,
+        journal: &SqliteRepositoryOperationJournal,
+        operation_id: &str,
+    ) -> Result<RepositoryMutationReconciliationObservation, RepositoryError> {
+        let record = journal
+            .get(&self.root, operation_id)
+            .map_err(RepositoryError::Journal)?
+            .ok_or_else(|| RepositoryError::InvalidChange(PathBuf::from(operation_id)))?;
+        if record.status != RepositoryOperationStatus::OutcomeUnknown {
+            return Err(RepositoryError::InvalidChange(PathBuf::from(operation_id)));
+        }
+        let intent = journal
+            .mutation_intent(&self.root, operation_id)
+            .map_err(RepositoryError::Journal)?
+            .ok_or_else(|| RepositoryError::InvalidChange(PathBuf::from(operation_id)))?;
+
+        let current = match self.read_file(&intent.relative_path) {
+            Ok(bytes) => Some(bytes),
+            Err(RepositoryError::Io { source, .. })
+                if source.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => {
+                return Ok(RepositoryMutationReconciliationObservation {
+                    observation: RepositoryReconciliationObservation::Unavailable,
+                    observed_present: None,
+                    observed_sha256: None,
+                    observed_length: None,
+                });
+            }
+        };
+
+        let (observed_sha256, observed_length) = current.as_ref().map_or(
+            (None, None),
+            |bytes| {
+                use sha2::{Digest, Sha256};
+                (Some(format!("{:x}", Sha256::digest(bytes))), Some(bytes.len() as u64))
+            },
+        );
+        let matches_state = |present: bool, digest: Option<&str>, length: Option<u64>| {
+            match &current {
+                None => !present,
+                Some(_) => {
+                    present
+                        && digest == observed_sha256.as_deref()
+                        && length == observed_length
+                }
+            }
+        };
+        let expected_matches = matches_state(
+            intent.expected_present,
+            intent.expected_sha256.as_deref(),
+            intent.expected_length,
+        );
+        let desired_matches = matches_state(
+            intent.desired_present,
+            intent.desired_sha256.as_deref(),
+            intent.desired_length,
+        );
+        let observation = if expected_matches && desired_matches {
+            RepositoryReconciliationObservation::Ambiguous
+        } else if expected_matches {
+            RepositoryReconciliationObservation::ExpectedStateObserved
+        } else if desired_matches {
+            RepositoryReconciliationObservation::DesiredStateObserved
+        } else {
+            RepositoryReconciliationObservation::Diverged
+        };
+
+        Ok(RepositoryMutationReconciliationObservation {
+            observation,
+            observed_present: Some(current.is_some()),
+            observed_sha256,
+            observed_length,
+        })
     }
 
     /// Apply one compare-and-swap style file change and verify it by re-reading.

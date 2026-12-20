@@ -1467,6 +1467,32 @@ SQLite database and recompute hashes. The assessment row and its policy
 snapshot are inserted in one SQLite transaction, so an assessment cannot be
 visible without its corresponding snapshot (or vice versa).
 
+### Observer trust policy lifecycle
+
+The journal also maintains an optional repository-scoped policy registry
+(schema version 9). A policy ID is registered once at revision 1. Changes are
+appended as new revisions with an explicit expected-current-revision check;
+stale writers cannot silently replace a newer policy. Revocation appends a
+terminal `revoked` revision that retains the last allowlist for audit purposes.
+A revoked policy cannot be revised or used by the managed retry API.
+
+`register_observer_trust_policy()`, `revise_observer_trust_policy()`, and
+`revoke_observer_trust_policy()` persist immutable revisions. The
+`observer_trust_policy_history()` API returns active and revoked revisions in
+order and verifies each snapshot digest. The registered-policy retry entry point
+(`start_authorized_retry_with_registered_policy()`) requires the latest
+revision to be active and uses its stored snapshot; the lower-level
+`start_authorized_retry_with_policy()` remains available as a compatibility
+API for caller-managed policies.
+
+Assessment records continue to preserve the exact allowlist snapshot used for
+each decision. This allows historical decisions to be compared with later
+policy revisions without reinterpreting old outcomes under today's policy.
+The registry is an audit/configuration mechanism, not authenticated identity
+or a security boundary: database writers can rewrite records and recompute
+unkeyed hashes. The caller remains responsible for protecting the SQLite
+database and controlling who may register, revise, or revoke policies.
+
 The assessment record is committed in its own SQLite transaction before retry
 startup proceeds. Therefore a rejected attempt remains auditable even though
 the retry-start transaction is never entered; it does not consume authorization,

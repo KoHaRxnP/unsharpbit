@@ -454,23 +454,20 @@ impl RepositoryAdapter {
             }
         };
 
-        let (observed_sha256, observed_length) = current.as_ref().map_or(
-            (None, None),
-            |bytes| {
-                use sha2::{Digest, Sha256};
-                (Some(format!("{:x}", Sha256::digest(bytes))), Some(bytes.len() as u64))
-            },
-        );
-        let matches_state = |present: bool, digest: Option<&str>, length: Option<u64>| {
-            match &current {
+        let (observed_sha256, observed_length) = current.as_ref().map_or((None, None), |bytes| {
+            use sha2::{Digest, Sha256};
+            (
+                Some(format!("{:x}", Sha256::digest(bytes))),
+                Some(bytes.len() as u64),
+            )
+        });
+        let matches_state =
+            |present: bool, digest: Option<&str>, length: Option<u64>| match &current {
                 None => !present,
                 Some(_) => {
-                    present
-                        && digest == observed_sha256.as_deref()
-                        && length == observed_length
+                    present && digest == observed_sha256.as_deref() && length == observed_length
                 }
-            }
-        };
+            };
         let expected_matches = matches_state(
             intent.expected_present,
             intent.expected_sha256.as_deref(),

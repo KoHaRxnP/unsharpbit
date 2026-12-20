@@ -175,7 +175,26 @@ impl SqliteRepositoryOperationJournal {
             );
             CREATE INDEX IF NOT EXISTS repository_operation_reconciliations_lookup
                 ON repository_operation_reconciliations(repository_root, operation_id, sequence);
-            PRAGMA user_version = 2;"
+            CREATE TABLE IF NOT EXISTS repository_operation_mutation_intents (
+                repository_root TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                relative_path TEXT NOT NULL,
+                expected_present INTEGER NOT NULL CHECK(expected_present IN (0,1)),
+                expected_sha256 TEXT,
+                expected_length INTEGER,
+                desired_present INTEGER NOT NULL CHECK(desired_present IN (0,1)),
+                desired_sha256 TEXT,
+                desired_length INTEGER,
+                recorded_at_unix_ms INTEGER NOT NULL,
+                PRIMARY KEY(repository_root, operation_id),
+                FOREIGN KEY(repository_root, operation_id)
+                    REFERENCES repository_operations(repository_root, operation_id),
+                CHECK((expected_present=0 AND expected_sha256 IS NULL AND expected_length IS NULL)
+                   OR (expected_present=1 AND expected_sha256 IS NOT NULL AND expected_length IS NOT NULL)),
+                CHECK((desired_present=0 AND desired_sha256 IS NULL AND desired_length IS NULL)
+                   OR (desired_present=1 AND desired_sha256 IS NOT NULL AND desired_length IS NOT NULL))
+            );
+            PRAGMA user_version = 3;"
         )?;
         Ok(journal)
     }
@@ -402,6 +421,67 @@ impl SqliteRepositoryOperationJournal {
         let rows =
             statement.query_map(params![root_key(repository_root.as_ref())], decode_record)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Persist a bounded description of a file mutation before applying it.
+    /// Raw file contents are never stored; SHA-256 and lengths support later
+    /// state comparison but do not authenticate the repository or the actor.
+    pub fn record_mutation_intent(
+        &self,
+        guard: &RepositoryOperationGuard,
+        relative_path: &Path,
+        expected_content: Option<&[u8]>,
+        desired_content: Option<&[u8]>,
+        recorded_at_unix_ms: u64,
+    ) -> Result<(), RepositoryOperationJournalError> {
+        if relative_path.as_os_str().is_empty()
+            || relative_path.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
+            || (expected_content.is_none() && desired_content.is_none())
+        {
+            return Err(RepositoryOperationJournalError::InvalidDetail);
+        }
+        let digest = |content: Option<&[u8]>| -> Option<(String, i64)> {
+            content.map(|bytes| {
+                use sha2::{Digest, Sha256};
+                let hash = Sha256::digest(bytes);
+                (format!("{hash:x}"), i64::try_from(bytes.len()).unwrap_or(i64::MAX))
+            })
+        };
+        let expected = digest(expected_content);
+        let desired = digest(desired_content);
+        let root = root_key(guard.repository_root());
+        let timestamp = to_sql_timestamp(recorded_at_unix_ms)?;
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let status: Option<String> = transaction.query_row(
+            "SELECT status FROM repository_operations WHERE repository_root=?1 AND operation_id=?2",
+            params![root, guard.operation_id()],
+            |row| row.get(0),
+        ).optional()?;
+        if status.as_deref() != Some("running") || guard.kind() != RepositoryOperationKind::Mutation {
+            return Err(RepositoryOperationJournalError::OperationNotRunning);
+        }
+        transaction.execute(
+            "INSERT INTO repository_operation_mutation_intents
+             (repository_root, operation_id, relative_path, expected_present, expected_sha256,
+              expected_length, desired_present, desired_sha256, desired_length, recorded_at_unix_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                root, guard.operation_id(), relative_path.to_string_lossy(),
+                i64::from(expected.is_some()), expected.as_ref().map(|v| v.0.as_str()),
+                expected.as_ref().map(|v| v.1), i64::from(desired.is_some()),
+                desired.as_ref().map(|v| v.0.as_str()), desired.as_ref().map(|v| v.1),
+                timestamp
+            ],
+        )?;
+        transaction.execute(
+            "INSERT INTO repository_operation_events
+             (repository_root, operation_id, event_type, occurred_at_unix_ms, detail)
+             VALUES (?1, ?2, 'mutation_intent_recorded', ?3, ?4)",
+            params![root, guard.operation_id(), timestamp, relative_path.to_string_lossy().as_ref()],
+        )?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// Persist an explicit reconciliation assessment for an OutcomeUnknown

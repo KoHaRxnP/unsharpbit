@@ -947,12 +947,20 @@ mod tests {
         drop(guard);
 
         let recovery = coordinator
-            .acquire(&temp.0, "recovery-owner", RepositoryOperationKind::Inspection)
+            .acquire(
+                &temp.0,
+                "recovery-owner",
+                RepositoryOperationKind::Inspection,
+            )
             .unwrap();
         journal.start(&recovery, 200, None).unwrap();
         drop(recovery);
         assert_eq!(
-            journal.get(&temp.0, "uncertain-mutation").unwrap().unwrap().status,
+            journal
+                .get(&temp.0, "uncertain-mutation")
+                .unwrap()
+                .unwrap()
+                .status,
             RepositoryOperationStatus::OutcomeUnknown
         );
 

@@ -621,7 +621,8 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
 
-        let coordinator = RepositoryOperationCoordinator::with_lock_directory(&lock_dir).unwrap();
+        let coordinator =
+            RepositoryOperationCoordinator::with_lock_directory(&lock_dir).unwrap();
         let journal = SqliteRepositoryOperationJournal::open(&database).unwrap();
         let current = coordinator
             .acquire(&root, "recovery", RepositoryOperationKind::Inspection)

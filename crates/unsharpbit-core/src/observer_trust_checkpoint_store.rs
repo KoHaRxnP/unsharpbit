@@ -118,7 +118,7 @@ impl SqliteObserverTrustCheckpointStore {
         let checkpoint = &signed.checkpoint;
         let matches = journal
             .verify_signed_observer_trust_assessment_checkpoint(
-                &PathBuf::from(&checkpoint.repository_root),
+                PathBuf::from(&checkpoint.repository_root),
                 &checkpoint.original_operation_id,
                 signed,
                 expected_key_id,

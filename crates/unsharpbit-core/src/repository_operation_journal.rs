@@ -2035,6 +2035,10 @@ impl SqliteRepositoryOperationJournal {
 
     /// Verify both the external Ed25519 signature and the journal contents.
     /// The trusted key must come from outside this journal.
+    ///
+    /// This accepts a valid older checkpoint if its prefix is still present.
+    /// Callers requiring rollback detection must also persist and enforce the
+    /// highest accepted sequence in an independent monotonic store.
     pub fn verify_signed_observer_trust_assessment_checkpoint(
         &self,
         repository_root: impl AsRef<Path>,

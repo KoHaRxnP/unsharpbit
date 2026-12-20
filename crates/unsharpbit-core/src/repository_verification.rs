@@ -460,6 +460,7 @@ pub fn run_repository_check_for_snapshot_coordinated<R: RepositoryCheckRunner>(
 /// a returned check status of Failed or TimedOut is still a completed operation,
 /// not a successful verification claim.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::result_large_err)]
 pub fn run_repository_check_for_snapshot_journaled<R: RepositoryCheckRunner>(
     repository_root: &Path,
     runner: &mut R,

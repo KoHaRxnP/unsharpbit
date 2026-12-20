@@ -113,17 +113,17 @@ pub struct RepositoryAdapter {
 /// A deliberately narrow file mutation. None expected content means the target
 /// must not exist; None replacement content means delete it. Parent directories
 /// are never created and repository-defined code is never executed.
-fn current_unix_ms_for_repository_retry() -> Result<u64, RepositoryError> {
+fn current_unix_ms_for_repository_retry(path: &Path) -> Result<u64, RepositoryError> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| RepositoryError::Io {
-            path: PathBuf::new(),
+            path: path.to_path_buf(),
             source: io::Error::other("system clock precedes Unix epoch"),
         })?
         .as_millis()
         .try_into()
         .map_err(|_| RepositoryError::Io {
-            path: PathBuf::new(),
+            path: path.to_path_buf(),
             source: io::Error::other("policy registration timestamp overflow"),
         })
 }
@@ -464,7 +464,7 @@ impl RepositoryAdapter {
                 [("unsharpbit.filesystem-observer", ["1"])],
             )
             .map_err(JournaledRepositoryOperationError::JournalStart)?,
-            current_unix_ms_for_repository_retry()
+            current_unix_ms_for_repository_retry(&self.root)
                 .map_err(JournaledRepositoryOperationError::JournalStart)?,
         ) {
             Ok(_) | Err(RepositoryOperationJournalError::ObserverTrustPolicyAlreadyRegistered) => {}

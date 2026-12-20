@@ -17,6 +17,9 @@ use crate::repository_fingerprint::{
 use crate::repository_operation::{
     RepositoryCoordinationError, RepositoryOperationCoordinator, RepositoryOperationKind,
 };
+use crate::repository_operation_journal::{
+    JournaledRepositoryOperationError, SqliteRepositoryOperationJournal,
+};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepositoryCheck {
     CargoFormat,
@@ -450,6 +453,43 @@ pub fn run_repository_check_for_snapshot_coordinated<R: RepositoryCheckRunner>(
     .map_err(CoordinatedSnapshotRepositoryCheckError::Check);
     drop(guard);
     result
+}
+
+/// Run a snapshot-bound repository check under both the OS lease and
+/// durable operation journal. The journal records orchestration completion;
+/// a returned check status of Failed or TimedOut is still a completed operation,
+/// not a successful verification claim.
+pub fn run_repository_check_for_snapshot_journaled<R: RepositoryCheckRunner>(
+    repository_root: &Path,
+    runner: &mut R,
+    check: RepositoryCheck,
+    ledger: &mut EvidenceLedger,
+    execution_id: impl Into<String>,
+    fingerprint_limits: RepositoryFingerprintLimits,
+    coordinator: &RepositoryOperationCoordinator,
+    journal: &SqliteRepositoryOperationJournal,
+) -> Result<
+    SnapshotRepositoryCheckRecord,
+    JournaledRepositoryOperationError<SnapshotRepositoryCheckError<R::Error>>,
+> {
+    let execution_id = execution_id.into();
+    journal.execute(
+        coordinator,
+        repository_root,
+        execution_id.clone(),
+        RepositoryOperationKind::Verification,
+        None,
+        |_| {
+            run_repository_check_for_snapshot(
+                repository_root,
+                runner,
+                check,
+                ledger,
+                execution_id,
+                fingerprint_limits,
+            )
+        },
+    )
 }
 
 #[cfg(test)]

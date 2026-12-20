@@ -753,8 +753,15 @@ impl SqliteRepositoryOperationJournal {
              (repository_root, operation_id, reconciliation_id, observation, decision,
               occurred_at_unix_ms, evidence_note)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![root, operation_id, reconciliation_id, observation_text,
-                decision_text, timestamp, evidence_note],
+            params![
+                root,
+                operation_id,
+                reconciliation_id,
+                observation_text,
+                decision_text,
+                timestamp,
+                evidence_note
+            ],
         )?;
         if inserted != 1 {
             return Err(RepositoryOperationJournalError::DuplicateReconciliation);
@@ -793,10 +800,12 @@ impl SqliteRepositoryOperationJournal {
         repository_root: impl AsRef<Path>,
         operation_id: &str,
         reconciliation_id: &str,
-    ) -> Result<Option<RepositoryReconciliationObservedState>, RepositoryOperationJournalError> {
+    ) -> Result<Option<RepositoryReconciliationObservedState>, RepositoryOperationJournalError>
+    {
         let connection = self.connect()?;
-        let row = connection.query_row(
-            "SELECT observed_present, observed_sha256, observed_length
+        let row = connection
+            .query_row(
+                "SELECT observed_present, observed_sha256, observed_length
              FROM repository_operation_reconciliation_states
              WHERE repository_root=?1 AND operation_id=?2 AND reconciliation_id=?3",
             params![root_key(repository_root.as_ref()), operation_id, reconciliation_id],
@@ -1245,9 +1254,11 @@ fn observed_state_is_valid(state: &RepositoryReconciliationObservedState) -> boo
     match state.present {
         None => state.sha256.is_none() && state.length.is_none(),
         Some(false) => state.sha256.is_none() && state.length.is_none(),
-        Some(true) => state.sha256.as_ref().is_some_and(|digest| {
-            digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-        }) && state.length.is_some(),
+        Some(true) => {
+            state.sha256.as_ref().is_some_and(|digest| {
+                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) && state.length.is_some()
+        },
     }
 }
 
@@ -1514,7 +1525,11 @@ mod tests {
         let journal = SqliteRepositoryOperationJournal::open(database).unwrap();
 
         let guard = coordinator
-            .acquire(&root, "uncertain-mutation", RepositoryOperationKind::Mutation)
+            .acquire(
+                &root,
+                "uncertain-mutation",
+                RepositoryOperationKind::Mutation,
+            )
             .unwrap();
         journal.start(&guard, 100, None).unwrap();
         journal
@@ -1554,11 +1569,7 @@ mod tests {
 
         assert_eq!(
             journal
-                .reconciliation_observed_state(
-                    &root,
-                    "uncertain-mutation",
-                    "reconcile-state-1"
-                )
+                .reconciliation_observed_state(&root, "uncertain-mutation", "reconcile-state-1")
                 .unwrap(),
             Some(state)
         );

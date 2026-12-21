@@ -6,7 +6,7 @@
 use crate::repository_operation_journal::{
     SignedRepositoryObserverTrustAssessmentCheckpoint, SqliteRepositoryOperationJournal,
 };
-use ed25519_dalek::VerifyingKey;
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{
     path::{Path, PathBuf},
@@ -147,6 +147,44 @@ impl SqliteObserverTrustCheckpointStore {
             return Err(ObserverTrustCheckpointStoreError::AnchorMismatch);
         }
         Ok(())
+    }
+
+    /// Reconcile the external anchor to the current journal head.
+    ///
+    /// This is the recovery path for a crash after the journal commit but before
+    /// the anchor commit. It signs the journal's current head and advances the
+    /// independent store with CAS. It never rolls an existing anchor backward.
+    /// The signing key must be externally managed and the caller must supply the
+    /// exact anchor state it previously read (or `None` for an absent anchor).
+    pub fn reconcile_to_journal_head(
+        &self,
+        journal: &SqliteRepositoryOperationJournal,
+        repository_root: impl AsRef<Path>,
+        original_operation_id: &str,
+        expected_previous: Option<&ObserverTrustCheckpointAnchor>,
+        key_id: impl Into<String>,
+        signing_key: &SigningKey,
+    ) -> Result<
+        (ObserverTrustCheckpointAnchor, SignedRepositoryObserverTrustAssessmentCheckpoint),
+        ObserverTrustCheckpointStoreError,
+    > {
+        let checkpoint = journal
+            .observer_trust_assessment_checkpoint(
+                repository_root.as_ref(),
+                original_operation_id,
+            )
+            .map_err(|error| {
+                ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+            })?;
+        let signed = checkpoint.sign(key_id, signing_key);
+        let anchor = self.advance_verified_or_confirm(
+            journal,
+            expected_previous,
+            &signed,
+            &signed.key_id,
+            &signing_key.verifying_key(),
+        )?;
+        Ok((anchor, signed))
     }
 
     /// Verify the signed checkpoint against the current journal before retaining it.

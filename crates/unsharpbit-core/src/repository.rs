@@ -1658,16 +1658,21 @@ mod tests {
         );
         drop(tamper_anchor);
 
-        let restored_anchor = anchor_store
-            .advance_verified(
+        // Recover an absent anchor from the still-valid journal head. This
+        // models a crash after journal persistence but before anchor retention.
+        let (restored_anchor, recovered_checkpoint) = anchor_store
+            .reconcile_to_journal_head(
                 &journal,
+                &temp.0,
+                "original-mutation",
                 None,
-                &restored,
                 "audit-key-v1",
-                &signing_key.verifying_key(),
+                &signing_key,
             )
             .unwrap();
         assert_eq!(restored_anchor, anchor);
+        assert!(recovered_checkpoint.verify("audit-key-v1", &signing_key.verifying_key()));
+        assert_eq!(recovered_checkpoint, restored);
 
         let tamper_anchor = rusqlite::Connection::open(&anchor_path).unwrap();
         tamper_anchor

@@ -181,6 +181,51 @@ impl SqliteObserverTrustCheckpointStore {
         self.advance(expected_previous, signed, expected_key_id, trusted_key)
     }
 
+    /// Retry an advance after an ambiguous caller-visible outcome.
+    ///
+    /// If the exact signed checkpoint is already persisted, return the existing
+    /// anchor instead of treating the retry as a new update. A different or newer
+    /// anchor remains a compare-and-swap conflict; this method never overwrites it.
+    pub fn advance_verified_or_confirm(
+        &self,
+        journal: &SqliteRepositoryOperationJournal,
+        expected_previous: Option<&ObserverTrustCheckpointAnchor>,
+        signed: &SignedRepositoryObserverTrustAssessmentCheckpoint,
+        expected_key_id: &str,
+        trusted_key: &VerifyingKey,
+    ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
+        match self.advance_verified(
+            journal,
+            expected_previous,
+            signed,
+            expected_key_id,
+            trusted_key,
+        ) {
+            Ok(anchor) => Ok(anchor),
+            Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict) => {
+                let checkpoint = &signed.checkpoint;
+                let sequence = checkpoint
+                    .last_sequence
+                    .ok_or(ObserverTrustCheckpointStoreError::MissingSequence)?;
+                let expected = ObserverTrustCheckpointAnchor {
+                    repository_root: checkpoint.repository_root.clone(),
+                    original_operation_id: checkpoint.original_operation_id.clone(),
+                    sequence,
+                    digest: checkpoint.digest.clone(),
+                    key_id: signed.key_id.clone(),
+                };
+                if self.get(&expected.repository_root, &expected.original_operation_id)?
+                    == Some(expected.clone())
+                {
+                    Ok(expected)
+                } else {
+                    Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn advance(
         &self,
         expected_previous: Option<&ObserverTrustCheckpointAnchor>,

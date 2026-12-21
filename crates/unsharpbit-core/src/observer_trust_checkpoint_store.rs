@@ -342,6 +342,59 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_advances_allow_only_one_compare_and_swap_winner() {
+        use std::sync::{Arc, Barrier};
+
+        let (directory, store) = setup();
+        let key = SigningKey::from_bytes(&[11u8; 32]);
+        let initial = store
+            .advance(
+                None,
+                &signed(&key, 1, "d1"),
+                "audit-key-v1",
+                &key.verifying_key(),
+            )
+            .unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+
+        let handles = [2_i64, 3_i64].map(|sequence| {
+            let path = directory.join("anchor.sqlite");
+            let expected = initial.clone();
+            let signing_key = key.clone();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let independent_store = SqliteObserverTrustCheckpointStore::open(path).unwrap();
+                let candidate = signed(&signing_key, sequence, &format!("d{sequence}"));
+                barrier.wait();
+                independent_store.advance(
+                    Some(&expected),
+                    &candidate,
+                    "audit-key-v1",
+                    &signing_key.verifying_key(),
+                )
+            })
+        });
+
+        let results = handles.map(|handle| handle.join().unwrap());
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| {
+                    **result
+                        == Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+                })
+                .count(),
+            1
+        );
+
+        let persisted = store.get("/repo", "op-1").unwrap().unwrap();
+        assert!(persisted.sequence == 2 || persisted.sequence == 3);
+        assert_eq!(persisted.digest, format!("d{}", persisted.sequence));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn rejects_wrong_key_and_missing_sequence() {
         let (directory, store) = setup();
         let key = SigningKey::from_bytes(&[9u8; 32]);

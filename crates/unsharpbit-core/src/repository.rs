@@ -1546,6 +1546,21 @@ mod tests {
             anchor
         );
 
+        // Recovery is also idempotent when the caller already knows the
+        // committed anchor and repeats the same journal-head checkpoint.
+        assert_eq!(
+            anchor_store
+                .advance_verified_or_confirm(
+                    &journal,
+                    Some(&anchor),
+                    &restored,
+                    "audit-key-v1",
+                    &signing_key.verifying_key(),
+                )
+                .unwrap(),
+            anchor
+        );
+
         // A correctly signed but journal-inconsistent checkpoint must not be
         // accepted as an ambiguous retry, even if it reuses the same identity.
         let mut inconsistent_checkpoint = restored.checkpoint.clone();

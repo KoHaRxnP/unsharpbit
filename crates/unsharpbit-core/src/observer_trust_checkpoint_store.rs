@@ -508,7 +508,6 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
-
     #[test]
     fn checkpoint_commit_survives_writer_process_exit() {
         use std::process::Command;

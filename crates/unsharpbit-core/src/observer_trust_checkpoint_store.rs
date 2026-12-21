@@ -486,12 +486,7 @@ mod tests {
             .unwrap();
 
         assert!(matches!(
-            store.advance(
-                None,
-                &candidate,
-                "audit-key-v1",
-                &key.verifying_key(),
-            ),
+            store.advance(None, &candidate, "audit-key-v1", &key.verifying_key(),),
             Err(ObserverTrustCheckpointStoreError::Sqlite(_))
         ));
         assert_eq!(store.get("/repo", "op-1").unwrap(), None);
@@ -504,18 +499,10 @@ mod tests {
 
         let reopened = SqliteObserverTrustCheckpointStore::open(&database_path).unwrap();
         let persisted = reopened
-            .advance(
-                None,
-                &candidate,
-                "audit-key-v1",
-                &key.verifying_key(),
-            )
+            .advance(None, &candidate, "audit-key-v1", &key.verifying_key())
             .unwrap();
         assert_eq!(persisted.sequence, 1);
-        assert_eq!(
-            reopened.get("/repo", "op-1").unwrap(),
-            Some(persisted)
-        );
+        assert_eq!(reopened.get("/repo", "op-1").unwrap(), Some(persisted));
 
         drop(reopened);
         fs::remove_dir_all(directory).unwrap();

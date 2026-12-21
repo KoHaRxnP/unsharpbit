@@ -466,4 +466,59 @@ mod tests {
         );
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn failed_anchor_write_rolls_back_and_can_retry_after_reopen() {
+        let (directory, store) = setup();
+        let key = SigningKey::from_bytes(&[13u8; 32]);
+        let candidate = signed(&key, 1, "rollback-digest");
+        let database_path = directory.join("anchor.sqlite");
+
+        let injector = rusqlite::Connection::open(&database_path).unwrap();
+        injector
+            .execute_batch(
+                "CREATE TRIGGER reject_checkpoint_insert
+                 BEFORE INSERT ON observer_trust_checkpoint_anchors
+                 BEGIN
+                   SELECT RAISE(ABORT, 'injected checkpoint write failure');
+                 END;",
+            )
+            .unwrap();
+
+        assert!(matches!(
+            store.advance(
+                None,
+                &candidate,
+                "audit-key-v1",
+                &key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+        ));
+        assert_eq!(store.get("/repo", "op-1").unwrap(), None);
+
+        drop(store);
+        injector
+            .execute_batch("DROP TRIGGER reject_checkpoint_insert;")
+            .unwrap();
+        drop(injector);
+
+        let reopened = SqliteObserverTrustCheckpointStore::open(&database_path).unwrap();
+        let persisted = reopened
+            .advance(
+                None,
+                &candidate,
+                "audit-key-v1",
+                &key.verifying_key(),
+            )
+            .unwrap();
+        assert_eq!(persisted.sequence, 1);
+        assert_eq!(
+            reopened.get("/repo", "op-1").unwrap(),
+            Some(persisted)
+        );
+
+        drop(reopened);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
 }

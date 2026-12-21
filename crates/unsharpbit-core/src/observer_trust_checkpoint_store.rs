@@ -455,8 +455,7 @@ mod tests {
                 .parse()
                 .unwrap();
             let store =
-                SqliteObserverTrustCheckpointStore::open(directory.join("anchor.sqlite"))
-                    .unwrap();
+                SqliteObserverTrustCheckpointStore::open(directory.join("anchor.sqlite")).unwrap();
             let expected = store.get("/repo", "op-1").unwrap().unwrap();
             fs::write(directory.join(format!("ready-{sequence}")), b"ready").unwrap();
 
@@ -528,8 +527,20 @@ mod tests {
         let outcomes = [2_i64, 3_i64].map(|sequence| {
             fs::read_to_string(directory.join(format!("outcome-{sequence}"))).unwrap()
         });
-        assert_eq!(outcomes.iter().filter(|outcome| *outcome == "committed").count(), 1);
-        assert_eq!(outcomes.iter().filter(|outcome| *outcome == "conflict").count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| *outcome == "committed")
+                .count(),
+            1
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| *outcome == "conflict")
+                .count(),
+            1
+        );
 
         let persisted = store.get("/repo", "op-1").unwrap().unwrap();
         assert!(persisted.sequence == 2 || persisted.sequence == 3);

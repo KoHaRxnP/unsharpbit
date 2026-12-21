@@ -807,10 +807,7 @@ mod tests {
             ),
             Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
         );
-        assert_eq!(
-            store.get("/repo", "op-1").unwrap(),
-            Some(concurrent_anchor)
-        );
+        assert_eq!(store.get("/repo", "op-1").unwrap(), Some(concurrent_anchor));
 
         fs::remove_dir_all(directory).unwrap();
     }

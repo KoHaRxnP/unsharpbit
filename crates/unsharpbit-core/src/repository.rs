@@ -1545,6 +1545,27 @@ mod tests {
                 .unwrap(),
             anchor
         );
+
+        // A correctly signed but journal-inconsistent checkpoint must not be
+        // accepted as an ambiguous retry, even if it reuses the same identity.
+        let mut inconsistent_checkpoint = restored.checkpoint.clone();
+        inconsistent_checkpoint.digest.push_str("-tampered");
+        let inconsistent_signed = inconsistent_checkpoint.sign("audit-key-v1", &signing_key);
+        assert_eq!(
+            anchor_store.advance_verified_or_confirm(
+                &journal,
+                None,
+                &inconsistent_signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal)
+        );
+        assert_eq!(
+            anchor_store.get(&anchor.repository_root, &anchor.original_operation_id).unwrap(),
+            Some(anchor.clone())
+        );
+
         anchor_store
             .verify_anchor(
                 &journal,

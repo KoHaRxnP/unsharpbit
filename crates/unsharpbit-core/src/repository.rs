@@ -1562,7 +1562,9 @@ mod tests {
             Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal)
         );
         assert_eq!(
-            anchor_store.get(&anchor.repository_root, &anchor.original_operation_id).unwrap(),
+            anchor_store
+                .get(&anchor.repository_root, &anchor.original_operation_id)
+                .unwrap(),
             Some(anchor.clone())
         );
 

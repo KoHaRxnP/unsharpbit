@@ -630,5 +630,5 @@ mod tests {
         drop(reopened);
         fs::remove_dir_all(directory).unwrap();
     }
-
 }
+

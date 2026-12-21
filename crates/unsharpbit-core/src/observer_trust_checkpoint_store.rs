@@ -508,4 +508,67 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+
+    #[test]
+    fn checkpoint_commit_survives_writer_process_exit() {
+        use std::process::Command;
+
+        const CHILD_ENV: &str = "UNSHARPBIt_CHECKPOINT_CRASH_CHILD";
+        if let Some(database_path) = std::env::var_os(CHILD_ENV) {
+            let key = SigningKey::from_bytes(&[17u8; 32]);
+            let store = SqliteObserverTrustCheckpointStore::open(database_path).unwrap();
+            store
+                .advance(
+                    None,
+                    &signed(&key, 7, "committed-before-exit"),
+                    "audit-key-v1",
+                    &key.verifying_key(),
+                )
+                .unwrap();
+
+            // Simulate abrupt process termination after SQLite commit but before
+            // the caller can receive or persist the returned result.
+            std::process::exit(0);
+        }
+
+        let (directory, store) = setup();
+        let database_path = directory.join("anchor.sqlite");
+        drop(store);
+
+        let output = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("observer_trust_checkpoint_store::tests::checkpoint_commit_survives_writer_process_exit")
+            .arg("--nocapture")
+            .env(CHILD_ENV, &database_path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child process failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let reopened = SqliteObserverTrustCheckpointStore::open(&database_path).unwrap();
+        let persisted = reopened.get("/repo", "op-1").unwrap().unwrap();
+        assert_eq!(persisted.sequence, 7);
+        assert_eq!(persisted.digest, "committed-before-exit");
+        assert_eq!(persisted.key_id, "audit-key-v1");
+
+        // The parent has no caller-visible success token from the child. A
+        // retry with the old expected state must not overwrite the commit.
+        let key = SigningKey::from_bytes(&[17u8; 32]);
+        assert_eq!(
+            reopened.advance(
+                None,
+                &signed(&key, 7, "committed-before-exit"),
+                "audit-key-v1",
+                &key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+        );
+
+        drop(reopened);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
 }

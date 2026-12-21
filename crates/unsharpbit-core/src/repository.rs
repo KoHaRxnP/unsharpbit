@@ -1538,6 +1538,80 @@ mod tests {
                 &signing_key.verifying_key(),
             )
             .unwrap();
+
+        // Missing and altered persisted anchors must not be treated as valid.
+        let anchor_path = journal_dir.0.join("observer-checkpoint-anchors.sqlite");
+        let tamper_anchor = rusqlite::Connection::open(&anchor_path).unwrap();
+        tamper_anchor
+            .execute(
+                "DELETE FROM observer_trust_checkpoint_anchors
+                 WHERE repository_root=?1 AND original_operation_id=?2",
+                [&anchor.repository_root, &anchor.original_operation_id],
+            )
+            .unwrap();
+        assert_eq!(
+            anchor_store.verify_anchor(
+                &journal,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::AnchorMismatch)
+        );
+        drop(tamper_anchor);
+
+        let restored_anchor = anchor_store
+            .advance_verified(
+                &journal,
+                None,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            )
+            .unwrap();
+        assert_eq!(restored_anchor, anchor);
+
+        let tamper_anchor = rusqlite::Connection::open(&anchor_path).unwrap();
+        tamper_anchor
+            .execute(
+                "UPDATE observer_trust_checkpoint_anchors SET digest='tampered'
+                 WHERE repository_root=?1 AND original_operation_id=?2",
+                [&anchor.repository_root, &anchor.original_operation_id],
+            )
+            .unwrap();
+        assert_eq!(
+            anchor_store.verify_anchor(
+                &journal,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::AnchorMismatch)
+        );
+        tamper_anchor
+            .execute(
+                "UPDATE observer_trust_checkpoint_anchors SET digest=?3
+                 WHERE repository_root=?1 AND original_operation_id=?2",
+                rusqlite::params![&anchor.repository_root, &anchor.original_operation_id, &anchor.digest],
+            )
+            .unwrap();
+        drop(tamper_anchor);
+
+        // The anchor remains verifiable after closing and reopening its store.
+        drop(anchor_store);
+        let anchor_store =
+            crate::observer_trust_checkpoint_store::SqliteObserverTrustCheckpointStore::open(
+                &anchor_path,
+            )
+            .unwrap();
+        anchor_store
+            .verify_anchor(
+                &journal,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            )
+            .unwrap();
         assert_eq!(
             anchor_store.advance_verified(
                 &journal,

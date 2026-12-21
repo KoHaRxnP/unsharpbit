@@ -777,4 +777,41 @@ mod tests {
         drop(reopened);
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn recovery_cannot_overwrite_anchor_advanced_after_recovery_read() {
+        let (directory, store) = setup();
+        let key = SigningKey::from_bytes(&[23u8; 32]);
+
+        // Recovery reads and signs the journal head before another writer commits.
+        let stale_recovery_checkpoint = signed(&key, 5, "journal-head-5");
+
+        // A concurrent writer advances the independent anchor first.
+        let concurrent_anchor = store
+            .advance(
+                None,
+                &signed(&key, 6, "journal-head-6"),
+                "audit-key-v1",
+                &key.verifying_key(),
+            )
+            .unwrap();
+
+        // Recovery still carries the absent-anchor expectation it read earlier.
+        // CAS must reject it rather than replacing the newer committed anchor.
+        assert_eq!(
+            store.advance(
+                None,
+                &stale_recovery_checkpoint,
+                "audit-key-v1",
+                &key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+        );
+        assert_eq!(
+            store.get("/repo", "op-1").unwrap(),
+            Some(concurrent_anchor)
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

@@ -1592,7 +1592,11 @@ mod tests {
             .execute(
                 "UPDATE observer_trust_checkpoint_anchors SET digest=?3
                  WHERE repository_root=?1 AND original_operation_id=?2",
-                rusqlite::params![&anchor.repository_root, &anchor.original_operation_id, &anchor.digest],
+                rusqlite::params![
+                    &anchor.repository_root,
+                    &anchor.original_operation_id,
+                    &anchor.digest
+                ],
             )
             .unwrap();
         drop(tamper_anchor);

@@ -32,6 +32,7 @@ pub enum ObserverTrustCheckpointStoreError {
     StaleCheckpoint,
     CompareAndSwapConflict,
     CheckpointDoesNotMatchJournal,
+    AnchorMismatch,
     JournalVerification(String),
 }
 
@@ -99,6 +100,53 @@ impl SqliteObserverTrustCheckpointStore {
             )
             .optional()
             .map_err(Into::into)
+    }
+
+    /// Verify that a previously stored monotonic anchor still matches a signed
+    /// checkpoint and the corresponding live journal prefix.
+    ///
+    /// This detects journal rollback or anchor alteration relative to the supplied
+    /// independently retained signed checkpoint. It cannot detect coordinated
+    /// rollback of both local databases without an external monotonic provider.
+    pub fn verify_anchor(
+        &self,
+        journal: &SqliteRepositoryOperationJournal,
+        signed: &SignedRepositoryObserverTrustAssessmentCheckpoint,
+        expected_key_id: &str,
+        trusted_key: &VerifyingKey,
+    ) -> Result<(), ObserverTrustCheckpointStoreError> {
+        if !signed.verify(expected_key_id, trusted_key) {
+            return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
+        }
+        let checkpoint = &signed.checkpoint;
+        let matches = journal
+            .verify_signed_observer_trust_assessment_checkpoint(
+                PathBuf::from(&checkpoint.repository_root),
+                &checkpoint.original_operation_id,
+                signed,
+                expected_key_id,
+                trusted_key,
+            )
+            .map_err(|error| {
+                ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+            })?;
+        if !matches {
+            return Err(ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal);
+        }
+
+        let expected = ObserverTrustCheckpointAnchor {
+            repository_root: checkpoint.repository_root.clone(),
+            original_operation_id: checkpoint.original_operation_id.clone(),
+            sequence: checkpoint
+                .last_sequence
+                .ok_or(ObserverTrustCheckpointStoreError::MissingSequence)?,
+            digest: checkpoint.digest.clone(),
+            key_id: signed.key_id.clone(),
+        };
+        if self.get(&expected.repository_root, &expected.original_operation_id)? != Some(expected) {
+            return Err(ObserverTrustCheckpointStoreError::AnchorMismatch);
+        }
+        Ok(())
     }
 
     /// Verify the signed checkpoint against the current journal before retaining it.

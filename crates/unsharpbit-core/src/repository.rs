@@ -1530,6 +1530,14 @@ mod tests {
                 .unwrap(),
             Some(anchor.clone())
         );
+        anchor_store
+            .verify_anchor(
+                &journal,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            )
+            .unwrap();
         assert_eq!(
             anchor_store.advance_verified(
                 &journal,

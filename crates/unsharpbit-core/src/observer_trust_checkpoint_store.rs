@@ -34,6 +34,9 @@ pub enum ObserverTrustCheckpointStoreError {
     CheckpointDoesNotMatchJournal,
     AnchorMismatch,
     JournalVerification(String),
+    /// The journal kept advancing during all reconciliation attempts. The
+    /// anchor may have been advanced to an intermediate verified prefix; callers
+    /// must re-read it before retrying rather than reusing an older expectation.
     JournalAdvancedDuringReconciliation,
 }
 
@@ -161,7 +164,10 @@ impl SqliteObserverTrustCheckpointStore {
     /// This is deliberately not described as an atomic cross-database snapshot:
     /// a writer may append immediately after the final head check. The returned
     /// checkpoint is valid for its signed prefix; callers can invoke reconciliation
-    /// again to catch later appends. The signing key must be externally managed
+    /// again to catch later appends. If all attempts observe advancement, the
+    /// method returns `JournalAdvancedDuringReconciliation`; any intermediate
+    /// anchor commit remains durable, so callers must re-read the anchor before
+    /// another attempt. The signing key must be externally managed
     /// and the caller must supply the exact anchor state it previously read (or
     /// `None` for an absent anchor).
     pub fn reconcile_to_journal_head(

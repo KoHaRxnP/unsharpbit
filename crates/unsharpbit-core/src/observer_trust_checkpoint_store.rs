@@ -165,14 +165,14 @@ impl SqliteObserverTrustCheckpointStore {
         key_id: impl Into<String>,
         signing_key: &SigningKey,
     ) -> Result<
-        (ObserverTrustCheckpointAnchor, SignedRepositoryObserverTrustAssessmentCheckpoint),
+        (
+            ObserverTrustCheckpointAnchor,
+            SignedRepositoryObserverTrustAssessmentCheckpoint,
+        ),
         ObserverTrustCheckpointStoreError,
     > {
         let checkpoint = journal
-            .observer_trust_assessment_checkpoint(
-                repository_root.as_ref(),
-                original_operation_id,
-            )
+            .observer_trust_assessment_checkpoint(repository_root.as_ref(), original_operation_id)
             .map_err(|error| {
                 ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
             })?;

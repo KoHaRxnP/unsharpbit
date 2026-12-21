@@ -1607,6 +1607,26 @@ mod tests {
             anchor_store
                 .get(&anchor.repository_root, &anchor.original_operation_id)
                 .unwrap(),
+            Some(newer_anchor.clone())
+        );
+        // Exercise the complete recovery API, not only the lower-level CAS:
+        // it must reject the stale absent-anchor expectation after the journal
+        // checkpoint has been read and signed.
+        assert_eq!(
+            anchor_store.reconcile_to_journal_head(
+                &journal,
+                &temp.0,
+                "original-mutation",
+                None,
+                "audit-key-v1",
+                &signing_key,
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+        );
+        assert_eq!(
+            anchor_store
+                .get(&anchor.repository_root, &anchor.original_operation_id)
+                .unwrap(),
             Some(newer_anchor)
         );
 

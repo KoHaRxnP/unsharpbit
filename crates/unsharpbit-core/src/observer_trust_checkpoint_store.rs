@@ -34,6 +34,7 @@ pub enum ObserverTrustCheckpointStoreError {
     CheckpointDoesNotMatchJournal,
     AnchorMismatch,
     JournalVerification(String),
+    JournalAdvancedDuringReconciliation,
 }
 
 impl From<rusqlite::Error> for ObserverTrustCheckpointStoreError {
@@ -149,13 +150,20 @@ impl SqliteObserverTrustCheckpointStore {
         Ok(())
     }
 
-    /// Reconcile the external anchor to the current journal head.
+    /// Reconcile the external anchor toward the journal head.
     ///
     /// This is the recovery path for a crash after the journal commit but before
-    /// the anchor commit. It signs the journal's current head and advances the
-    /// independent store with CAS. It never rolls an existing anchor backward.
-    /// The signing key must be externally managed and the caller must supply the
-    /// exact anchor state it previously read (or `None` for an absent anchor).
+    /// the anchor commit. Each attempt signs a point-in-time journal snapshot,
+    /// advances the independent store with CAS, and then checks whether the
+    /// journal head moved during that attempt. If it did, reconciliation retries
+    /// from the anchor it just committed (up to three attempts).
+    ///
+    /// This is deliberately not described as an atomic cross-database snapshot:
+    /// a writer may append immediately after the final head check. The returned
+    /// checkpoint is valid for its signed prefix; callers can invoke reconciliation
+    /// again to catch later appends. The signing key must be externally managed
+    /// and the caller must supply the exact anchor state it previously read (or
+    /// `None` for an absent anchor).
     pub fn reconcile_to_journal_head(
         &self,
         journal: &SqliteRepositoryOperationJournal,
@@ -171,20 +179,47 @@ impl SqliteObserverTrustCheckpointStore {
         ),
         ObserverTrustCheckpointStoreError,
     > {
-        let checkpoint = journal
-            .observer_trust_assessment_checkpoint(repository_root.as_ref(), original_operation_id)
-            .map_err(|error| {
-                ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
-            })?;
-        let signed = checkpoint.sign(key_id, signing_key);
-        let anchor = self.advance_verified_or_confirm(
-            journal,
-            expected_previous,
-            &signed,
-            &signed.key_id,
-            &signing_key.verifying_key(),
-        )?;
-        Ok((anchor, signed))
+        const MAX_ATTEMPTS: usize = 3;
+
+        let key_id = key_id.into();
+        let mut previous = expected_previous.cloned();
+        for _ in 0..MAX_ATTEMPTS {
+            let checkpoint = journal
+                .observer_trust_assessment_checkpoint(
+                    repository_root.as_ref(),
+                    original_operation_id,
+                )
+                .map_err(|error| {
+                    ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+                })?;
+            let signed = checkpoint.sign(key_id.clone(), signing_key);
+            let anchor = self.advance_verified_or_confirm(
+                journal,
+                previous.as_ref(),
+                &signed,
+                &signed.key_id,
+                &signing_key.verifying_key(),
+            )?;
+
+            let latest = journal
+                .observer_trust_assessment_checkpoint(
+                    repository_root.as_ref(),
+                    original_operation_id,
+                )
+                .map_err(|error| {
+                    ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+                })?;
+            if latest == signed.checkpoint {
+                return Ok((anchor, signed));
+            }
+
+            // The journal advanced after we captured the signed prefix. Continue
+            // from the anchor just committed; CAS protects against another writer
+            // advancing the independent store concurrently.
+            previous = Some(anchor);
+        }
+
+        Err(ObserverTrustCheckpointStoreError::JournalAdvancedDuringReconciliation)
     }
 
     /// Verify the signed checkpoint against the current journal before retaining it.

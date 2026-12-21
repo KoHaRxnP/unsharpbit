@@ -426,7 +426,8 @@ mod tests {
             results
                 .iter()
                 .filter(|result| {
-                    result.as_ref().err() == Some(&ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+                    result.as_ref().err()
+                        == Some(&ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
                 })
                 .count(),
             1

@@ -240,7 +240,10 @@ impl SqliteObserverTrustCheckpointStore {
             trusted_key,
         ) {
             Ok(anchor) => Ok(anchor),
-            Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict) => {
+            Err(
+                error @ (ObserverTrustCheckpointStoreError::CompareAndSwapConflict
+                | ObserverTrustCheckpointStoreError::StaleCheckpoint),
+            ) => {
                 let checkpoint = &signed.checkpoint;
                 let sequence = checkpoint
                     .last_sequence
@@ -252,12 +255,15 @@ impl SqliteObserverTrustCheckpointStore {
                     digest: checkpoint.digest.clone(),
                     key_id: signed.key_id.clone(),
                 };
+                // A retry may know either the pre-commit state or the already
+                // committed state. Confirm only an exact persisted match; never
+                // treat a different/newer anchor as success.
                 if self.get(&expected.repository_root, &expected.original_operation_id)?
                     == Some(expected.clone())
                 {
                     Ok(expected)
                 } else {
-                    Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+                    Err(error)
                 }
             }
             Err(error) => Err(error),

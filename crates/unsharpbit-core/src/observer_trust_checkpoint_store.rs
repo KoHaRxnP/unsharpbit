@@ -440,6 +440,104 @@ mod tests {
     }
 
     #[test]
+    fn independent_writer_processes_allow_only_one_compare_and_swap_winner() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        const CHILD_MODE: &str = "UNSHARPBIt_ANCHOR_RACE_CHILD";
+        if let Some(directory) = std::env::var_os(CHILD_MODE) {
+            let directory = PathBuf::from(directory);
+            let sequence: i64 = std::env::var("UNSHARPBIt_ANCHOR_RACE_SEQUENCE")
+                .unwrap()
+                .parse()
+                .unwrap();
+            let store =
+                SqliteObserverTrustCheckpointStore::open(directory.join("anchor.sqlite"))
+                    .unwrap();
+            let expected = store.get("/repo", "op-1").unwrap().unwrap();
+            fs::write(directory.join(format!("ready-{sequence}")), b"ready").unwrap();
+
+            let release = directory.join("release");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !release.exists() {
+                assert!(Instant::now() < deadline, "parent did not release writer");
+                thread::sleep(Duration::from_millis(5));
+            }
+
+            let key = SigningKey::from_bytes(&[19u8; 32]);
+            let result = store.advance(
+                Some(&expected),
+                &signed(&key, sequence, &format!("d{sequence}")),
+                "audit-key-v1",
+                &key.verifying_key(),
+            );
+            let outcome = match result {
+                Ok(anchor) if anchor.sequence == sequence => "committed",
+                Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict) => "conflict",
+                other => panic!("unexpected child writer result: {other:?}"),
+            };
+            fs::write(directory.join(format!("outcome-{sequence}")), outcome).unwrap();
+            return;
+        }
+
+        let (directory, store) = setup();
+        let key = SigningKey::from_bytes(&[19u8; 32]);
+        let initial = store
+            .advance(
+                None,
+                &signed(&key, 1, "d1"),
+                "audit-key-v1",
+                &key.verifying_key(),
+            )
+            .unwrap();
+        assert_eq!(initial.sequence, 1);
+
+        let executable = std::env::current_exe().unwrap();
+        let mut children = [2_i64, 3_i64].map(|sequence| {
+            Command::new(&executable)
+                .arg("--exact")
+                .arg("observer_trust_checkpoint_store::tests::independent_writer_processes_allow_only_one_compare_and_swap_winner")
+                .arg("--nocapture")
+                .env(CHILD_MODE, &directory)
+                .env("UNSHARPBIt_ANCHOR_RACE_SEQUENCE", sequence.to_string())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ![2_i64, 3_i64]
+            .iter()
+            .all(|sequence| directory.join(format!("ready-{sequence}")).exists())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "child writers did not become ready"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        fs::write(directory.join("release"), b"go").unwrap();
+
+        let statuses = children.each_mut().map(|child| child.wait().unwrap());
+        assert!(statuses.iter().all(std::process::ExitStatus::success));
+
+        let outcomes = [2_i64, 3_i64].map(|sequence| {
+            fs::read_to_string(directory.join(format!("outcome-{sequence}"))).unwrap()
+        });
+        assert_eq!(outcomes.iter().filter(|outcome| *outcome == "committed").count(), 1);
+        assert_eq!(outcomes.iter().filter(|outcome| *outcome == "conflict").count(), 1);
+
+        let persisted = store.get("/repo", "op-1").unwrap().unwrap();
+        assert!(persisted.sequence == 2 || persisted.sequence == 3);
+        assert_eq!(persisted.digest, format!("d{}", persisted.sequence));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn rejects_wrong_key_and_missing_sequence() {
         let (directory, store) = setup();
         let key = SigningKey::from_bytes(&[9u8; 32]);

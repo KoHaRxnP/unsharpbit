@@ -1530,6 +1530,21 @@ mod tests {
                 .unwrap(),
             Some(anchor.clone())
         );
+
+        // A retry after an ambiguous caller-visible result confirms the exact
+        // already-persisted checkpoint without advancing or overwriting it.
+        assert_eq!(
+            anchor_store
+                .advance_verified_or_confirm(
+                    &journal,
+                    None,
+                    &restored,
+                    "audit-key-v1",
+                    &signing_key.verifying_key(),
+                )
+                .unwrap(),
+            anchor
+        );
         anchor_store
             .verify_anchor(
                 &journal,

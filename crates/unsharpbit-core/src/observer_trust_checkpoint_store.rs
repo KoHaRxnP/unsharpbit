@@ -570,4 +570,66 @@ mod tests {
         drop(reopened);
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn uncommitted_checkpoint_write_is_rolled_back_after_process_exit() {
+        use std::process::Command;
+
+        const CHILD_ENV: &str = "UNSHARPBIt_CHECKPOINT_UNCOMMITTED_CHILD";
+        if let Some(database_path) = std::env::var_os(CHILD_ENV) {
+            let connection = Connection::open(database_path).unwrap();
+            connection
+                .execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;")
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO observer_trust_checkpoint_anchors
+                     (repository_root, original_operation_id, sequence, digest, key_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params!["/repo", "op-1", 6_i64, "uncommitted", "audit-key-v1"],
+                )
+                .unwrap();
+
+            // Exit without COMMIT or connection destruction. SQLite must recover
+            // the database by discarding this uncommitted transaction.
+            std::process::exit(0);
+        }
+
+        let (directory, store) = setup();
+        let database_path = directory.join("anchor.sqlite");
+        drop(store);
+
+        let output = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("observer_trust_checkpoint_store::tests::uncommitted_checkpoint_write_is_rolled_back_after_process_exit")
+            .arg("--nocapture")
+            .env(CHILD_ENV, &database_path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child process failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let reopened = SqliteObserverTrustCheckpointStore::open(&database_path).unwrap();
+        assert_eq!(reopened.get("/repo", "op-1").unwrap(), None);
+
+        let key = SigningKey::from_bytes(&[19u8; 32]);
+        let retried = reopened
+            .advance(
+                None,
+                &signed(&key, 6, "retry-after-rollback"),
+                "audit-key-v1",
+                &key.verifying_key(),
+            )
+            .unwrap();
+        assert_eq!(retried.sequence, 6);
+        assert_eq!(retried.digest, "retry-after-rollback");
+        assert_eq!(reopened.get("/repo", "op-1").unwrap(), Some(retried));
+
+        drop(reopened);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
 }

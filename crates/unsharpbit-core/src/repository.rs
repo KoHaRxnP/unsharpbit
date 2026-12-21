@@ -1568,6 +1568,66 @@ mod tests {
             Some(anchor.clone())
         );
 
+        // A different, newer persisted anchor must not be mistaken for an
+        // ambiguous success or overwritten by retrying the older checkpoint.
+        let anchor_path = journal_dir.0.join("observer-checkpoint-anchors.sqlite");
+        let newer_anchor_connection = rusqlite::Connection::open(&anchor_path).unwrap();
+        let newer_sequence = anchor.sequence + 1;
+        newer_anchor_connection
+            .execute(
+                "UPDATE observer_trust_checkpoint_anchors
+                 SET sequence=?3, digest='newer-anchor-digest'
+                 WHERE repository_root=?1 AND original_operation_id=?2",
+                rusqlite::params![
+                    &anchor.repository_root,
+                    &anchor.original_operation_id,
+                    newer_sequence
+                ],
+            )
+            .unwrap();
+        drop(newer_anchor_connection);
+        let newer_anchor = crate::observer_trust_checkpoint_store::ObserverTrustCheckpointAnchor {
+            repository_root: anchor.repository_root.clone(),
+            original_operation_id: anchor.original_operation_id.clone(),
+            sequence: newer_sequence,
+            digest: "newer-anchor-digest".into(),
+            key_id: anchor.key_id.clone(),
+        };
+        assert_eq!(
+            anchor_store.advance_verified_or_confirm(
+                &journal,
+                None,
+                &restored,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(crate::observer_trust_checkpoint_store::ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+        );
+        assert_eq!(
+            anchor_store
+                .get(&anchor.repository_root, &anchor.original_operation_id)
+                .unwrap(),
+            Some(newer_anchor)
+        );
+
+        // Restore the valid anchor so the remaining verification checks can
+        // independently exercise missing and altered-anchor detection.
+        let restore_connection = rusqlite::Connection::open(&anchor_path).unwrap();
+        restore_connection
+            .execute(
+                "UPDATE observer_trust_checkpoint_anchors
+                 SET sequence=?3, digest=?4
+                 WHERE repository_root=?1 AND original_operation_id=?2",
+                rusqlite::params![
+                    &anchor.repository_root,
+                    &anchor.original_operation_id,
+                    anchor.sequence,
+                    &anchor.digest
+                ],
+            )
+            .unwrap();
+        drop(restore_connection);
+
         anchor_store
             .verify_anchor(
                 &journal,

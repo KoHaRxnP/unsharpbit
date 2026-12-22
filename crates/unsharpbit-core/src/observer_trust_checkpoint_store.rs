@@ -488,6 +488,27 @@ mod tests {
     }
 
     #[test]
+    fn corrupted_anchor_database_fails_closed_instead_of_looking_empty() {
+        let (directory, store) = setup();
+        let database_path = directory.join("anchor.sqlite");
+
+        // Corruption must be surfaced as a storage error, not interpreted as
+        // an absent anchor that would permit a stale recovery to initialize it.
+        fs::write(&database_path, b"not a sqlite database").unwrap();
+        assert!(matches!(
+            store.get("/repo", "op-1"),
+            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+        ));
+        assert!(matches!(
+            SqliteObserverTrustCheckpointStore::open(&database_path),
+            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+        ));
+        assert_eq!(fs::read(&database_path).unwrap(), b"not a sqlite database");
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn rejects_sharing_the_operation_journal_database() {
         let (directory, store) = setup();
         let database_path = directory.join("anchor.sqlite");

@@ -1139,10 +1139,7 @@ mod reconciliation_tests {
                     append_assessment("assessment-during-reconcile", 500);
                 }
                 journal
-                    .observer_trust_assessment_checkpoint(
-                        &repository_root,
-                        "original-mutation",
-                    )
+                    .observer_trust_assessment_checkpoint(&repository_root, "original-mutation")
                     .map_err(|error| {
                         ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
                     })

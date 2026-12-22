@@ -487,13 +487,11 @@ mod tests {
         .sign("audit-key-v1", key)
     }
 
-
     #[test]
     fn rejects_sharing_the_operation_journal_database() {
         let (directory, store) = setup();
         let database_path = directory.join("anchor.sqlite");
-        let journal =
-            SqliteRepositoryOperationJournal::open(&database_path).unwrap();
+        let journal = SqliteRepositoryOperationJournal::open(&database_path).unwrap();
         let key = SigningKey::from_bytes(&[29u8; 32]);
         let candidate = signed(&key, 1, "same-database");
 

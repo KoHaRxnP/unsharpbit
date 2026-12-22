@@ -120,7 +120,14 @@ impl SqliteObserverTrustCheckpointStore {
                 PRIMARY KEY(repository_root, original_operation_id)
             );",
         )?;
-        Ok(store)
+        drop(connection);
+
+        // Pin the database to an absolute, symlink-resolved path. Relative paths
+        // must not silently point somewhere else if the process working directory
+        // changes between opening the store and a later operation.
+        let path = std::fs::canonicalize(&store.path)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        Ok(Self { path })
     }
 
     fn connect(&self) -> Result<Connection, ObserverTrustCheckpointStoreError> {

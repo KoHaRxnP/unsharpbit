@@ -33,6 +33,8 @@ pub enum ObserverTrustCheckpointStoreError {
     CompareAndSwapConflict,
     CheckpointDoesNotMatchJournal,
     AnchorMismatch,
+    /// The checkpoint anchor must use a distinct SQLite database from the operation journal.
+    SharedDatabase,
     JournalVerification(String),
     /// The journal kept advancing during all reconciliation attempts. The
     /// anchor may have been advanced to an intermediate verified prefix; callers
@@ -154,6 +156,20 @@ impl SqliteObserverTrustCheckpointStore {
             .map_err(Into::into)
     }
 
+    fn ensure_separate_database(
+        &self,
+        journal: &SqliteRepositoryOperationJournal,
+    ) -> Result<(), ObserverTrustCheckpointStoreError> {
+        let anchor_path = std::fs::canonicalize(&self.path)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        let journal_path = std::fs::canonicalize(journal.database_path())
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        if anchor_path == journal_path {
+            return Err(ObserverTrustCheckpointStoreError::SharedDatabase);
+        }
+        Ok(())
+    }
+
     /// Verify that a previously stored monotonic anchor still matches a signed
     /// checkpoint and the corresponding live journal prefix.
     ///
@@ -167,6 +183,7 @@ impl SqliteObserverTrustCheckpointStore {
         expected_key_id: &str,
         trusted_key: &VerifyingKey,
     ) -> Result<(), ObserverTrustCheckpointStoreError> {
+        self.ensure_separate_database(journal)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
         }
@@ -281,6 +298,7 @@ impl SqliteObserverTrustCheckpointStore {
         expected_key_id: &str,
         trusted_key: &VerifyingKey,
     ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
+        self.ensure_separate_database(journal)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
         }
@@ -467,6 +485,29 @@ mod tests {
             digest: digest.into(),
         }
         .sign("audit-key-v1", key)
+    }
+
+
+    #[test]
+    fn rejects_sharing_the_operation_journal_database() {
+        let (directory, store) = setup();
+        let database_path = directory.join("anchor.sqlite");
+        let journal =
+            SqliteRepositoryOperationJournal::open(&database_path).unwrap();
+        let key = SigningKey::from_bytes(&[29u8; 32]);
+        let candidate = signed(&key, 1, "same-database");
+
+        assert_eq!(
+            store.advance_verified(
+                &journal,
+                None,
+                &candidate,
+                "audit-key-v1",
+                &key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

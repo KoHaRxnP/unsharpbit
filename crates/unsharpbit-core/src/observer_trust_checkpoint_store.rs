@@ -979,7 +979,12 @@ mod reconciliation_tests {
             None,
             "test-key".into(),
             &signing_key,
-            || Ok(captures.borrow_mut().pop_front().expect("capture available")),
+            || {
+                Ok(captures
+                    .borrow_mut()
+                    .pop_front()
+                    .expect("capture available"))
+            },
             |_, signed| {
                 let sequence = signed.checkpoint.last_sequence.expect("sequence");
                 Ok(ObserverTrustCheckpointAnchor {

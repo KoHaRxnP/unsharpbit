@@ -1151,7 +1151,10 @@ mod reconciliation_tests {
         assert_eq!(signed.checkpoint.last_sequence, Some(2));
         assert_eq!(
             journal
-                .observer_trust_assessment_checkpoint(&repository_root, "original-mutation")
+                .observer_trust_assessment_checkpoint(
+                        &repository_root,
+                        "original-mutation",
+                    )
                 .unwrap()
                 .last_sequence,
             Some(2)

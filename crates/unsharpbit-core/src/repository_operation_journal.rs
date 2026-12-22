@@ -449,6 +449,10 @@ pub struct SqliteRepositoryOperationJournal {
 }
 
 impl SqliteRepositoryOperationJournal {
+    pub(crate) fn database_path(&self) -> &Path {
+        &self.database_path
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, RepositoryOperationJournalError> {
         let database_path = path.as_ref().to_path_buf();
         if let Some(parent) = database_path

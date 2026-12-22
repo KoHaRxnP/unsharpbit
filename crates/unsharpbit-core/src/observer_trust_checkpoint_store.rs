@@ -1254,5 +1254,4 @@ mod reconciliation_tests {
         drop(store);
         fs::remove_dir_all(directory).unwrap();
     }
-
 }

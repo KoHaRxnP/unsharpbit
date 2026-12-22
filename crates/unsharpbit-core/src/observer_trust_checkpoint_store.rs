@@ -1351,8 +1351,7 @@ mod reconciliation_tests {
         let adapter = RepositoryAdapter::open(&repository_root).unwrap();
         let coordinator = RepositoryOperationCoordinator::new();
         let journal =
-            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite"))
-                .unwrap();
+            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite")).unwrap();
         let original = coordinator
             .acquire(
                 &repository_root,
@@ -1473,11 +1472,12 @@ mod reconciliation_tests {
 
         let restored = SqliteObserverTrustCheckpointStore::open(&anchor_path).unwrap();
         assert_eq!(
-            restored.get(
-                &first_anchor.repository_root,
-                &first_anchor.original_operation_id,
-            )
-            .unwrap(),
+            restored
+                .get(
+                    &first_anchor.repository_root,
+                    &first_anchor.original_operation_id,
+                )
+                .unwrap(),
             Some(first_anchor.clone())
         );
 
@@ -1507,5 +1507,4 @@ mod reconciliation_tests {
         drop(journal);
         fs::remove_dir_all(directory).unwrap();
     }
-
 }

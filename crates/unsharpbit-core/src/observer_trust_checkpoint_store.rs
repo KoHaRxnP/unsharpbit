@@ -171,7 +171,28 @@ impl SqliteObserverTrustCheckpointStore {
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
         let journal_path = std::fs::canonicalize(journal.database_path())
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        if anchor_path == journal_path {
+        let same_file = if anchor_path == journal_path {
+            true
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+
+                let anchor_metadata = std::fs::metadata(&anchor_path).map_err(|error| {
+                    ObserverTrustCheckpointStoreError::Sqlite(error.to_string())
+                })?;
+                let journal_metadata = std::fs::metadata(&journal_path).map_err(|error| {
+                    ObserverTrustCheckpointStoreError::Sqlite(error.to_string())
+                })?;
+                anchor_metadata.dev() == journal_metadata.dev()
+                    && anchor_metadata.ino() == journal_metadata.ino()
+            }
+            #[cfg(not(unix))]
+            {
+                false
+            }
+        };
+        if same_file {
             return Err(ObserverTrustCheckpointStoreError::SharedDatabase);
         }
         Ok(())
@@ -533,6 +554,38 @@ mod tests {
             ),
             Err(ObserverTrustCheckpointStoreError::SharedDatabase)
         );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_hard_link_aliases_of_the_operation_journal_database() {
+        let (directory, store) = setup();
+        let database_path = directory.join("anchor.sqlite");
+        let hard_link_path = directory.join("journal-alias.sqlite");
+        fs::hard_link(&database_path, &hard_link_path).unwrap();
+
+        let journal = SqliteRepositoryOperationJournal::open(&hard_link_path).unwrap();
+        let key = SigningKey::from_bytes(&[31u8; 32]);
+        let candidate = signed(&key, 1, "hard-link-alias");
+
+        assert_eq!(
+            store.advance_verified(
+                &journal,
+                None,
+                &candidate,
+                "audit-key-v1",
+                &key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+        assert_eq!(
+            store.verify_anchor(&journal, &candidate, "audit-key-v1", &key.verifying_key(),),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        drop(journal);
+        drop(store);
         fs::remove_dir_all(directory).unwrap();
     }
 

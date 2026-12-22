@@ -902,7 +902,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod reconciliation_tests {
     use super::*;
@@ -930,7 +929,12 @@ mod reconciliation_tests {
             None,
             "test-key".into(),
             &signing_key,
-            || Ok(captures.borrow_mut().pop_front().expect("capture available")),
+            || {
+                Ok(captures
+                    .borrow_mut()
+                    .pop_front()
+                    .expect("capture available"))
+            },
             |previous, signed| {
                 previous_values.borrow_mut().push(previous.cloned());
                 let sequence = signed.checkpoint.last_sequence.expect("sequence");
@@ -951,7 +955,10 @@ mod reconciliation_tests {
         let previous_values = previous_values.into_inner();
         assert_eq!(previous_values.len(), 2);
         assert_eq!(previous_values[0], None);
-        assert_eq!(previous_values[1].as_ref().map(|value| value.sequence), Some(1));
+        assert_eq!(
+            previous_values[1].as_ref().map(|value| value.sequence),
+            Some(1)
+        );
     }
 
     #[test]

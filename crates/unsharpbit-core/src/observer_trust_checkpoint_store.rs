@@ -1549,4 +1549,127 @@ mod reconciliation_tests {
         drop(restored_journal);
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn corrupted_operation_journal_fails_closed_instead_of_verifying_as_empty() {
+        use crate::{
+            repository::RepositoryAdapter,
+            repository_operation::{RepositoryOperationCoordinator, RepositoryOperationKind},
+            repository_operation_journal::{
+                RepositoryObserverTrustPolicy, RepositoryReconciliationDecision,
+                RepositoryOperationJournalError, SqliteRepositoryOperationJournal,
+            },
+        };
+        use std::path::Path;
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-corrupt-journal-{}-{nonce}",
+            std::process::id()
+        ));
+        let repository_root = directory.join("repository");
+        let journal_root = directory.join("journal");
+        fs::create_dir_all(&repository_root).unwrap();
+        fs::create_dir_all(&journal_root).unwrap();
+        fs::write(repository_root.join("config.txt"), b"before").unwrap();
+
+        let adapter = RepositoryAdapter::open(&repository_root).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let database_path = journal_root.join("operations.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(&database_path).unwrap();
+
+        let original = coordinator
+            .acquire(
+                &repository_root,
+                "original-mutation",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("config.txt"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+
+        let recovery = coordinator
+            .acquire(
+                &repository_root,
+                "recovery-owner",
+                RepositoryOperationKind::Inspection,
+            )
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+        adapter
+            .reconcile_mutation(
+                &coordinator,
+                &journal,
+                "original-mutation",
+                "reconciliation-1",
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                Some("Expected bytes remain present"),
+            )
+            .unwrap();
+
+        let reject_policy = RepositoryObserverTrustPolicy::new(
+            "corruption-test-policy",
+            std::iter::empty::<(String, Vec<String>)>(),
+        )
+        .unwrap();
+        let retry = coordinator
+            .acquire(
+                &repository_root,
+                "assessment-retry",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        assert!(matches!(
+            journal.start_authorized_retry_with_policy(
+                &retry,
+                "original-mutation",
+                "reconciliation-1",
+                400,
+                &reject_policy,
+            ),
+            Err(crate::repository_operation_journal::RepositoryOperationJournalError::UntrustedObserver)
+        ));
+        drop(retry);
+
+        let signing_key = SigningKey::from_bytes(&[41; 32]);
+        let checkpoint = journal
+            .observer_trust_assessment_checkpoint(&repository_root, "original-mutation")
+            .unwrap();
+        assert_eq!(checkpoint.last_sequence, Some(1));
+        let signed = checkpoint.sign("audit-key-v1", &signing_key);
+        drop(journal);
+
+        // A corrupt journal must not be silently recreated as an empty journal:
+        // doing so could make an old or missing audit prefix look legitimate.
+        fs::write(&database_path, b"not a sqlite database").unwrap();
+        assert!(matches!(
+            SqliteRepositoryOperationJournal::open(&database_path),
+            Err(RepositoryOperationJournalError::Sqlite(_))
+        ));
+        assert_eq!(
+            fs::read(&database_path).unwrap(),
+            b"not a sqlite database"
+        );
+
+        // The retained signed evidence remains valid cryptographically, but no
+        // journal can be opened to claim that its historical prefix is present.
+        assert!(signed.verify("audit-key-v1", &signing_key.verifying_key()));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
 }

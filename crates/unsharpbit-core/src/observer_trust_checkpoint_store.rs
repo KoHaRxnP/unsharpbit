@@ -973,8 +973,12 @@ mod tests {
 mod reconciliation_tests {
     use super::*;
     use crate::repository_operation_journal::RepositoryObserverTrustAssessmentCheckpoint;
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
+    use std::{
+        cell::RefCell,
+        collections::VecDeque,
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     fn checkpoint(sequence: i64) -> RepositoryObserverTrustAssessmentCheckpoint {
         RepositoryObserverTrustAssessmentCheckpoint {

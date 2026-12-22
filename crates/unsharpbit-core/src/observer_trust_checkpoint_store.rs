@@ -1428,6 +1428,16 @@ mod reconciliation_tests {
             .unwrap();
         let first_signed = first_checkpoint.sign("audit-key-v1", &signing_key);
 
+        // Capture a consistent, older journal snapshot after closing all
+        // short-lived connections and checkpointing its WAL.
+        let journal_backup_path = journal_root.join("operations-before-second-assessment.sqlite");
+        let journal_connection = rusqlite::Connection::open(journal.database_path()).unwrap();
+        journal_connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(journal_connection);
+        fs::copy(journal.database_path(), &journal_backup_path).unwrap();
+
         let anchor_path = journal_root.join("anchors.sqlite");
         let backup_path = journal_root.join("anchors-before-second-checkpoint.sqlite");
         let store = SqliteObserverTrustCheckpointStore::open(&anchor_path).unwrap();
@@ -1509,6 +1519,26 @@ mod reconciliation_tests {
 
         drop(restored);
         drop(journal);
+
+        // Restore the older journal while retaining the latest independent
+        // signed checkpoint and anchor. The signed prefix must no longer verify.
+        fs::copy(&journal_backup_path, journal_root.join("operations.sqlite")).unwrap();
+        let restored_journal =
+            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite"))
+                .unwrap();
+        let restored_anchor_store = SqliteObserverTrustCheckpointStore::open(&anchor_path).unwrap();
+        assert_eq!(
+            restored_anchor_store.verify_anchor(
+                &restored_journal,
+                &latest_signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal)
+        );
+
+        drop(restored_anchor_store);
+        drop(restored_journal);
         fs::remove_dir_all(directory).unwrap();
     }
 }

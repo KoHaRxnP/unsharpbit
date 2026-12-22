@@ -1170,4 +1170,89 @@ mod reconciliation_tests {
         drop(journal);
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn reconciliation_can_resume_after_post_commit_head_check_fails() {
+        use std::fs;
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-checkpoint-resume-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let store =
+            SqliteObserverTrustCheckpointStore::open(directory.join("anchors.sqlite")).unwrap();
+        let signing_key = SigningKey::from_bytes(&[31; 32]);
+        let committed = RefCell::new(None);
+
+        // The first attempt commits its anchor, but its subsequent journal-head
+        // read fails. The caller receives an error and must recover by reading
+        // the durable anchor rather than assuming the write did not happen.
+        let first = reconcile_checkpoint_sequence(
+            None,
+            "resume-test-key".into(),
+            &signing_key,
+            || Ok(checkpoint(1)),
+            |previous, signed| {
+                let anchor = store.advance(
+                    previous,
+                    signed,
+                    "resume-test-key",
+                    &signing_key.verifying_key(),
+                )?;
+                committed.replace(Some(anchor.clone()));
+                Ok(anchor)
+            },
+            || {
+                Err(ObserverTrustCheckpointStoreError::JournalVerification(
+                    "injected post-commit read failure".into(),
+                ))
+            },
+        );
+        assert_eq!(
+            first,
+            Err(ObserverTrustCheckpointStoreError::JournalVerification(
+                "injected post-commit read failure".into()
+            ))
+        );
+
+        let persisted = store.get("/repo", "operation").unwrap().unwrap();
+        assert_eq!(committed.into_inner(), Some(persisted.clone()));
+        assert_eq!(persisted.sequence, 1);
+
+        // Resume from the anchor actually persisted. The next journal prefix is
+        // advanced with CAS, and successful head verification completes recovery.
+        let (resumed_anchor, resumed_checkpoint) = reconcile_checkpoint_sequence(
+            Some(&persisted),
+            "resume-test-key".into(),
+            &signing_key,
+            || Ok(checkpoint(2)),
+            |previous, signed| {
+                store.advance(
+                    previous,
+                    signed,
+                    "resume-test-key",
+                    &signing_key.verifying_key(),
+                )
+            },
+            || Ok(checkpoint(2)),
+        )
+        .unwrap();
+
+        assert_eq!(resumed_anchor.sequence, 2);
+        assert_eq!(resumed_checkpoint.checkpoint, checkpoint(2));
+        assert_eq!(
+            store.get("/repo", "operation").unwrap(),
+            Some(resumed_anchor)
+        );
+
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
 }

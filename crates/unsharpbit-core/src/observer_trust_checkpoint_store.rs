@@ -1556,8 +1556,8 @@ mod reconciliation_tests {
             repository::RepositoryAdapter,
             repository_operation::{RepositoryOperationCoordinator, RepositoryOperationKind},
             repository_operation_journal::{
-                RepositoryObserverTrustPolicy, RepositoryReconciliationDecision,
-                RepositoryOperationJournalError, SqliteRepositoryOperationJournal,
+                RepositoryObserverTrustPolicy, RepositoryOperationJournalError,
+                RepositoryReconciliationDecision, SqliteRepositoryOperationJournal,
             },
         };
         use std::path::Path;
@@ -1660,10 +1660,7 @@ mod reconciliation_tests {
             SqliteRepositoryOperationJournal::open(&database_path),
             Err(RepositoryOperationJournalError::Sqlite(_))
         ));
-        assert_eq!(
-            fs::read(&database_path).unwrap(),
-            b"not a sqlite database"
-        );
+        assert_eq!(fs::read(&database_path).unwrap(), b"not a sqlite database");
 
         // The retained signed evidence remains valid cryptographically, but no
         // journal can be opened to claim that its historical prefix is present.

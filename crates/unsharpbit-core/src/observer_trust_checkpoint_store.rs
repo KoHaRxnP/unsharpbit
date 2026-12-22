@@ -1520,6 +1520,15 @@ mod reconciliation_tests {
         drop(restored);
         drop(journal);
 
+        // Remove stale SQLite sidecars before replacing the main database file;
+        // otherwise a leftover WAL could replay state from after the backup.
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = journal_root.join(format!("operations.sqlite{suffix}"));
+            if sidecar.exists() {
+                fs::remove_file(sidecar).unwrap();
+            }
+        }
+
         // Restore the older journal while retaining the latest independent
         // signed checkpoint and anchor. The signed prefix must no longer verify.
         fs::copy(&journal_backup_path, journal_root.join("operations.sqlite")).unwrap();

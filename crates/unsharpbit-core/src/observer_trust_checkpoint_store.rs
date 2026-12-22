@@ -1007,7 +1007,7 @@ mod reconciliation_tests {
     #[test]
     fn reconciliation_retries_when_real_sqlite_journal_advances_after_anchor_commit() {
         use crate::{
-            repository::{RepositoryAdapter},
+            repository::RepositoryAdapter,
             repository_operation::{RepositoryOperationCoordinator, RepositoryOperationKind},
             repository_operation_journal::{
                 RepositoryObserverTrustPolicy, RepositoryReconciliationDecision,
@@ -1033,8 +1033,7 @@ mod reconciliation_tests {
         let adapter = RepositoryAdapter::open(&repository_root).unwrap();
         let coordinator = RepositoryOperationCoordinator::new();
         let journal =
-            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite"))
-                .unwrap();
+            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite")).unwrap();
 
         let original = coordinator
             .acquire(
@@ -1110,8 +1109,7 @@ mod reconciliation_tests {
         assert_eq!(first_checkpoint.last_sequence, Some(1));
 
         let anchor_store =
-            SqliteObserverTrustCheckpointStore::open(journal_root.join("anchors.sqlite"))
-                .unwrap();
+            SqliteObserverTrustCheckpointStore::open(journal_root.join("anchors.sqlite")).unwrap();
         let signing_key = SigningKey::from_bytes(&[29; 32]);
         let appended = std::cell::Cell::new(false);
         let (anchor, signed) = reconcile_checkpoint_sequence(
@@ -1120,10 +1118,7 @@ mod reconciliation_tests {
             &signing_key,
             || {
                 journal
-                    .observer_trust_assessment_checkpoint(
-                        &repository_root,
-                        "original-mutation",
-                    )
+                    .observer_trust_assessment_checkpoint(&repository_root, "original-mutation")
                     .map_err(|error| {
                         ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
                     })
@@ -1178,5 +1173,4 @@ mod reconciliation_tests {
         drop(journal);
         fs::remove_dir_all(directory).unwrap();
     }
-
 }

@@ -1003,4 +1003,180 @@ mod reconciliation_tests {
             Err(ObserverTrustCheckpointStoreError::JournalAdvancedDuringReconciliation)
         );
     }
+
+    #[test]
+    fn reconciliation_retries_when_real_sqlite_journal_advances_after_anchor_commit() {
+        use crate::{
+            repository::{RepositoryAdapter},
+            repository_operation::{RepositoryOperationCoordinator, RepositoryOperationKind},
+            repository_operation_journal::{
+                RepositoryObserverTrustPolicy, RepositoryReconciliationDecision,
+                SqliteRepositoryOperationJournal,
+            },
+        };
+        use std::{fs, path::Path};
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-journal-race-{}-{nonce}",
+            std::process::id()
+        ));
+        let repository_root = directory.join("repository");
+        let journal_root = directory.join("journal");
+        fs::create_dir_all(&repository_root).unwrap();
+        fs::create_dir_all(&journal_root).unwrap();
+        fs::write(repository_root.join("config.txt"), b"before").unwrap();
+
+        let adapter = RepositoryAdapter::open(&repository_root).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal =
+            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite"))
+                .unwrap();
+
+        let original = coordinator
+            .acquire(
+                &repository_root,
+                "original-mutation",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("config.txt"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+
+        let recovery = coordinator
+            .acquire(
+                &repository_root,
+                "recovery-owner",
+                RepositoryOperationKind::Inspection,
+            )
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+
+        adapter
+            .reconcile_mutation(
+                &coordinator,
+                &journal,
+                "original-mutation",
+                "reconciliation-1",
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                Some("Expected bytes remain present"),
+            )
+            .unwrap();
+
+        let reject_policy = RepositoryObserverTrustPolicy::new(
+            "reject-all-test-policy",
+            std::iter::empty::<(String, Vec<String>)>(),
+        )
+        .unwrap();
+        let append_assessment = |retry_id: &str, timestamp: u64| {
+            let guard = coordinator
+                .acquire(
+                    &repository_root,
+                    retry_id,
+                    RepositoryOperationKind::Mutation,
+                )
+                .unwrap();
+            assert!(matches!(
+                journal.start_authorized_retry_with_policy(
+                    &guard,
+                    "original-mutation",
+                    "reconciliation-1",
+                    timestamp,
+                    &reject_policy,
+                ),
+                Err(crate::repository_operation_journal::RepositoryOperationJournalError::UntrustedObserver)
+            ));
+        };
+
+        // Establish a real first assessment before reconciliation begins.
+        append_assessment("assessment-before", 400);
+        let first_checkpoint = journal
+            .observer_trust_assessment_checkpoint(&repository_root, "original-mutation")
+            .unwrap();
+        assert_eq!(first_checkpoint.last_sequence, Some(1));
+
+        let anchor_store =
+            SqliteObserverTrustCheckpointStore::open(journal_root.join("anchors.sqlite"))
+                .unwrap();
+        let signing_key = SigningKey::from_bytes(&[29; 32]);
+        let appended = std::cell::Cell::new(false);
+        let (anchor, signed) = reconcile_checkpoint_sequence(
+            None,
+            "audit-key-v1".into(),
+            &signing_key,
+            || {
+                journal
+                    .observer_trust_assessment_checkpoint(
+                        &repository_root,
+                        "original-mutation",
+                    )
+                    .map_err(|error| {
+                        ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+                    })
+            },
+            |previous, candidate| {
+                anchor_store.advance_verified(
+                    &journal,
+                    previous,
+                    candidate,
+                    "audit-key-v1",
+                    &signing_key.verifying_key(),
+                )
+            },
+            || {
+                if !appended.replace(true) {
+                    // Deterministically append a second row after the first anchor
+                    // commit but before the helper checks the journal head.
+                    append_assessment("assessment-during-reconcile", 500);
+                }
+                journal
+                    .observer_trust_assessment_checkpoint(
+                        &repository_root,
+                        "original-mutation",
+                    )
+                    .map_err(|error| {
+                        ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+                    })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(anchor.sequence, 2);
+        assert_eq!(signed.checkpoint.last_sequence, Some(2));
+        assert_eq!(
+            journal
+                .observer_trust_assessment_checkpoint(&repository_root, "original-mutation")
+                .unwrap()
+                .last_sequence,
+            Some(2)
+        );
+        assert_eq!(
+            anchor_store
+                .get(
+                    &first_checkpoint.repository_root,
+                    &first_checkpoint.original_operation_id,
+                )
+                .unwrap(),
+            Some(anchor)
+        );
+
+        drop(anchor_store);
+        drop(journal);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
 }

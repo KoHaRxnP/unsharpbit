@@ -1321,4 +1321,191 @@ mod reconciliation_tests {
         drop(store);
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn restoring_an_older_anchor_is_detected_against_the_latest_retained_checkpoint() {
+        use crate::{
+            repository::RepositoryAdapter,
+            repository_operation::{RepositoryOperationCoordinator, RepositoryOperationKind},
+            repository_operation_journal::{
+                RepositoryObserverTrustPolicy, RepositoryReconciliationDecision,
+                SqliteRepositoryOperationJournal,
+            },
+        };
+        use std::path::Path;
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-anchor-restore-{}-{nonce}",
+            std::process::id()
+        ));
+        let repository_root = directory.join("repository");
+        let journal_root = directory.join("journal");
+        fs::create_dir_all(&repository_root).unwrap();
+        fs::create_dir_all(&journal_root).unwrap();
+        fs::write(repository_root.join("config.txt"), b"before").unwrap();
+
+        let adapter = RepositoryAdapter::open(&repository_root).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal =
+            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite"))
+                .unwrap();
+        let original = coordinator
+            .acquire(
+                &repository_root,
+                "original-mutation",
+                RepositoryOperationKind::Mutation,
+            )
+            .unwrap();
+        journal.start(&original, 100, None).unwrap();
+        journal
+            .record_mutation_intent(
+                &original,
+                Path::new("config.txt"),
+                Some(b"before"),
+                Some(b"after"),
+                101,
+            )
+            .unwrap();
+        drop(original);
+
+        let recovery = coordinator
+            .acquire(
+                &repository_root,
+                "recovery-owner",
+                RepositoryOperationKind::Inspection,
+            )
+            .unwrap();
+        journal.start(&recovery, 200, None).unwrap();
+        drop(recovery);
+        adapter
+            .reconcile_mutation(
+                &coordinator,
+                &journal,
+                "original-mutation",
+                "reconciliation-1",
+                RepositoryReconciliationDecision::AuthorizeRetry,
+                300,
+                Some("Expected bytes remain present"),
+            )
+            .unwrap();
+
+        let reject_policy = RepositoryObserverTrustPolicy::new(
+            "reject-all-restore-test-policy",
+            std::iter::empty::<(String, Vec<String>)>(),
+        )
+        .unwrap();
+        let append_assessment = |retry_id: &str, timestamp: u64| {
+            let guard = coordinator
+                .acquire(
+                    &repository_root,
+                    retry_id,
+                    RepositoryOperationKind::Mutation,
+                )
+                .unwrap();
+            assert!(matches!(
+                journal.start_authorized_retry_with_policy(
+                    &guard,
+                    "original-mutation",
+                    "reconciliation-1",
+                    timestamp,
+                    &reject_policy,
+                ),
+                Err(crate::repository_operation_journal::RepositoryOperationJournalError::UntrustedObserver)
+            ));
+        };
+
+        append_assessment("assessment-one", 400);
+        let signing_key = SigningKey::from_bytes(&[37; 32]);
+        let first_checkpoint = journal
+            .observer_trust_assessment_checkpoint(&repository_root, "original-mutation")
+            .unwrap();
+        let first_signed = first_checkpoint.sign("audit-key-v1", &signing_key);
+
+        let anchor_path = journal_root.join("anchors.sqlite");
+        let backup_path = journal_root.join("anchors-before-second-checkpoint.sqlite");
+        let store = SqliteObserverTrustCheckpointStore::open(&anchor_path).unwrap();
+        let first_anchor = store
+            .advance_verified(
+                &journal,
+                None,
+                &first_signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            )
+            .unwrap();
+        drop(store);
+
+        // The backup is taken only after all store connections have closed.
+        // This deliberately models restoring a previously valid, older snapshot.
+        fs::copy(&anchor_path, &backup_path).unwrap();
+
+        append_assessment("assessment-two", 500);
+        let latest_checkpoint = journal
+            .observer_trust_assessment_checkpoint(&repository_root, "original-mutation")
+            .unwrap();
+        assert_eq!(latest_checkpoint.last_sequence, Some(2));
+        let latest_signed = latest_checkpoint.sign("audit-key-v1", &signing_key);
+        let store = SqliteObserverTrustCheckpointStore::open(&anchor_path).unwrap();
+        let latest_anchor = store
+            .advance_verified(
+                &journal,
+                Some(&first_anchor),
+                &latest_signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            )
+            .unwrap();
+        assert_eq!(latest_anchor.sequence, 2);
+        drop(store);
+
+        // Ensure the database is quiescent and its WAL has been checkpointed
+        // before replacing the main database file with the older backup.
+        let connection = rusqlite::Connection::open(&anchor_path).unwrap();
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(connection);
+        fs::copy(&backup_path, &anchor_path).unwrap();
+
+        let restored = SqliteObserverTrustCheckpointStore::open(&anchor_path).unwrap();
+        assert_eq!(
+            restored.get(
+                &first_anchor.repository_root,
+                &first_anchor.original_operation_id,
+            )
+            .unwrap(),
+            Some(first_anchor.clone())
+        );
+
+        // The independently retained latest checkpoint detects that the local
+        // monotonic anchor was rolled back. An older signed checkpoint alone
+        // cannot prove that a newer checkpoint once existed.
+        assert_eq!(
+            restored.verify_anchor(
+                &journal,
+                &latest_signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::AnchorMismatch)
+        );
+        assert_eq!(
+            restored.verify_anchor(
+                &journal,
+                &first_signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Ok(())
+        );
+
+        drop(restored);
+        drop(journal);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
 }

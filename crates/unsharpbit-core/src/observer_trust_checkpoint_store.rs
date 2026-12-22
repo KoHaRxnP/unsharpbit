@@ -1533,8 +1533,7 @@ mod reconciliation_tests {
         // signed checkpoint and anchor. The signed prefix must no longer verify.
         fs::copy(&journal_backup_path, journal_root.join("operations.sqlite")).unwrap();
         let restored_journal =
-            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite"))
-                .unwrap();
+            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite")).unwrap();
         let restored_anchor_store = SqliteObserverTrustCheckpointStore::open(&anchor_path).unwrap();
         assert_eq!(
             restored_anchor_store.verify_anchor(

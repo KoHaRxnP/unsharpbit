@@ -46,6 +46,54 @@ impl From<rusqlite::Error> for ObserverTrustCheckpointStoreError {
     }
 }
 
+const MAX_RECONCILIATION_ATTEMPTS: usize = 3;
+
+fn reconcile_checkpoint_sequence<Capture, Advance, Latest>(
+    expected_previous: Option<&ObserverTrustCheckpointAnchor>,
+    key_id: String,
+    signing_key: &SigningKey,
+    mut capture: Capture,
+    mut advance: Advance,
+    mut latest: Latest,
+) -> Result<
+    (
+        ObserverTrustCheckpointAnchor,
+        SignedRepositoryObserverTrustAssessmentCheckpoint,
+    ),
+    ObserverTrustCheckpointStoreError,
+>
+where
+    Capture: FnMut() -> Result<
+        crate::repository_operation_journal::RepositoryObserverTrustAssessmentCheckpoint,
+        ObserverTrustCheckpointStoreError,
+    >,
+    Advance: FnMut(
+        Option<&ObserverTrustCheckpointAnchor>,
+        &SignedRepositoryObserverTrustAssessmentCheckpoint,
+    ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError>,
+    Latest: FnMut() -> Result<
+        crate::repository_operation_journal::RepositoryObserverTrustAssessmentCheckpoint,
+        ObserverTrustCheckpointStoreError,
+    >,
+{
+    let mut previous = expected_previous.cloned();
+    for _ in 0..MAX_RECONCILIATION_ATTEMPTS {
+        let checkpoint = capture()?;
+        let signed = checkpoint.sign(key_id.clone(), signing_key);
+        let anchor = advance(previous.as_ref(), &signed)?;
+
+        if latest()? == signed.checkpoint {
+            return Ok((anchor, signed));
+        }
+
+        // The journal advanced after we captured the signed prefix. Continue
+        // from the anchor just committed; CAS protects concurrent anchor writers.
+        previous = Some(anchor);
+    }
+
+    Err(ObserverTrustCheckpointStoreError::JournalAdvancedDuringReconciliation)
+}
+
 /// SQLite CAS store intended to live outside the operation journal database.
 pub struct SqliteObserverTrustCheckpointStore {
     path: PathBuf,
@@ -185,47 +233,41 @@ impl SqliteObserverTrustCheckpointStore {
         ),
         ObserverTrustCheckpointStoreError,
     > {
-        const MAX_ATTEMPTS: usize = 3;
-
         let key_id = key_id.into();
-        let mut previous = expected_previous.cloned();
-        for _ in 0..MAX_ATTEMPTS {
-            let checkpoint = journal
-                .observer_trust_assessment_checkpoint(
-                    repository_root.as_ref(),
-                    original_operation_id,
+        reconcile_checkpoint_sequence(
+            expected_previous,
+            key_id,
+            signing_key,
+            || {
+                journal
+                    .observer_trust_assessment_checkpoint(
+                        repository_root.as_ref(),
+                        original_operation_id,
+                    )
+                    .map_err(|error| {
+                        ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+                    })
+            },
+            |previous, signed| {
+                self.advance_verified_or_confirm(
+                    journal,
+                    previous,
+                    signed,
+                    &signed.key_id,
+                    &signing_key.verifying_key(),
                 )
-                .map_err(|error| {
-                    ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
-                })?;
-            let signed = checkpoint.sign(key_id.clone(), signing_key);
-            let anchor = self.advance_verified_or_confirm(
-                journal,
-                previous.as_ref(),
-                &signed,
-                &signed.key_id,
-                &signing_key.verifying_key(),
-            )?;
-
-            let latest = journal
-                .observer_trust_assessment_checkpoint(
-                    repository_root.as_ref(),
-                    original_operation_id,
-                )
-                .map_err(|error| {
-                    ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
-                })?;
-            if latest == signed.checkpoint {
-                return Ok((anchor, signed));
-            }
-
-            // The journal advanced after we captured the signed prefix. Continue
-            // from the anchor just committed; CAS protects against another writer
-            // advancing the independent store concurrently.
-            previous = Some(anchor);
-        }
-
-        Err(ObserverTrustCheckpointStoreError::JournalAdvancedDuringReconciliation)
+            },
+            || {
+                journal
+                    .observer_trust_assessment_checkpoint(
+                        repository_root.as_ref(),
+                        original_operation_id,
+                    )
+                    .map_err(|error| {
+                        ObserverTrustCheckpointStoreError::JournalVerification(format!("{error:?}"))
+                    })
+            },
+        )
     }
 
     /// Verify the signed checkpoint against the current journal before retaining it.
@@ -857,5 +899,96 @@ mod tests {
         assert_eq!(store.get("/repo", "op-1").unwrap(), Some(concurrent_anchor));
 
         fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod reconciliation_tests {
+    use super::*;
+    use crate::repository_operation_journal::RepositoryObserverTrustAssessmentCheckpoint;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    fn checkpoint(sequence: i64) -> RepositoryObserverTrustAssessmentCheckpoint {
+        RepositoryObserverTrustAssessmentCheckpoint {
+            repository_root: "/repo".into(),
+            original_operation_id: "operation".into(),
+            last_sequence: Some(sequence),
+            digest: format!("digest-{sequence}"),
+        }
+    }
+
+    #[test]
+    fn reconciliation_retries_from_the_anchor_when_head_advances() {
+        let signing_key = SigningKey::from_bytes(&[17; 32]);
+        let captures = RefCell::new(VecDeque::from([checkpoint(1), checkpoint(2)]));
+        let latest = RefCell::new(VecDeque::from([checkpoint(2), checkpoint(2)]));
+        let previous_values = RefCell::new(Vec::new());
+
+        let (anchor, signed) = reconcile_checkpoint_sequence(
+            None,
+            "test-key".into(),
+            &signing_key,
+            || Ok(captures.borrow_mut().pop_front().expect("capture available")),
+            |previous, signed| {
+                previous_values.borrow_mut().push(previous.cloned());
+                let sequence = signed.checkpoint.last_sequence.expect("sequence");
+                Ok(ObserverTrustCheckpointAnchor {
+                    repository_root: signed.checkpoint.repository_root.clone(),
+                    original_operation_id: signed.checkpoint.original_operation_id.clone(),
+                    sequence,
+                    digest: signed.checkpoint.digest.clone(),
+                    key_id: signed.key_id.clone(),
+                })
+            },
+            || Ok(latest.borrow_mut().pop_front().expect("latest available")),
+        )
+        .unwrap();
+
+        assert_eq!(anchor.sequence, 2);
+        assert_eq!(signed.checkpoint, checkpoint(2));
+        let previous_values = previous_values.into_inner();
+        assert_eq!(previous_values.len(), 2);
+        assert_eq!(previous_values[0], None);
+        assert_eq!(previous_values[1].as_ref().map(|value| value.sequence), Some(1));
+    }
+
+    #[test]
+    fn reconciliation_reports_continuous_head_advancement_after_bounded_attempts() {
+        let signing_key = SigningKey::from_bytes(&[18; 32]);
+        let captures = RefCell::new(VecDeque::from([
+            checkpoint(1),
+            checkpoint(2),
+            checkpoint(3),
+        ]));
+        let latest = RefCell::new(VecDeque::from([
+            checkpoint(2),
+            checkpoint(3),
+            checkpoint(4),
+        ]));
+
+        let result = reconcile_checkpoint_sequence(
+            None,
+            "test-key".into(),
+            &signing_key,
+            || Ok(captures.borrow_mut().pop_front().expect("capture available")),
+            |_, signed| {
+                let sequence = signed.checkpoint.last_sequence.expect("sequence");
+                Ok(ObserverTrustCheckpointAnchor {
+                    repository_root: signed.checkpoint.repository_root.clone(),
+                    original_operation_id: signed.checkpoint.original_operation_id.clone(),
+                    sequence,
+                    digest: signed.checkpoint.digest.clone(),
+                    key_id: signed.key_id.clone(),
+                })
+            },
+            || Ok(latest.borrow_mut().pop_front().expect("latest available")),
+        );
+
+        assert_eq!(
+            result,
+            Err(ObserverTrustCheckpointStoreError::JournalAdvancedDuringReconciliation)
+        );
     }
 }

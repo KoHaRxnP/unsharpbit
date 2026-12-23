@@ -48,6 +48,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check formatting
+        run: cargo fmt --all -- --check
       - name: Test hard-linked SQLite database rejection
         run: cargo test -p unsharpbit-core rejects_hard_link_aliases_of_the_operation_journal_database
 

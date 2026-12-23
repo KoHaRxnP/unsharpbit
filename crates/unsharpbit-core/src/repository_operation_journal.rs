@@ -667,7 +667,16 @@ impl SqliteRepositoryOperationJournal {
         }
         migration.execute_batch("PRAGMA user_version = 11;")?;
         migration.commit()?;
-        Ok(journal)
+        drop(connection);
+
+        // Keep every later connection bound to the same resolved location even
+        // if the caller supplied a relative path or the process changes cwd.
+        let database_path = std::fs::canonicalize(&journal.database_path).map_err(|error| {
+            RepositoryOperationJournalError::Sqlite(rusqlite::Error::ToSqlConversionFailure(
+                Box::new(error),
+            ))
+        })?;
+        Ok(Self { database_path })
     }
 
     fn connect(&self) -> Result<Connection, RepositoryOperationJournalError> {
@@ -3196,6 +3205,29 @@ mod tests {
         ));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn open_stores_a_canonical_absolute_database_path() {
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-journal-canonical-path-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let requested_path = directory.join("nested").join("journal.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(&requested_path).unwrap();
+        let canonical = std::fs::canonicalize(&requested_path).unwrap();
+
+        assert!(journal.database_path().is_absolute());
+        assert_eq!(journal.database_path(), canonical);
+        assert!(journal.connect().is_ok());
+
+        drop(journal);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

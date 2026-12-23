@@ -738,6 +738,28 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn sqlite_open_rejects_checkpoint_database_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (directory, store) = setup();
+        let anchor_path = directory.join("anchor.sqlite");
+        let unrelated_path = directory.join("unrelated.sqlite");
+        Connection::open(&unrelated_path).unwrap();
+
+        fs::remove_file(&anchor_path).unwrap();
+        symlink(&unrelated_path, &anchor_path).unwrap();
+
+        assert!(matches!(
+            store.get("/repo", "operation"),
+            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+        ));
+
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn accepts_advance_rejects_replay_and_stale_cas() {
         let (directory, store) = setup();

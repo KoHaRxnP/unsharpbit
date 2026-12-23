@@ -101,7 +101,11 @@ fn database_and_sidecar_paths(database: &Path) -> [PathBuf; 3] {
     wal.push("-wal");
     let mut shm = database.as_os_str().to_os_string();
     shm.push("-shm");
-    [database.to_path_buf(), PathBuf::from(wal), PathBuf::from(shm)]
+    [
+        database.to_path_buf(),
+        PathBuf::from(wal),
+        PathBuf::from(shm),
+    ]
 }
 
 fn existing_file_identity(
@@ -199,8 +203,9 @@ impl SqliteObserverTrustCheckpointStore {
                     continue;
                 };
                 if anchor_identity == journal_identity
-                    || same_file::is_same_file(&anchor_identity, &journal_identity)
-                        .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?
+                    || same_file::is_same_file(&anchor_identity, &journal_identity).map_err(
+                        |error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()),
+                    )?
                 {
                     return Err(ObserverTrustCheckpointStoreError::SharedDatabase);
                 }

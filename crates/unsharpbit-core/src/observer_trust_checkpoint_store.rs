@@ -118,6 +118,31 @@ fn existing_file_identity(
     }
 }
 
+fn read_anchor(
+    connection: &Connection,
+    repository_root: &str,
+    original_operation_id: &str,
+) -> Result<Option<ObserverTrustCheckpointAnchor>, ObserverTrustCheckpointStoreError> {
+    connection
+        .query_row(
+            "SELECT repository_root, original_operation_id, sequence, digest, key_id
+             FROM observer_trust_checkpoint_anchors
+             WHERE repository_root=?1 AND original_operation_id=?2",
+            params![repository_root, original_operation_id],
+            |row| {
+                Ok(ObserverTrustCheckpointAnchor {
+                    repository_root: row.get(0)?,
+                    original_operation_id: row.get(1)?,
+                    sequence: row.get(2)?,
+                    digest: row.get(3)?,
+                    key_id: row.get(4)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+}
+
 /// SQLite CAS store intended to live outside the operation journal database.
 pub struct SqliteObserverTrustCheckpointStore {
     path: PathBuf,
@@ -227,6 +252,14 @@ impl SqliteObserverTrustCheckpointStore {
         expected_key_id: &str,
         trusted_key: &VerifyingKey,
     ) -> Result<(), ObserverTrustCheckpointStoreError> {
+        // Open and retain the anchor connection before checking path identities.
+        // All subsequent anchor reads use this same connection, so replacing the
+        // pathname after this check cannot redirect this operation to another DB.
+        let connection = self.connect()?;
+        // Keep the connection opened before the path-identity check and use it
+        // for the eventual transaction. A later pathname replacement therefore
+        // cannot redirect the write to a different SQLite database.
+        let mut connection = self.connect()?;
         self.ensure_separate_database(journal)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
@@ -256,7 +289,9 @@ impl SqliteObserverTrustCheckpointStore {
             digest: checkpoint.digest.clone(),
             key_id: signed.key_id.clone(),
         };
-        if self.get(&expected.repository_root, &expected.original_operation_id)? != Some(expected) {
+        if read_anchor(&connection, &expected.repository_root, &expected.original_operation_id)?
+            != Some(expected)
+        {
             return Err(ObserverTrustCheckpointStoreError::AnchorMismatch);
         }
         Ok(())
@@ -361,7 +396,13 @@ impl SqliteObserverTrustCheckpointStore {
         if !matches {
             return Err(ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal);
         }
-        self.advance(expected_previous, signed, expected_key_id, trusted_key)
+        self.advance_on_connection(
+            &mut connection,
+            expected_previous,
+            signed,
+            expected_key_id,
+            trusted_key,
+        )
     }
 
     /// Retry an advance after an ambiguous caller-visible outcome.
@@ -422,6 +463,24 @@ impl SqliteObserverTrustCheckpointStore {
         expected_key_id: &str,
         trusted_key: &VerifyingKey,
     ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
+        let mut connection = self.connect()?;
+        self.advance_on_connection(
+            &mut connection,
+            expected_previous,
+            signed,
+            expected_key_id,
+            trusted_key,
+        )
+    }
+
+    fn advance_on_connection(
+        &self,
+        connection: &mut Connection,
+        expected_previous: Option<&ObserverTrustCheckpointAnchor>,
+        signed: &SignedRepositoryObserverTrustAssessmentCheckpoint,
+        expected_key_id: &str,
+        trusted_key: &VerifyingKey,
+    ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
         }
@@ -438,25 +497,12 @@ impl SqliteObserverTrustCheckpointStore {
             return Err(ObserverTrustCheckpointStoreError::IdentityMismatch);
         }
 
-        let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current: Option<ObserverTrustCheckpointAnchor> = transaction
-            .query_row(
-                "SELECT repository_root, original_operation_id, sequence, digest, key_id
-                 FROM observer_trust_checkpoint_anchors
-                 WHERE repository_root=?1 AND original_operation_id=?2",
-                params![checkpoint.repository_root, checkpoint.original_operation_id],
-                |row| {
-                    Ok(ObserverTrustCheckpointAnchor {
-                        repository_root: row.get(0)?,
-                        original_operation_id: row.get(1)?,
-                        sequence: row.get(2)?,
-                        digest: row.get(3)?,
-                        key_id: row.get(4)?,
-                    })
-                },
-            )
-            .optional()?;
+        let current = read_anchor(
+            &transaction,
+            &checkpoint.repository_root,
+            &checkpoint.original_operation_id,
+        )?;
 
         if current.as_ref() != expected_previous {
             return Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict);

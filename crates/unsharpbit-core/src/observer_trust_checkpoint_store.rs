@@ -181,7 +181,6 @@ impl SqliteObserverTrustCheckpointStore {
         let connection = Connection::open_with_flags(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
@@ -592,6 +591,22 @@ mod tests {
             digest: digest.into(),
         }
         .sign("audit-key-v1", key)
+    }
+
+    #[test]
+    fn connection_does_not_recreate_a_deleted_anchor_database() {
+        let (directory, store) = setup();
+        let database_path = directory.join("anchor.sqlite");
+        fs::remove_file(&database_path).unwrap();
+
+        assert!(matches!(
+            store.get("/repo", "operation"),
+            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+        ));
+        assert!(!database_path.exists());
+
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

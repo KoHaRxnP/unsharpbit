@@ -18,6 +18,8 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --all -- --check
+      - name: Test checkpoint database symlink replacement rejection
+        run: cargo test -p unsharpbit-core rejects_database_path_replacement_with_journal_symlink
 
   rust:
     name: Rust

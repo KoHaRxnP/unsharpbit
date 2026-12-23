@@ -571,6 +571,38 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn rejects_database_path_replacement_with_journal_hard_link() {
+        let (directory, store) = setup();
+        let anchor_path = directory.join("anchor.sqlite");
+        let journal_path = directory.join("journal.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(&journal_path).unwrap();
+
+        // Opening the store pins its canonical path, not the underlying file
+        // identity. Replacing that path with a hard link must still be rejected
+        // when the operation is attempted.
+        fs::remove_file(&anchor_path).unwrap();
+        fs::hard_link(&journal_path, &anchor_path).unwrap();
+
+        let key = SigningKey::from_bytes(&[37u8; 32]);
+        let candidate = signed(&key, 1, "replaced-path");
+        assert_eq!(
+            store.advance_verified(
+                &journal,
+                None,
+                &candidate,
+                "audit-key-v1",
+                &key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        drop(journal);
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn accepts_advance_rejects_replay_and_stale_cas() {
         let (directory, store) = setup();

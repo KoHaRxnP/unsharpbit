@@ -35,8 +35,6 @@ pub enum ObserverTrustCheckpointStoreError {
     AnchorMismatch,
     /// The checkpoint anchor must use a distinct SQLite database from the operation journal.
     SharedDatabase,
-    /// The opened SQLite database file was renamed, moved, or deleted.
-    DatabasePathMoved,
     JournalVerification(String),
     /// The journal kept advancing during all reconciliation attempts. The
     /// anchor may have been advanced to an intermediate verified prefix; callers
@@ -48,40 +46,6 @@ impl From<rusqlite::Error> for ObserverTrustCheckpointStoreError {
     fn from(error: rusqlite::Error) -> Self {
         Self::Sqlite(error.to_string())
     }
-}
-
-#[cfg(unix)]
-fn ensure_database_path_not_moved(
-    connection: &Connection,
-) -> Result<(), ObserverTrustCheckpointStoreError> {
-    let mut has_moved = 0_i32;
-    // SAFETY: The connection remains alive for this call, "main" is a
-    // NUL-terminated database name, and SQLite writes an int to has_moved.
-    let result = unsafe {
-        rusqlite::ffi::sqlite3_file_control(
-            connection.handle(),
-            b"main\0".as_ptr().cast(),
-            rusqlite::ffi::SQLITE_FCNTL_HAS_MOVED,
-            (&mut has_moved as *mut i32).cast(),
-        )
-    };
-    if result != rusqlite::ffi::SQLITE_OK {
-        return Err(ObserverTrustCheckpointStoreError::Sqlite(format!(
-            "SQLite SQLITE_FCNTL_HAS_MOVED failed with code {result}"
-        )));
-    }
-    if has_moved != 0 {
-        return Err(ObserverTrustCheckpointStoreError::DatabasePathMoved);
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn ensure_database_path_not_moved(
-    _connection: &Connection,
-) -> Result<(), ObserverTrustCheckpointStoreError> {
-    // SQLite exposes SQLITE_FCNTL_HAS_MOVED only through Unix VFSes.
-    Ok(())
 }
 
 const MAX_RECONCILIATION_ATTEMPTS: usize = 3;
@@ -221,10 +185,8 @@ impl SqliteObserverTrustCheckpointStore {
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        ensure_database_path_not_moved(&connection)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
-        ensure_database_path_not_moved(&connection)?;
         Ok(connection)
     }
 
@@ -305,7 +267,6 @@ impl SqliteObserverTrustCheckpointStore {
         self.ensure_separate_database(journal)?;
         let connection = self.connect()?;
         self.ensure_separate_database(journal)?;
-        ensure_database_path_not_moved(&connection)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
         }
@@ -334,7 +295,6 @@ impl SqliteObserverTrustCheckpointStore {
             digest: checkpoint.digest.clone(),
             key_id: signed.key_id.clone(),
         };
-        ensure_database_path_not_moved(&connection)?;
         if read_anchor(
             &connection,
             &expected.repository_root,
@@ -343,7 +303,6 @@ impl SqliteObserverTrustCheckpointStore {
         {
             return Err(ObserverTrustCheckpointStoreError::AnchorMismatch);
         }
-        ensure_database_path_not_moved(&connection)?;
         Ok(())
     }
 
@@ -555,7 +514,6 @@ impl SqliteObserverTrustCheckpointStore {
             return Err(ObserverTrustCheckpointStoreError::IdentityMismatch);
         }
 
-        ensure_database_path_not_moved(connection)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = read_anchor(
             &transaction,
@@ -594,9 +552,7 @@ impl SqliteObserverTrustCheckpointStore {
                 next.key_id
             ],
         )?;
-        ensure_database_path_not_moved(&transaction)?;
         transaction.commit()?;
-        ensure_database_path_not_moved(connection)?;
         Ok(next)
     }
 }
@@ -796,27 +752,6 @@ mod tests {
         );
 
         drop(journal);
-        drop(store);
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn detects_checkpoint_database_replacement_after_connection_open() {
-        let (directory, store) = setup();
-        let database_path = directory.join("anchor.sqlite");
-        let replacement_path = directory.join("replacement.sqlite");
-        let connection = store.connect().unwrap();
-
-        fs::rename(&database_path, &replacement_path).unwrap();
-        Connection::open(&database_path).unwrap();
-
-        assert!(matches!(
-            ensure_database_path_not_moved(&connection),
-            Err(ObserverTrustCheckpointStoreError::DatabasePathMoved)
-        ));
-
-        drop(connection);
         drop(store);
         fs::remove_dir_all(directory).unwrap();
     }

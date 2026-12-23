@@ -96,6 +96,24 @@ where
     Err(ObserverTrustCheckpointStoreError::JournalAdvancedDuringReconciliation)
 }
 
+fn database_and_sidecar_paths(database: &Path) -> [PathBuf; 3] {
+    let mut wal = database.as_os_str().to_os_string();
+    wal.push("-wal");
+    let mut shm = database.as_os_str().to_os_string();
+    shm.push("-shm");
+    [database.to_path_buf(), PathBuf::from(wal), PathBuf::from(shm)]
+}
+
+fn existing_file_identity(
+    path: &Path,
+) -> Result<Option<PathBuf>, ObserverTrustCheckpointStoreError> {
+    match std::fs::canonicalize(path) {
+        Ok(identity) => Ok(Some(identity)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(ObserverTrustCheckpointStoreError::Sqlite(error.to_string())),
+    }
+}
+
 /// SQLite CAS store intended to live outside the operation journal database.
 pub struct SqliteObserverTrustCheckpointStore {
     path: PathBuf,
@@ -167,15 +185,26 @@ impl SqliteObserverTrustCheckpointStore {
         &self,
         journal: &SqliteRepositoryOperationJournal,
     ) -> Result<(), ObserverTrustCheckpointStoreError> {
-        let anchor_path = std::fs::canonicalize(&self.path)
-            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        let journal_path = std::fs::canonicalize(journal.database_path())
-            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        let same_file = anchor_path == journal_path
-            || same_file::is_same_file(&anchor_path, &journal_path)
-                .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        if same_file {
-            return Err(ObserverTrustCheckpointStoreError::SharedDatabase);
+        // SQLite may persist state in sibling WAL/SHM files, not only in the
+        // main database. Reject aliases across all three paths so a sidecar
+        // cannot make otherwise distinct databases share persistence state.
+        let anchor_paths = database_and_sidecar_paths(&self.path);
+        let journal_paths = database_and_sidecar_paths(journal.database_path());
+        for anchor_path in &anchor_paths {
+            let Some(anchor_identity) = existing_file_identity(anchor_path)? else {
+                continue;
+            };
+            for journal_path in &journal_paths {
+                let Some(journal_identity) = existing_file_identity(journal_path)? else {
+                    continue;
+                };
+                if anchor_identity == journal_identity
+                    || same_file::is_same_file(&anchor_identity, &journal_identity)
+                        .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?
+                {
+                    return Err(ObserverTrustCheckpointStoreError::SharedDatabase);
+                }
+            }
         }
         Ok(())
     }
@@ -595,6 +624,29 @@ mod tests {
                 "audit-key-v1",
                 &key.verifying_key(),
             ),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        drop(journal);
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_wal_sidecar_aliases_of_the_operation_journal_database() {
+        use std::os::unix::fs::symlink;
+
+        let (directory, store) = setup();
+        let journal_path = directory.join("journal.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(&journal_path).unwrap();
+        let journal_wal = directory.join("journal.sqlite-wal");
+        let anchor_wal = directory.join("anchor.sqlite-wal");
+        fs::write(&journal_wal, b"journal wal placeholder").unwrap();
+        symlink(&journal_wal, &anchor_wal).unwrap();
+
+        assert_eq!(
+            store.ensure_separate_database(&journal),
             Err(ObserverTrustCheckpointStoreError::SharedDatabase)
         );
 

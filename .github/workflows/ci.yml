@@ -41,6 +41,16 @@ jobs:
       - name: Compare Pareto label indexes
         run: cargo bench -p unsharpbit-core --bench pareto_label_index
 
+
+  windows-hard-link:
+    name: Windows hard-link identity
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test hard-linked SQLite database rejection
+        run: cargo test -p unsharpbit-core rejects_hard_link_aliases_of_the_operation_journal_database
+
   lean:
     name: Lean 4
     runs-on: ubuntu-latest

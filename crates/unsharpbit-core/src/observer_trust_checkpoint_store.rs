@@ -171,27 +171,9 @@ impl SqliteObserverTrustCheckpointStore {
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
         let journal_path = std::fs::canonicalize(journal.database_path())
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        let same_file = if anchor_path == journal_path {
-            true
-        } else {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-
-                let anchor_metadata = std::fs::metadata(&anchor_path).map_err(|error| {
-                    ObserverTrustCheckpointStoreError::Sqlite(error.to_string())
-                })?;
-                let journal_metadata = std::fs::metadata(&journal_path).map_err(|error| {
-                    ObserverTrustCheckpointStoreError::Sqlite(error.to_string())
-                })?;
-                anchor_metadata.dev() == journal_metadata.dev()
-                    && anchor_metadata.ino() == journal_metadata.ino()
-            }
-            #[cfg(not(unix))]
-            {
-                false
-            }
-        };
+        let same_file = anchor_path == journal_path
+            || same_file::is_same_file(&anchor_path, &journal_path)
+                .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
         if same_file {
             return Err(ObserverTrustCheckpointStoreError::SharedDatabase);
         }
@@ -557,7 +539,7 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn rejects_hard_link_aliases_of_the_operation_journal_database() {
         let (directory, store) = setup();

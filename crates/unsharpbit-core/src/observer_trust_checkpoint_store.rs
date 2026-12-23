@@ -285,8 +285,11 @@ impl SqliteObserverTrustCheckpointStore {
             digest: checkpoint.digest.clone(),
             key_id: signed.key_id.clone(),
         };
-        if read_anchor(&connection, &expected.repository_root, &expected.original_operation_id)?
-            != Some(expected)
+        if read_anchor(
+            &connection,
+            &expected.repository_root,
+            &expected.original_operation_id,
+        )? != Some(expected)
         {
             return Err(ObserverTrustCheckpointStoreError::AnchorMismatch);
         }

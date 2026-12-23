@@ -256,10 +256,6 @@ impl SqliteObserverTrustCheckpointStore {
         // All subsequent anchor reads use this same connection, so replacing the
         // pathname after this check cannot redirect this operation to another DB.
         let connection = self.connect()?;
-        // Keep the connection opened before the path-identity check and use it
-        // for the eventual transaction. A later pathname replacement therefore
-        // cannot redirect the write to a different SQLite database.
-        let mut connection = self.connect()?;
         self.ensure_separate_database(journal)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
@@ -377,6 +373,9 @@ impl SqliteObserverTrustCheckpointStore {
         expected_key_id: &str,
         trusted_key: &VerifyingKey,
     ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
+        // Retain the opened anchor database across the path-identity check and
+        // the later transaction, rather than reopening by pathname after verify.
+        let mut connection = self.connect()?;
         self.ensure_separate_database(journal)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);

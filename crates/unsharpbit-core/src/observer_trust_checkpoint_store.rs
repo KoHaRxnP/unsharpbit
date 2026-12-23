@@ -472,6 +472,24 @@ impl SqliteObserverTrustCheckpointStore {
         }
     }
 
+    #[cfg(test)]
+    fn advance(
+        &self,
+        expected_previous: Option<&ObserverTrustCheckpointAnchor>,
+        signed: &SignedRepositoryObserverTrustAssessmentCheckpoint,
+        expected_key_id: &str,
+        trusted_key: &VerifyingKey,
+    ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
+        let mut connection = self.connect()?;
+        self.advance_on_connection(
+            &mut connection,
+            expected_previous,
+            signed,
+            expected_key_id,
+            trusted_key,
+        )
+    }
+
     fn advance_on_connection(
         &self,
         connection: &mut Connection,

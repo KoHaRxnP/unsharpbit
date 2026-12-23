@@ -7,7 +7,7 @@ use crate::repository_operation_journal::{
     SignedRepositoryObserverTrustAssessmentCheckpoint, SqliteRepositoryOperationJournal,
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -178,7 +178,13 @@ impl SqliteObserverTrustCheckpointStore {
     }
 
     fn connect(&self) -> Result<Connection, ObserverTrustCheckpointStoreError> {
-        let connection = Connection::open(&self.path)?;
+        let connection = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
         Ok(connection)
@@ -255,6 +261,10 @@ impl SqliteObserverTrustCheckpointStore {
         // Open and retain the anchor connection before checking path identities.
         // All subsequent anchor reads use this same connection, so replacing the
         // pathname after this check cannot redirect this operation to another DB.
+        // Check before opening to reject already-known aliases, then open with
+        // SQLITE_OPEN_NOFOLLOW and check again to catch path replacement between
+        // the first check and SQLite's open. Keep this connection for all access.
+        self.ensure_separate_database(journal)?;
         let connection = self.connect()?;
         self.ensure_separate_database(journal)?;
         if !signed.verify(expected_key_id, trusted_key) {
@@ -378,6 +388,10 @@ impl SqliteObserverTrustCheckpointStore {
     ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
         // Retain the opened anchor database across the path-identity check and
         // the later transaction, rather than reopening by pathname after verify.
+        // Check before opening to reject already-known aliases, then open with
+        // SQLITE_OPEN_NOFOLLOW and check again to catch path replacement between
+        // the first check and SQLite's open. Keep this connection for the write.
+        self.ensure_separate_database(journal)?;
         let mut connection = self.connect()?;
         self.ensure_separate_database(journal)?;
         if !signed.verify(expected_key_id, trusted_key) {

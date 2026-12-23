@@ -603,6 +603,39 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rejects_database_path_replacement_with_journal_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (directory, store) = setup();
+        let anchor_path = directory.join("anchor.sqlite");
+        let journal_path = directory.join("journal.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(&journal_path).unwrap();
+
+        // The store canonicalizes its path at open time. Replacing that path
+        // with a symlink later must not bypass the distinct-database check.
+        fs::remove_file(&anchor_path).unwrap();
+        symlink(&journal_path, &anchor_path).unwrap();
+
+        let key = SigningKey::from_bytes(&[41u8; 32]);
+        let candidate = signed(&key, 1, "replaced-symlink");
+        assert_eq!(
+            store.advance_verified(
+                &journal,
+                None,
+                &candidate,
+                "audit-key-v1",
+                &key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        drop(journal);
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn accepts_advance_rejects_replay_and_stale_cas() {
         let (directory, store) = setup();

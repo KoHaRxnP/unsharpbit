@@ -155,6 +155,19 @@ impl SqliteObserverTrustCheckpointStore {
             std::fs::create_dir_all(parent)
                 .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
         }
+        // Create the database file only during initial store creation. Later
+        // connections must not recreate a deleted or replaced database.
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => drop(file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(ObserverTrustCheckpointStoreError::Sqlite(error.to_string()));
+            }
+        }
         let store = Self { path };
         let connection = store.connect()?;
         connection.execute_batch(

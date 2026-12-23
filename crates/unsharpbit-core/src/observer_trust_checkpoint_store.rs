@@ -60,7 +60,7 @@ fn ensure_database_path_not_moved(
     let result = unsafe {
         rusqlite::ffi::sqlite3_file_control(
             connection.handle(),
-            b"main\\0".as_ptr().cast(),
+            b"main\0".as_ptr().cast(),
             rusqlite::ffi::SQLITE_FCNTL_HAS_MOVED,
             (&mut has_moved as *mut i32).cast(),
         )

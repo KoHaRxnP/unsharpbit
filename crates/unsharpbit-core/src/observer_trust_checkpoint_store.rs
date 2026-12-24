@@ -896,15 +896,16 @@ mod tests {
         let key = SigningKey::from_bytes(&[43u8; 32]);
         let oversized = "k".repeat(257);
 
-        for invalid_key_id in ["", " ", " audit-key-v1", "audit-key-v1 ", oversized.as_str()] {
+        for invalid_key_id in [
+            "",
+            " ",
+            " audit-key-v1",
+            "audit-key-v1 ",
+            oversized.as_str(),
+        ] {
             let candidate = signed(&key, 1, "invalid-key-id");
             assert_eq!(
-                store.advance(
-                    None,
-                    &candidate,
-                    invalid_key_id,
-                    &key.verifying_key(),
-                ),
+                store.advance(None, &candidate, invalid_key_id, &key.verifying_key(),),
                 Err(ObserverTrustCheckpointStoreError::InvalidKeyId),
                 "accepted invalid key ID {invalid_key_id:?}"
             );

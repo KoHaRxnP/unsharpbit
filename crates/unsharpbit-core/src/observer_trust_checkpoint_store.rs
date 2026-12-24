@@ -876,10 +876,8 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let (directory, store) = setup();
-        let journal = SqliteRepositoryOperationJournal::open(
-            directory.join("journal.sqlite"),
-        )
-        .unwrap();
+        let journal =
+            SqliteRepositoryOperationJournal::open(directory.join("journal.sqlite")).unwrap();
         let anchor_wal = directory.join("anchor.sqlite-wal");
         symlink("missing-wal-target", &anchor_wal).unwrap();
 

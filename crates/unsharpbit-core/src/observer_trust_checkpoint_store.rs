@@ -660,7 +660,10 @@ mod tests {
             Err(ObserverTrustCheckpointStoreError::Sqlite(_))
         ));
         assert!(!target_path.exists());
-        assert!(fs::symlink_metadata(&database_path).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&database_path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
 
         fs::remove_dir_all(directory).unwrap();
     }

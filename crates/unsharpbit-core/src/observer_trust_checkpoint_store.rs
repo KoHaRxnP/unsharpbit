@@ -490,11 +490,38 @@ impl SqliteObserverTrustCheckpointStore {
                     digest: checkpoint.digest.clone(),
                     key_id: signed.key_id.clone(),
                 };
-                // A retry may know either the pre-commit state or the already
-                // committed state. Confirm only an exact persisted match; never
-                // treat a different/newer anchor as success.
-                if self.get(&expected.repository_root, &expected.original_operation_id)?
-                    == Some(expected.clone())
+                // Revalidate the signed prefix before accepting an idempotent
+                // retry. The journal may have been replaced or altered after the
+                // first advance attempt verified it but before this confirmation.
+                let matches = journal
+                    .verify_signed_observer_trust_assessment_checkpoint(
+                        PathBuf::from(&checkpoint.repository_root),
+                        &checkpoint.original_operation_id,
+                        signed,
+                        expected_key_id,
+                        trusted_key,
+                    )
+                    .map_err(|journal_error| {
+                        ObserverTrustCheckpointStoreError::JournalVerification(format!(
+                            "{journal_error:?}"
+                        ))
+                    })?;
+                if !matches {
+                    return Err(ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal);
+                }
+
+                // Re-open and re-check the independent store, then retain that
+                // connection for the exact-anchor read. This prevents a pathname
+                // replacement between identity validation and confirmation from
+                // being mistaken for an already committed write.
+                self.ensure_separate_database(journal)?;
+                let connection = self.connect()?;
+                self.ensure_separate_database(journal)?;
+                if read_anchor(
+                    &connection,
+                    &expected.repository_root,
+                    &expected.original_operation_id,
+                )? == Some(expected.clone())
                 {
                     Ok(expected)
                 } else {

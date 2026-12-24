@@ -839,6 +839,27 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn rejects_wal_sidecar_hard_link_aliases_of_the_operation_journal_database() {
+        let (directory, store) = setup();
+        let journal_path = directory.join("journal.sqlite");
+        let journal = SqliteRepositoryOperationJournal::open(&journal_path).unwrap();
+        let journal_wal = directory.join("journal.sqlite-wal");
+        let anchor_wal = directory.join("anchor.sqlite-wal");
+        fs::write(&journal_wal, b"journal wal placeholder").unwrap();
+        fs::hard_link(&journal_wal, &anchor_wal).unwrap();
+
+        assert_eq!(
+            store.ensure_separate_database(&journal),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        drop(journal);
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_wal_sidecar_aliases_of_the_operation_journal_database() {

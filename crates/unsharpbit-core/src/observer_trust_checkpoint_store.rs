@@ -1657,8 +1657,7 @@ mod reconciliation_tests {
 
         // A previously committed anchor is not enough to accept an idempotent
         // retry if the signed journal prefix has since been modified.
-        let tamper = rusqlite::Connection::open(journal_root.join("operations.sqlite"))
-            .unwrap();
+        let tamper = rusqlite::Connection::open(journal_root.join("operations.sqlite")).unwrap();
         tamper
             .execute(
                 "UPDATE repository_operation_observer_trust_assessments

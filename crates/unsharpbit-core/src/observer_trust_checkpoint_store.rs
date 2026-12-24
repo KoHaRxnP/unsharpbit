@@ -1645,6 +1645,16 @@ mod reconciliation_tests {
             Some(2)
         );
         assert_eq!(
+            anchor_store.advance_verified_or_confirm(
+                &journal,
+                None,
+                &signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Ok(anchor.clone())
+        );
+        assert_eq!(
             anchor_store
                 .get(
                     &first_checkpoint.repository_root,

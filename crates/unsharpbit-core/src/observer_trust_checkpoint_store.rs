@@ -1654,6 +1654,31 @@ mod reconciliation_tests {
             ),
             Ok(anchor.clone())
         );
+
+        // A previously committed anchor is not enough to accept an idempotent
+        // retry if the signed journal prefix has since been modified.
+        let tamper = rusqlite::Connection::open(journal_root.join("operations.sqlite"))
+            .unwrap();
+        tamper
+            .execute(
+                "UPDATE repository_operation_observer_trust_assessments
+                 SET assessed_at_unix_ms=assessed_at_unix_ms + 1
+                 WHERE assessment_id=1",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            anchor_store.advance_verified_or_confirm(
+                &journal,
+                None,
+                &signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::CheckpointDoesNotMatchJournal)
+        );
+        drop(tamper);
+
         assert_eq!(
             anchor_store
                 .get(

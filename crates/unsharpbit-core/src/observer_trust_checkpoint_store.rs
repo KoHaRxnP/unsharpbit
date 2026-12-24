@@ -247,7 +247,8 @@ impl SqliteObserverTrustCheckpointStore {
     }
 
     fn ensure_separate_database(
-        &self,        journal: &SqliteRepositoryOperationJournal,
+        &self,
+        journal: &SqliteRepositoryOperationJournal,
     ) -> Result<(), ObserverTrustCheckpointStoreError> {
         // SQLite may persist state in sibling WAL/SHM files, not only in the
         // main database. Reject aliases across all three paths so a sidecar
@@ -496,7 +497,8 @@ impl SqliteObserverTrustCheckpointStore {
                     == Some(expected.clone())
                 {
                     Ok(expected)
-                } else {                    Err(error)
+                } else {
+                    Err(error)
                 }
             }
             Err(error) => Err(error),
@@ -745,6 +747,7 @@ mod tests {
         );
         fs::remove_dir_all(directory).unwrap();
     }
+
     #[cfg(any(unix, windows))]
     #[test]
     fn rejects_hard_link_aliases_of_the_operation_journal_database() {
@@ -989,7 +992,8 @@ mod tests {
             let signing_key = key.clone();
             let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
-                let independent_store = SqliteObserverTrustCheckpointStore::open(path).unwrap();                let candidate = signed(&signing_key, sequence, &format!("d{sequence}"));
+                let independent_store = SqliteObserverTrustCheckpointStore::open(path).unwrap();
+                let candidate = signed(&signing_key, sequence, &format!("d{sequence}"));
                 barrier.wait();
                 independent_store.advance(
                     Some(&expected),
@@ -1238,7 +1242,8 @@ mod tests {
 
         let reopened = SqliteObserverTrustCheckpointStore::open(&database_path).unwrap();
         let persisted = reopened.get("/repo", "op-1").unwrap().unwrap();
-        assert_eq!(persisted.sequence, 7);        assert_eq!(persisted.digest, "committed-before-exit");
+        assert_eq!(persisted.sequence, 7);
+        assert_eq!(persisted.digest, "committed-before-exit");
         assert_eq!(persisted.key_id, "audit-key-v1");
 
         // The parent has no caller-visible success token from the child. A
@@ -1487,7 +1492,8 @@ mod reconciliation_tests {
         fs::write(repository_root.join("config.txt"), b"before").unwrap();
 
         let adapter = RepositoryAdapter::open(&repository_root).unwrap();
-        let coordinator = RepositoryOperationCoordinator::new();        let journal =
+        let coordinator = RepositoryOperationCoordinator::new();
+        let journal =
             SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite")).unwrap();
 
         let original = coordinator
@@ -1736,7 +1742,8 @@ mod reconciliation_tests {
         fs::create_dir_all(&journal_root).unwrap();
         fs::write(repository_root.join("config.txt"), b"before").unwrap();
 
-        let adapter = RepositoryAdapter::open(&repository_root).unwrap();        let coordinator = RepositoryOperationCoordinator::new();
+        let adapter = RepositoryAdapter::open(&repository_root).unwrap();
+        let coordinator = RepositoryOperationCoordinator::new();
         let journal =
             SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite")).unwrap();
         let original = coordinator
@@ -1985,7 +1992,8 @@ mod reconciliation_tests {
 
         let recovery = coordinator
             .acquire(
-                &repository_root,                "recovery-owner",
+                &repository_root,
+                "recovery-owner",
                 RepositoryOperationKind::Inspection,
             )
             .unwrap();

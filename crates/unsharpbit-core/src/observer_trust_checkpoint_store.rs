@@ -877,8 +877,8 @@ mod tests {
     #[test]
     fn rejects_non_file_sqlite_sidecars() {
         let (directory, store) = setup();
-        let journal = SqliteRepositoryOperationJournal::open(directory.join("journal.sqlite"))
-            .unwrap();
+        let journal =
+            SqliteRepositoryOperationJournal::open(directory.join("journal.sqlite")).unwrap();
         let anchor_wal = directory.join("anchor.sqlite-wal");
         fs::create_dir(&anchor_wal).unwrap();
 

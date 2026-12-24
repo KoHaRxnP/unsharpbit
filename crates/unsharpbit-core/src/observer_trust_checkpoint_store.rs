@@ -26,6 +26,7 @@ pub struct ObserverTrustCheckpointAnchor {
 pub enum ObserverTrustCheckpointStoreError {
     Sqlite(String),
     InvalidSignature,
+    InvalidKeyId,
     MissingSequence,
     InvalidSequence,
     IdentityMismatch,
@@ -49,6 +50,23 @@ impl From<rusqlite::Error> for ObserverTrustCheckpointStoreError {
 }
 
 const MAX_RECONCILIATION_ATTEMPTS: usize = 3;
+const MAX_KEY_ID_LENGTH: usize = 256;
+
+fn validate_key_id(
+    expected_key_id: &str,
+    actual_key_id: &str,
+) -> Result<(), ObserverTrustCheckpointStoreError> {
+    if expected_key_id.is_empty()
+        || expected_key_id.len() > MAX_KEY_ID_LENGTH
+        || expected_key_id.trim() != expected_key_id
+        || actual_key_id.is_empty()
+        || actual_key_id.len() > MAX_KEY_ID_LENGTH
+        || actual_key_id.trim() != actual_key_id
+    {
+        return Err(ObserverTrustCheckpointStoreError::InvalidKeyId);
+    }
+    Ok(())
+}
 
 fn reconcile_checkpoint_sequence<Capture, Advance, Latest>(
     expected_previous: Option<&ObserverTrustCheckpointAnchor>,
@@ -270,6 +288,7 @@ impl SqliteObserverTrustCheckpointStore {
         expected_key_id: &str,
         trusted_key: &VerifyingKey,
     ) -> Result<(), ObserverTrustCheckpointStoreError> {
+        validate_key_id(expected_key_id, &signed.key_id)?;
         // Open and retain the anchor connection before checking path identities.
         // All subsequent anchor reads use this same connection, so replacing the
         // pathname after this check cannot redirect this operation to another DB.
@@ -351,6 +370,7 @@ impl SqliteObserverTrustCheckpointStore {
         ObserverTrustCheckpointStoreError,
     > {
         let key_id = key_id.into();
+        validate_key_id(&key_id, &key_id)?;
         reconcile_checkpoint_sequence(
             expected_previous,
             key_id,
@@ -398,6 +418,7 @@ impl SqliteObserverTrustCheckpointStore {
         expected_key_id: &str,
         trusted_key: &VerifyingKey,
     ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
+        validate_key_id(expected_key_id, &signed.key_id)?;
         // Retain the opened anchor database across the path-identity check and
         // the later transaction, rather than reopening by pathname after verify.
         // Check before opening to reject already-known aliases, then open with
@@ -510,6 +531,7 @@ impl SqliteObserverTrustCheckpointStore {
         expected_key_id: &str,
         trusted_key: &VerifyingKey,
     ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
+        validate_key_id(expected_key_id, &signed.key_id)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
         }
@@ -865,6 +887,46 @@ mod tests {
         ));
 
         drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_empty_ambiguous_and_oversized_key_ids() {
+        let (directory, store) = setup();
+        let key = SigningKey::from_bytes(&[43u8; 32]);
+        let oversized = "k".repeat(257);
+
+        for invalid_key_id in ["", " ", " audit-key-v1", "audit-key-v1 ", oversized.as_str()] {
+            let candidate = signed(&key, 1, "invalid-key-id");
+            assert_eq!(
+                store.advance(
+                    None,
+                    &candidate,
+                    invalid_key_id,
+                    &key.verifying_key(),
+                ),
+                Err(ObserverTrustCheckpointStoreError::InvalidKeyId),
+                "accepted invalid key ID {invalid_key_id:?}"
+            );
+        }
+
+        let candidate = signed(&key, 1, "valid-key-id");
+        assert_eq!(
+            store.advance(
+                None,
+                &candidate,
+                "audit-key-v1",
+                &key.verifying_key(),
+            ),
+            Ok(ObserverTrustCheckpointAnchor {
+                repository_root: "/repo".into(),
+                original_operation_id: "op-1".into(),
+                sequence: 1,
+                digest: "valid-key-id".into(),
+                key_id: "audit-key-v1".into(),
+            })
+        );
+
         fs::remove_dir_all(directory).unwrap();
     }
 

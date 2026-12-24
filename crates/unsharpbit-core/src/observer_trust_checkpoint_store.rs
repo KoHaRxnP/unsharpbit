@@ -129,8 +129,18 @@ fn database_and_sidecar_paths(database: &Path) -> [PathBuf; 3] {
 fn existing_file_identity(
     path: &Path,
 ) -> Result<Option<PathBuf>, ObserverTrustCheckpointStoreError> {
-    match std::fs::canonicalize(path) {
-        Ok(identity) => Ok(Some(identity)),
+    // Inspect the directory entry itself before canonicalizing it. In
+    // particular, canonicalize() reports NotFound for dangling symlinks,
+    // which would otherwise make an attacker-controlled sidecar link look
+    // indistinguishable from an absent sidecar. Reject symlinks outright;
+    // SQLite sidecars are expected to be regular files managed beside the DB.
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        }
+        Ok(_) => std::fs::canonicalize(path)
+            .map(Some)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(ObserverTrustCheckpointStoreError::Sqlite(error.to_string())),
     }
@@ -849,6 +859,26 @@ mod tests {
         let anchor_wal = directory.join("anchor.sqlite-wal");
         fs::write(&journal_wal, b"journal wal placeholder").unwrap();
         fs::hard_link(&journal_wal, &anchor_wal).unwrap();
+
+        assert_eq!(
+            store.ensure_separate_database(&journal),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        drop(journal);
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_dangling_wal_sidecar_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let (directory, store) = setup();
+        let journal = SqliteRepositoryOperationJournal::open(directory.join("journal.sqlite")).unwrap();
+        let anchor_wal = directory.join("anchor.sqlite-wal");
+        symlink("missing-wal-target", &anchor_wal).unwrap();
 
         assert_eq!(
             store.ensure_separate_database(&journal),

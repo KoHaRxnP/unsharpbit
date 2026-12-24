@@ -222,7 +222,7 @@ impl SqliteObserverTrustCheckpointStore {
         Ok(Self { path })
     }
 
-    fn connect(&self) -> Result<Connection, ObserverTrustCheckpointStoreError> {
+    fn connect_unconfigured(&self) -> Result<Connection, ObserverTrustCheckpointStoreError> {
         let connection = Connection::open_with_flags(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -230,7 +230,19 @@ impl SqliteObserverTrustCheckpointStore {
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         connection.busy_timeout(Duration::from_secs(5))?;
+        Ok(connection)
+    }
+
+    fn configure_connection(
+        connection: &Connection,
+    ) -> Result<(), ObserverTrustCheckpointStoreError> {
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        Ok(())
+    }
+
+    fn connect(&self) -> Result<Connection, ObserverTrustCheckpointStoreError> {
+        let connection = self.connect_unconfigured()?;
+        Self::configure_connection(&connection)?;
         Ok(connection)
     }
 
@@ -310,8 +322,9 @@ impl SqliteObserverTrustCheckpointStore {
         // SQLITE_OPEN_NOFOLLOW and check again to catch path replacement between
         // the first check and SQLite's open. Keep this connection for all access.
         self.ensure_separate_database(journal)?;
-        let connection = self.connect()?;
+        let connection = self.connect_unconfigured()?;
         self.ensure_separate_database(journal)?;
+        Self::configure_connection(&connection)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
         }
@@ -439,8 +452,9 @@ impl SqliteObserverTrustCheckpointStore {
         // SQLITE_OPEN_NOFOLLOW and check again to catch path replacement between
         // the first check and SQLite's open. Keep this connection for the write.
         self.ensure_separate_database(journal)?;
-        let mut connection = self.connect()?;
+        let mut connection = self.connect_unconfigured()?;
         self.ensure_separate_database(journal)?;
+        Self::configure_connection(&connection)?;
         if !signed.verify(expected_key_id, trusted_key) {
             return Err(ObserverTrustCheckpointStoreError::InvalidSignature);
         }
@@ -529,8 +543,9 @@ impl SqliteObserverTrustCheckpointStore {
                 // replacement between identity validation and confirmation from
                 // being mistaken for an already committed write.
                 self.ensure_separate_database(journal)?;
-                let connection = self.connect()?;
+                let connection = self.connect_unconfigured()?;
                 self.ensure_separate_database(journal)?;
+                Self::configure_connection(&connection)?;
                 if read_anchor(
                     &connection,
                     &expected.repository_root,

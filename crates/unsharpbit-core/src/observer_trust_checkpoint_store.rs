@@ -36,6 +36,7 @@ pub enum ObserverTrustCheckpointStoreError {
     AnchorMismatch,
     /// The checkpoint anchor must use a distinct SQLite database from the operation journal.
     SharedDatabase,
+    InvalidDatabaseFileType,
     JournalVerification(String),
     /// The journal kept advancing during all reconciliation attempts. The
     /// anchor may have been advanced to an intermediate verified prefix; callers
@@ -137,6 +138,9 @@ fn existing_file_identity(
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        }
+        Ok(metadata) if !metadata.is_file() => {
+            Err(ObserverTrustCheckpointStoreError::InvalidDatabaseFileType)
         }
         Ok(_) => std::fs::canonicalize(path)
             .map(Some)
@@ -863,6 +867,24 @@ mod tests {
         assert_eq!(
             store.ensure_separate_database(&journal),
             Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        drop(journal);
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_non_file_sqlite_sidecars() {
+        let (directory, store) = setup();
+        let journal = SqliteRepositoryOperationJournal::open(directory.join("journal.sqlite"))
+            .unwrap();
+        let anchor_wal = directory.join("anchor.sqlite-wal");
+        fs::create_dir(&anchor_wal).unwrap();
+
+        assert_eq!(
+            store.ensure_separate_database(&journal),
+            Err(ObserverTrustCheckpointStoreError::InvalidDatabaseFileType)
         );
 
         drop(journal);

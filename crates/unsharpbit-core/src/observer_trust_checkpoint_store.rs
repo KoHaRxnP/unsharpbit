@@ -606,6 +606,65 @@ mod tests {
         .sign("audit-key-v1", key)
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn initial_open_rejects_existing_checkpoint_database_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-anchor-initial-symlink-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let database_path = directory.join("anchor.sqlite");
+        let target_path = directory.join("target.sqlite");
+        fs::write(&target_path, b"do not follow this symlink").unwrap();
+        symlink(&target_path, &database_path).unwrap();
+
+        assert!(matches!(
+            SqliteObserverTrustCheckpointStore::open(&database_path),
+            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+        ));
+        assert_eq!(
+            fs::read(&target_path).unwrap(),
+            b"do not follow this symlink"
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn initial_open_rejects_dangling_checkpoint_database_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-anchor-dangling-symlink-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let database_path = directory.join("anchor.sqlite");
+        let target_path = directory.join("missing-target.sqlite");
+        symlink(&target_path, &database_path).unwrap();
+
+        assert!(matches!(
+            SqliteObserverTrustCheckpointStore::open(&database_path),
+            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+        ));
+        assert!(!target_path.exists());
+        assert!(fs::symlink_metadata(&database_path).unwrap().file_type().is_symlink());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn connection_does_not_recreate_a_deleted_anchor_database() {
         let (directory, store) = setup();

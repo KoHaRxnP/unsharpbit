@@ -1096,24 +1096,39 @@ mod tests {
             .find(|package| package.name.as_deref() == Some("member"))
             .unwrap();
 
-        let serde = member.dependencies.iter().find(|dependency| dependency.name == "serde").unwrap();
+        let serde = member
+            .dependencies
+            .iter()
+            .find(|dependency| dependency.name == "serde")
+            .unwrap();
         assert_eq!(serde.package, "serde");
         assert_eq!(serde.version_requirement.as_deref(), Some("1.0"));
         assert!(serde.workspace_inherited);
         assert_eq!(serde.workspace_manifest.as_deref(), Some("Cargo.toml"));
 
-        let renamed = member.dependencies.iter().find(|dependency| dependency.name == "renamed").unwrap();
+        let renamed = member
+            .dependencies
+            .iter()
+            .find(|dependency| dependency.name == "renamed")
+            .unwrap();
         assert_eq!(renamed.package, "actual-crate");
         assert_eq!(renamed.version_requirement.as_deref(), Some("2"));
         assert_eq!(renamed.workspace_manifest.as_deref(), Some("Cargo.toml"));
-        assert!(!index.diagnostics.iter().any(|diagnostic| diagnostic.message.contains("workspace inheritance")));
+        assert!(!index
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("workspace inheritance")));
     }
 
     #[test]
     fn reports_missing_workspace_dependency_without_inventing_metadata() {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("crates/member")).unwrap();
-        fs::write(temp.0.join("Cargo.toml"), "[workspace]\n[workspace.dependencies]\nserde = \"1\"\n").unwrap();
+        fs::write(
+            temp.0.join("Cargo.toml"),
+            "[workspace]\n[workspace.dependencies]\nserde = \"1\"\n",
+        )
+        .unwrap();
         fs::write(
             temp.0.join("crates/member/Cargo.toml"),
             "[package]\nname = \"member\"\nversion = \"0.1.0\"\n[dependencies]\nmissing = { workspace = true }\n",
@@ -1122,13 +1137,23 @@ mod tests {
 
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let index = RepositoryIndex::build(&adapter).unwrap();
-        let member = index.packages.iter().find(|package| package.name.as_deref() == Some("member")).unwrap();
-        let missing = member.dependencies.iter().find(|dependency| dependency.name == "missing").unwrap();
+        let member = index
+            .packages
+            .iter()
+            .find(|package| package.name.as_deref() == Some("member"))
+            .unwrap();
+        let missing = member
+            .dependencies
+            .iter()
+            .find(|dependency| dependency.name == "missing")
+            .unwrap();
 
         assert!(missing.workspace_inherited);
         assert_eq!(missing.workspace_manifest, None);
         assert_eq!(missing.version_requirement, None);
-        assert!(index.diagnostics.iter().any(|diagnostic| diagnostic.message.contains("absent from [workspace.dependencies]")));
+        assert!(index.diagnostics.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("absent from [workspace.dependencies]")));
     }
 
     #[test]

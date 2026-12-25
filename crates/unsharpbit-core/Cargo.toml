@@ -18,6 +18,7 @@ sha2 = "0.10"
 ed25519-dalek = "2"
 fs2 = "0.4"
 same-file = "1"
+fs-id = "0.2"
 
 [lints]
 workspace = true

@@ -1730,6 +1730,58 @@ mod reconciliation_tests {
     }
 
     #[test]
+    fn public_reconciliation_rejects_an_empty_journal_without_creating_an_anchor() {
+        use crate::repository_operation_journal::SqliteRepositoryOperationJournal;
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-empty-checkpoint-{}-{nonce}",
+            std::process::id()
+        ));
+        let repository_root = directory.join("repository");
+        let journal_root = directory.join("journal");
+        let anchor_root = directory.join("anchor");
+        fs::create_dir_all(&repository_root).unwrap();
+        fs::create_dir_all(&journal_root).unwrap();
+        fs::create_dir_all(&anchor_root).unwrap();
+
+        let journal =
+            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite"))
+                .unwrap();
+        let store =
+            SqliteObserverTrustCheckpointStore::open(anchor_root.join("anchors.sqlite")).unwrap();
+        let signing_key = SigningKey::from_bytes(&[41; 32]);
+
+        assert_eq!(
+            store.reconcile_to_journal_head(
+                &journal,
+                &repository_root,
+                "operation-without-assessments",
+                None,
+                "audit-key-v1",
+                &signing_key,
+            ),
+            Err(ObserverTrustCheckpointStoreError::MissingSequence)
+        );
+        assert_eq!(
+            store
+                .get(
+                    repository_root.to_string_lossy().as_ref(),
+                    "operation-without-assessments",
+                )
+                .unwrap(),
+            None
+        );
+
+        drop(store);
+        drop(journal);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn reconciliation_retries_from_the_anchor_when_head_advances() {
         let signing_key = SigningKey::from_bytes(&[17; 32]);
         let captures = RefCell::new(VecDeque::from([checkpoint(1), checkpoint(2)]));

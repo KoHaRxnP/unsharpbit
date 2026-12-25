@@ -37,6 +37,7 @@ pub enum ObserverTrustCheckpointStoreError {
     /// The checkpoint anchor must use a distinct SQLite database from the operation journal.
     SharedDatabase,
     InvalidDatabaseFileType,
+    DatabaseIdentityMismatch,
     JournalVerification(String),
     /// The journal kept advancing during all reconciliation attempts. The
     /// anchor may have been advanced to an intermediate verified prefix; callers
@@ -178,6 +179,7 @@ fn read_anchor(
 /// SQLite CAS store intended to live outside the operation journal database.
 pub struct SqliteObserverTrustCheckpointStore {
     path: PathBuf,
+    database_identity: same_file::Handle,
 }
 
 impl SqliteObserverTrustCheckpointStore {
@@ -219,7 +221,12 @@ impl SqliteObserverTrustCheckpointStore {
         // changes between opening the store and a later operation.
         let path = std::fs::canonicalize(&store.path)
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        Ok(Self { path })
+        let database_identity = same_file::Handle::from_path(&path)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        Ok(Self {
+            path,
+            database_identity,
+        })
     }
 
     fn validate_sidecar_paths(&self) -> Result<(), ObserverTrustCheckpointStoreError> {
@@ -233,7 +240,17 @@ impl SqliteObserverTrustCheckpointStore {
         Ok(())
     }
 
+    fn ensure_database_identity(&self) -> Result<(), ObserverTrustCheckpointStoreError> {
+        let current = same_file::Handle::from_path(&self.path)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        if current != self.database_identity {
+            return Err(ObserverTrustCheckpointStoreError::DatabaseIdentityMismatch);
+        }
+        Ok(())
+    }
+
     fn connect_unconfigured(&self) -> Result<Connection, ObserverTrustCheckpointStoreError> {
+        self.ensure_database_identity()?;
         self.validate_sidecar_paths()?;
         let connection = Connection::open_with_flags(
             &self.path,
@@ -243,6 +260,7 @@ impl SqliteObserverTrustCheckpointStore {
         )?;
         connection.busy_timeout(Duration::from_secs(5))?;
         self.validate_sidecar_paths()?;
+        self.ensure_database_identity()?;
         Ok(connection)
     }
 
@@ -798,6 +816,26 @@ mod tests {
             Err(ObserverTrustCheckpointStoreError::Sqlite(_))
         ));
         assert!(!database_path.exists());
+
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_replacement_with_another_valid_checkpoint_database() {
+        let (directory, store) = setup();
+        let anchor_path = directory.join("anchor.sqlite");
+        let replacement_path = directory.join("replacement.sqlite");
+        let replacement = SqliteObserverTrustCheckpointStore::open(&replacement_path).unwrap();
+        drop(replacement);
+
+        fs::remove_file(&anchor_path).unwrap();
+        fs::rename(&replacement_path, &anchor_path).unwrap();
+
+        assert_eq!(
+            store.get("/repo", "operation"),
+            Err(ObserverTrustCheckpointStoreError::DatabaseIdentityMismatch)
+        );
 
         drop(store);
         fs::remove_dir_all(directory).unwrap();

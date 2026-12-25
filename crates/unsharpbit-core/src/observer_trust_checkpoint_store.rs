@@ -179,7 +179,10 @@ fn read_anchor(
 /// SQLite CAS store intended to live outside the operation journal database.
 pub struct SqliteObserverTrustCheckpointStore {
     path: PathBuf,
-    database_identity: same_file::Handle,
+    // Keep the original file open so its OS-assigned identity remains pinned.
+    // FileID compares volume + file index on Windows, not mutable file size.
+    _database_file: std::fs::File,
+    database_identity: fs_id::FileID,
 }
 
 impl SqliteObserverTrustCheckpointStore {
@@ -207,10 +210,13 @@ impl SqliteObserverTrustCheckpointStore {
         // identity that this store considers authoritative.
         let path = std::fs::canonicalize(&path)
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        let database_identity = same_file::Handle::from_path(&path)
+        let database_file = std::fs::File::open(&path)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        let database_identity = fs_id::FileID::new(&database_file)
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
         let store = Self {
             path,
+            _database_file: database_file,
             database_identity,
         };
         let connection = store.connect()?;
@@ -241,9 +247,11 @@ impl SqliteObserverTrustCheckpointStore {
     }
 
     fn ensure_database_identity(&self) -> Result<(), ObserverTrustCheckpointStoreError> {
-        let current = same_file::Handle::from_path(&self.path)
+        let current_file = std::fs::File::open(&self.path)
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        if current != self.database_identity {
+        let current_identity = fs_id::FileID::new(&current_file)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        if current_identity != self.database_identity {
             return Err(ObserverTrustCheckpointStoreError::DatabaseIdentityMismatch);
         }
         Ok(())
@@ -802,6 +810,39 @@ mod tests {
             b"preserve directory contents"
         );
 
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn database_identity_survives_checkpoint_database_growth() {
+        let (directory, store) = setup();
+        let database_path = directory.join("anchor.sqlite");
+        let initial_size = fs::metadata(&database_path).unwrap().len();
+
+        let connection = Connection::open(&database_path).unwrap();
+        let large_digest = "d".repeat(256 * 1024);
+        connection
+            .execute(
+                "INSERT INTO observer_trust_checkpoint_anchors
+                 (repository_root, original_operation_id, sequence, digest, key_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params!["/repo", "operation", 1, large_digest, "audit-key-v1"],
+            )
+            .unwrap();
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(connection);
+
+        let grown_size = fs::metadata(&database_path).unwrap().len();
+        assert!(grown_size > initial_size);
+        assert_eq!(
+            store.get("/repo", "operation").unwrap().unwrap().sequence,
+            1
+        );
+
+        drop(store);
         fs::remove_dir_all(directory).unwrap();
     }
 

@@ -1177,7 +1177,11 @@ mod tests {
             "[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nserde = { workspace = true, features = [\"alloc\", \"derive\"], default-features = false, optional = true }\n",
         )
         .unwrap();
-        fs::write(temp.0.join("crates/member/src/lib.rs"), "pub struct Member;").unwrap();
+        fs::write(
+            temp.0.join("crates/member/src/lib.rs"),
+            "pub struct Member;",
+        )
+        .unwrap();
 
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let index = RepositoryIndex::build(&adapter).unwrap();

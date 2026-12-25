@@ -789,7 +789,7 @@ fn resolve_workspace_dependencies(
             let Some(specification) =
                 workspace_dependencies.and_then(|table| table.get(&dependency.name))
             else {
-                index.diagnostics.push(IndexDiagnostic {
+                diagnostics.push(IndexDiagnostic {
                     source_file: package.manifest_path.clone(),
                     message: format!(
                         "dependency '{}' requests workspace inheritance but is absent from [workspace.dependencies] in '{}'",

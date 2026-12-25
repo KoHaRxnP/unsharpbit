@@ -760,6 +760,34 @@ mod tests {
     }
 
     #[test]
+    fn initial_open_rejects_checkpoint_database_directory() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-anchor-database-directory-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let database_path = directory.join("anchor.sqlite");
+        fs::create_dir(&database_path).unwrap();
+        let sentinel_path = database_path.join("sentinel");
+        fs::write(&sentinel_path, b"preserve directory contents").unwrap();
+
+        assert!(matches!(
+            SqliteObserverTrustCheckpointStore::open(&database_path),
+            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+        ));
+        assert_eq!(
+            fs::read(&sentinel_path).unwrap(),
+            b"preserve directory contents"
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn connection_does_not_recreate_a_deleted_anchor_database() {
         let (directory, store) = setup();
         let database_path = directory.join("anchor.sqlite");

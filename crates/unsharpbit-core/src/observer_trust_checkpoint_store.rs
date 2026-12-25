@@ -221,12 +221,15 @@ impl SqliteObserverTrustCheckpointStore {
         // the connection path is revalidated before and after SQLite opens it.
         let database_file = match newly_created_file {
             Some(created_file) => {
-                let created_identity = fs_id::FileID::new(&created_file)
-                    .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-                let path_file = std::fs::File::open(&path)
-                    .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-                let path_identity = fs_id::FileID::new(&path_file)
-                    .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+                let created_identity = fs_id::FileID::new(&created_file).map_err(|error| {
+                    ObserverTrustCheckpointStoreError::Sqlite(error.to_string())
+                })?;
+                let path_file = std::fs::File::open(&path).map_err(|error| {
+                    ObserverTrustCheckpointStoreError::Sqlite(error.to_string())
+                })?;
+                let path_identity = fs_id::FileID::new(&path_file).map_err(|error| {
+                    ObserverTrustCheckpointStoreError::Sqlite(error.to_string())
+                })?;
                 if created_identity != path_identity {
                     return Err(ObserverTrustCheckpointStoreError::DatabaseIdentityMismatch);
                 }

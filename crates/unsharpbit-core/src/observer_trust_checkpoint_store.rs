@@ -222,7 +222,19 @@ impl SqliteObserverTrustCheckpointStore {
         Ok(Self { path })
     }
 
+    fn validate_sidecar_paths(&self) -> Result<(), ObserverTrustCheckpointStoreError> {
+        // Validate sidecars even for read-only APIs such as get(), which do not
+        // receive a journal and therefore cannot run the cross-database alias
+        // check. Reject symlink and non-regular WAL/SHM entries before SQLite
+        // can use them. This remains a path-based check, not an atomic openat.
+        for sidecar in database_and_sidecar_paths(&self.path).iter().skip(1) {
+            existing_file_identity(sidecar)?;
+        }
+        Ok(())
+    }
+
     fn connect_unconfigured(&self) -> Result<Connection, ObserverTrustCheckpointStoreError> {
+        self.validate_sidecar_paths()?;
         let connection = Connection::open_with_flags(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -230,6 +242,7 @@ impl SqliteObserverTrustCheckpointStore {
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         connection.busy_timeout(Duration::from_secs(5))?;
+        self.validate_sidecar_paths()?;
         Ok(connection)
     }
 

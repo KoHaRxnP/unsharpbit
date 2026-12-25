@@ -747,6 +747,7 @@ fn resolve_workspace_dependencies(
     index: &mut RepositoryIndex,
     manifests: &std::collections::BTreeMap<String, toml::Value>,
 ) {
+    let mut diagnostics = Vec::new();
     for package in &mut index.packages {
         let mut parent = Path::new(&package.manifest_path).parent();
         let mut workspace_manifest = None;
@@ -765,7 +766,7 @@ fn resolve_workspace_dependencies(
         let Some(workspace_path) = workspace_manifest else {
             for dependency in &package.dependencies {
                 if dependency.workspace_inherited {
-                    index.diagnostics.push(IndexDiagnostic {
+                    diagnostics.push(IndexDiagnostic {
                         source_file: package.manifest_path.clone(),
                         message: format!(
                             "dependency '{}' requests workspace inheritance but no ancestor workspace manifest was found",
@@ -814,6 +815,7 @@ fn resolve_workspace_dependencies(
             dependency.workspace_manifest = Some(workspace_path.clone());
         }
     }
+    index.diagnostics.extend(diagnostics);
 }
 
 struct RustIndexVisitor<'a> {
@@ -1068,6 +1070,65 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn resolves_workspace_inherited_dependencies_from_ancestor_manifest() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("crates/member/src")).unwrap();
+        fs::write(
+            temp.0.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/member\"]\n[workspace.dependencies]\nserde = { package = \"serde\", version = \"1.0\" }\nrenamed = { package = \"actual-crate\", version = \"2\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.0.join("crates/member/Cargo.toml"),
+            "[package]\nname = \"member\"\nversion = \"0.1.0\"\n[dependencies]\nserde = { workspace = true }\nrenamed = { workspace = true }\n",
+        )
+        .unwrap();
+        fs::write(temp.0.join("crates/member/src/lib.rs"), "pub struct Member;").unwrap();
+
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let index = RepositoryIndex::build(&adapter).unwrap();
+        let member = index
+            .packages
+            .iter()
+            .find(|package| package.name.as_deref() == Some("member"))
+            .unwrap();
+
+        let serde = member.dependencies.iter().find(|dependency| dependency.name == "serde").unwrap();
+        assert_eq!(serde.package, "serde");
+        assert_eq!(serde.version_requirement.as_deref(), Some("1.0"));
+        assert!(serde.workspace_inherited);
+        assert_eq!(serde.workspace_manifest.as_deref(), Some("Cargo.toml"));
+
+        let renamed = member.dependencies.iter().find(|dependency| dependency.name == "renamed").unwrap();
+        assert_eq!(renamed.package, "actual-crate");
+        assert_eq!(renamed.version_requirement.as_deref(), Some("2"));
+        assert_eq!(renamed.workspace_manifest.as_deref(), Some("Cargo.toml"));
+        assert!(!index.diagnostics.iter().any(|diagnostic| diagnostic.message.contains("workspace inheritance")));
+    }
+
+    #[test]
+    fn reports_missing_workspace_dependency_without_inventing_metadata() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("crates/member")).unwrap();
+        fs::write(temp.0.join("Cargo.toml"), "[workspace]\n[workspace.dependencies]\nserde = \"1\"\n").unwrap();
+        fs::write(
+            temp.0.join("crates/member/Cargo.toml"),
+            "[package]\nname = \"member\"\nversion = \"0.1.0\"\n[dependencies]\nmissing = { workspace = true }\n",
+        )
+        .unwrap();
+
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let index = RepositoryIndex::build(&adapter).unwrap();
+        let member = index.packages.iter().find(|package| package.name.as_deref() == Some("member")).unwrap();
+        let missing = member.dependencies.iter().find(|dependency| dependency.name == "missing").unwrap();
+
+        assert!(missing.workspace_inherited);
+        assert_eq!(missing.workspace_manifest, None);
+        assert_eq!(missing.version_requirement, None);
+        assert!(index.diagnostics.iter().any(|diagnostic| diagnostic.message.contains("absent from [workspace.dependencies]")));
     }
 
     #[test]

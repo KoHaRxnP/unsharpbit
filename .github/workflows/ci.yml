@@ -56,6 +56,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Test hard-linked SQLite database rejection
         run: cargo test -p unsharpbit-core rejects_hard_link_aliases_of_the_operation_journal_database
+      - name: Test checkpoint identity after database growth
+        run: cargo test -p unsharpbit-core database_identity_survives_checkpoint_database_growth
 
   lean:
     name: Lean 4

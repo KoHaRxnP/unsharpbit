@@ -803,10 +803,8 @@ fn resolve_workspace_dependencies(
                 .and_then(toml::Value::as_str)
                 .unwrap_or(&dependency.name)
                 .to_owned();
-            dependency.version_requirement = specification
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| {
+            dependency.version_requirement =
+                specification.as_str().map(str::to_owned).or_else(|| {
                     specification
                         .get("version")
                         .and_then(toml::Value::as_str)

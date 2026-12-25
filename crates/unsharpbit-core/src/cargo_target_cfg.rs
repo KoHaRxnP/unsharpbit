@@ -59,7 +59,11 @@ pub fn evaluate_target_condition(
     condition: &str,
     context: &TargetCfgContext,
 ) -> TargetCfgEvaluation {
-    let Some(inner) = condition.trim().strip_prefix("cfg(").and_then(|s| s.strip_suffix(')')) else {
+    let Some(inner) = condition
+        .trim()
+        .strip_prefix("cfg(")
+        .and_then(|s| s.strip_suffix(')'))
+    else {
         return TargetCfgEvaluation::Unknown;
     };
     let mut parser = Parser::new(inner);
@@ -97,7 +101,11 @@ fn evaluate_expression(expression: &Expression, context: &TargetCfgContext) -> T
         Expression::Value(key, expected) => {
             if !context.known_values.contains(key) {
                 Unknown
-            } else if context.values.get(key).is_some_and(|values| values.contains(expected)) {
+            } else if context
+                .values
+                .get(key)
+                .is_some_and(|values| values.contains(expected))
+            {
                 Matches
             } else {
                 DoesNotMatch
@@ -113,7 +121,11 @@ fn evaluate_expression(expression: &Expression, context: &TargetCfgContext) -> T
                     Matches => {}
                 }
             }
-            if unknown { Unknown } else { Matches }
+            if unknown {
+                Unknown
+            } else {
+                Matches
+            }
         }
         Expression::Any(expressions) => {
             let mut unknown = false;
@@ -125,7 +137,11 @@ fn evaluate_expression(expression: &Expression, context: &TargetCfgContext) -> T
                     DoesNotMatch => {}
                 }
             }
-            if unknown { Unknown } else { DoesNotMatch }
+            if unknown {
+                Unknown
+            } else {
+                DoesNotMatch
+            }
         }
         Expression::Not(expression) => match evaluate_expression(expression, context) {
             Matches => DoesNotMatch,
@@ -177,7 +193,7 @@ impl<'a> Parser<'a> {
         self.whitespace();
         let start = self.offset;
         while let Some(character) = self.peek() {
-            if !(character.is_ascii_alphanumeric() || character == '_' ) {
+            if !(character.is_ascii_alphanumeric() || character == '_') {
                 break;
             }
             self.offset += character.len_utf8();
@@ -250,9 +266,7 @@ impl<'a> Parser<'a> {
         match name.as_str() {
             "all" => Some(Expression::All(arguments)),
             "any" => Some(Expression::Any(arguments)),
-            "not" if arguments.len() == 1 => {
-                Some(Expression::Not(Box::new(arguments.remove(0))))
-            }
+            "not" if arguments.len() == 1 => Some(Expression::Not(Box::new(arguments.remove(0)))),
             _ => None,
         }
     }

@@ -202,7 +202,17 @@ impl SqliteObserverTrustCheckpointStore {
                 return Err(ObserverTrustCheckpointStoreError::Sqlite(error.to_string()));
             }
         }
-        let store = Self { path };
+        // Resolve and pin the database file before SQLite opens it. This
+        // prevents a later pathname replacement from changing the file
+        // identity that this store considers authoritative.
+        let path = std::fs::canonicalize(&path)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        let database_identity = same_file::Handle::from_path(&path)
+            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        let store = Self {
+            path,
+            database_identity,
+        };
         let connection = store.connect()?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS observer_trust_checkpoint_anchors (
@@ -216,17 +226,7 @@ impl SqliteObserverTrustCheckpointStore {
         )?;
         drop(connection);
 
-        // Pin the database to an absolute, symlink-resolved path. Relative paths
-        // must not silently point somewhere else if the process working directory
-        // changes between opening the store and a later operation.
-        let path = std::fs::canonicalize(&store.path)
-            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        let database_identity = same_file::Handle::from_path(&path)
-            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
-        Ok(Self {
-            path,
-            database_identity,
-        })
+        Ok(store)
     }
 
     fn validate_sidecar_paths(&self) -> Result<(), ObserverTrustCheckpointStoreError> {

@@ -1086,7 +1086,11 @@ mod tests {
             "[package]\nname = \"member\"\nversion = \"0.1.0\"\n[dependencies]\nserde = { workspace = true }\nrenamed = { workspace = true }\n",
         )
         .unwrap();
-        fs::write(temp.0.join("crates/member/src/lib.rs"), "pub struct Member;").unwrap();
+        fs::write(
+            temp.0.join("crates/member/src/lib.rs"),
+            "pub struct Member;",
+        )
+        .unwrap();
 
         let adapter = RepositoryAdapter::open(&temp.0).unwrap();
         let index = RepositoryIndex::build(&adapter).unwrap();

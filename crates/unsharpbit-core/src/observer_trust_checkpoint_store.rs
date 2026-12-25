@@ -1286,6 +1286,18 @@ mod tests {
             .unwrap();
 
         assert_eq!(second.sequence, 8);
+        // A checkpoint at the current sequence is stale even if its digest
+        // conflicts with the already accepted checkpoint. Sequence monotonicity
+        // must prevent same-sequence equivocation from replacing the anchor.
+        assert_eq!(
+            store.advance(
+                Some(&second),
+                &signed(&key, 8, "conflicting-digest-at-sequence-8"),
+                "audit-key-v1",
+                &key.verifying_key()
+            ),
+            Err(ObserverTrustCheckpointStoreError::StaleCheckpoint)
+        );
         assert_eq!(
             store.advance(
                 Some(&second),

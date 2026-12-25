@@ -27,6 +27,8 @@ pub struct CargoDependencyRecord {
     pub version_requirement: Option<String>,
     pub kind: String,
     pub target: Option<String>,
+    pub workspace_inherited: bool,
+    pub workspace_manifest: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -156,6 +158,7 @@ impl RepositoryIndex {
     pub fn build(adapter: &RepositoryAdapter) -> Result<Self, RepositoryIndexError> {
         let snapshot = adapter.inspect()?;
         let mut index = Self::default();
+        let mut manifests = std::collections::BTreeMap::new();
 
         for entry in &snapshot.entries {
             if entry.kind != RepositoryEntryKind::File {
@@ -165,7 +168,10 @@ impl RepositoryIndex {
                 match adapter.read_file(&entry.path) {
                     Ok(bytes) => match std::str::from_utf8(&bytes) {
                         Ok(source) => match source.parse::<toml::Value>() {
-                            Ok(value) => index.packages.push(package_record(&entry.path, &value)),
+                            Ok(value) => {
+                                index.packages.push(package_record(&entry.path, &value));
+                                manifests.insert(entry.path.clone(), value);
+                            }
                             Err(error) => index.diagnostics.push(IndexDiagnostic {
                                 source_file: entry.path.clone(),
                                 message: format!("invalid Cargo manifest TOML: {error}"),
@@ -223,6 +229,7 @@ impl RepositoryIndex {
             index.imports.extend(visitor.imports);
         }
 
+        resolve_workspace_dependencies(&mut index, &manifests);
         resolve_module_files(&mut index, &snapshot.entries);
         resolve_imports(&mut index);
         index.module_edges = index
@@ -709,6 +716,10 @@ fn append_dependency_table(
         return;
     };
     for (name, specification) in table {
+        let inherited = specification
+            .get("workspace")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false);
         let package = specification
             .get("package")
             .and_then(toml::Value::as_str)
@@ -726,7 +737,82 @@ fn append_dependency_table(
             version_requirement,
             kind: kind.to_owned(),
             target: target.clone(),
+            workspace_inherited: inherited,
+            workspace_manifest: None,
         });
+    }
+}
+
+fn resolve_workspace_dependencies(
+    index: &mut RepositoryIndex,
+    manifests: &std::collections::BTreeMap<String, toml::Value>,
+) {
+    for package in &mut index.packages {
+        let mut parent = Path::new(&package.manifest_path).parent();
+        let mut workspace_manifest = None;
+        while let Some(directory) = parent {
+            let candidate = directory.join("Cargo.toml").to_string_lossy().replace('\\\\', "/");
+            if manifests
+                .get(&candidate)
+                .and_then(|manifest| manifest.get("workspace"))
+                .is_some()
+            {
+                workspace_manifest = Some(candidate);
+                break;
+            }
+            parent = directory.parent();
+        }
+        let Some(workspace_path) = workspace_manifest else {
+            for dependency in &package.dependencies {
+                if dependency.workspace_inherited {
+                    index.diagnostics.push(IndexDiagnostic {
+                        source_file: package.manifest_path.clone(),
+                        message: format!(
+                            "dependency '{}' requests workspace inheritance but no ancestor workspace manifest was found",
+                            dependency.name
+                        ),
+                    });
+                }
+            }
+            continue;
+        };
+        let workspace_dependencies = manifests
+            .get(&workspace_path)
+            .and_then(|manifest| manifest.get("workspace"))
+            .and_then(|workspace| workspace.get("dependencies"))
+            .and_then(toml::Value::as_table);
+        for dependency in &mut package.dependencies {
+            if !dependency.workspace_inherited {
+                continue;
+            }
+            let Some(specification) =
+                workspace_dependencies.and_then(|table| table.get(&dependency.name))
+            else {
+                index.diagnostics.push(IndexDiagnostic {
+                    source_file: package.manifest_path.clone(),
+                    message: format!(
+                        "dependency '{}' requests workspace inheritance but is absent from [workspace.dependencies] in '{}'",
+                        dependency.name, workspace_path
+                    ),
+                });
+                continue;
+            };
+            dependency.package = specification
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(&dependency.name)
+                .to_owned();
+            dependency.version_requirement = specification
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| {
+                    specification
+                        .get("version")
+                        .and_then(toml::Value::as_str)
+                        .map(str::to_owned)
+                });
+            dependency.workspace_manifest = Some(workspace_path.clone());
+        }
     }
 }
 

@@ -44,9 +44,11 @@ impl CargoDependencyRecord {
     /// Unconditional dependencies match every target; target triples remain unknown
     /// until the caller supplies a resolver that can establish them.
     pub fn target_evaluation(&self, context: &TargetCfgContext) -> TargetCfgEvaluation {
-        self.target.as_deref().map_or(TargetCfgEvaluation::Matches, |target| {
-            evaluate_target_condition(target, context)
-        })
+        self.target
+            .as_deref()
+            .map_or(TargetCfgEvaluation::Matches, |target| {
+                evaluate_target_condition(target, context)
+            })
     }
 }
 
@@ -1258,7 +1260,10 @@ triple-only = "1"
         };
         assert_eq!(evaluation("unconditional"), TargetCfgEvaluation::Matches);
         assert_eq!(evaluation("unix-only"), TargetCfgEvaluation::Matches);
-        assert_eq!(evaluation("windows-only"), TargetCfgEvaluation::DoesNotMatch);
+        assert_eq!(
+            evaluation("windows-only"),
+            TargetCfgEvaluation::DoesNotMatch
+        );
         assert_eq!(evaluation("triple-only"), TargetCfgEvaluation::Unknown);
     }
 

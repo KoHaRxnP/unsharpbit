@@ -920,6 +920,39 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    #[test]
+    fn get_rejects_non_file_checkpoint_sidecars() {
+        let (directory, store) = setup();
+        let anchor_wal = directory.join("anchor.sqlite-wal");
+        fs::create_dir(&anchor_wal).unwrap();
+
+        assert_eq!(
+            store.get("/repo", "operation"),
+            Err(ObserverTrustCheckpointStoreError::InvalidDatabaseFileType)
+        );
+
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn get_rejects_checkpoint_sidecar_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let (directory, store) = setup();
+        let anchor_wal = directory.join("anchor.sqlite-wal");
+        symlink("missing-wal-target", &anchor_wal).unwrap();
+
+        assert_eq!(
+            store.get("/repo", "operation"),
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        drop(store);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_dangling_wal_sidecar_symlinks() {

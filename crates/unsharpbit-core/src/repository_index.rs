@@ -25,6 +25,13 @@ pub struct CargoDependencyRecord {
     pub name: String,
     pub package: String,
     pub version_requirement: Option<String>,
+    /// Declared feature set after additive workspace inheritance.
+    pub features: Vec<String>,
+    /// Explicit default-features setting, if declared by the member or workspace.
+    /// Cargo's effective behavior can depend on the package edition and Cargo version.
+    pub default_features: Option<bool>,
+    /// Member-local optional setting; workspace dependencies cannot declare this.
+    pub optional: Option<bool>,
     pub kind: String,
     pub target: Option<String>,
     pub workspace_inherited: bool,
@@ -735,12 +742,31 @@ fn append_dependency_table(
             name: name.clone(),
             package,
             version_requirement,
+            features: dependency_features(specification),
+            default_features: specification
+                .get("default-features")
+                .and_then(toml::Value::as_bool),
+            optional: specification.get("optional").and_then(toml::Value::as_bool),
             kind: kind.to_owned(),
             target: target.clone(),
             workspace_inherited: inherited,
             workspace_manifest: None,
         });
     }
+}
+
+fn dependency_features(specification: &toml::Value) -> Vec<String> {
+    let mut features: Vec<String> = specification
+        .get("features")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    features.sort();
+    features.dedup();
+    features
 }
 
 fn resolve_workspace_dependencies(
@@ -813,6 +839,18 @@ fn resolve_workspace_dependencies(
                         .and_then(toml::Value::as_str)
                         .map(str::to_owned)
                 });
+            let mut features = dependency_features(specification);
+            features.extend(dependency.features.iter().cloned());
+            features.sort();
+            features.dedup();
+            dependency.features = features;
+            dependency.default_features = dependency.default_features.or_else(|| {
+                specification
+                    .get("default-features")
+                    .and_then(toml::Value::as_bool)
+            });
+            // Cargo only permits `optional` on the package's inherited dependency.
+            // It is intentionally not read from [workspace.dependencies].
             dependency.workspace_manifest = Some(workspace_path.clone());
         }
     }
@@ -1123,6 +1161,42 @@ mod tests {
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.message.contains("workspace inheritance")));
+    }
+
+    #[test]
+    fn merges_workspace_features_and_member_dependency_options() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("crates/member/src")).unwrap();
+        fs::write(
+            temp.0.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/member\"]\n[workspace.dependencies]\nserde = { version = \"1\", features = [\"derive\", \"std\"], default-features = true }\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.0.join("crates/member/Cargo.toml"),
+            "[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nserde = { workspace = true, features = [\"alloc\", \"derive\"], default-features = false, optional = true }\n",
+        )
+        .unwrap();
+        fs::write(temp.0.join("crates/member/src/lib.rs"), "pub struct Member;").unwrap();
+
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let index = RepositoryIndex::build(&adapter).unwrap();
+        let member = index
+            .packages
+            .iter()
+            .find(|package| package.name.as_deref() == Some("member"))
+            .unwrap();
+        let serde = member
+            .dependencies
+            .iter()
+            .find(|dependency| dependency.name == "serde")
+            .unwrap();
+
+        assert_eq!(serde.features, vec!["alloc", "derive", "std"]);
+        assert_eq!(serde.default_features, Some(false));
+        assert_eq!(serde.optional, Some(true));
+        assert!(serde.workspace_inherited);
+        assert_eq!(serde.version_requirement.as_deref(), Some("1"));
     }
 
     #[test]

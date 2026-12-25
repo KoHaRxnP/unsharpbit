@@ -1994,6 +1994,29 @@ mod reconciliation_tests {
         assert_eq!(confirmed_anchor, anchor);
         assert_eq!(confirmed_checkpoint.checkpoint, signed.checkpoint);
 
+        // A delayed retry carrying an older, still-valid journal prefix must
+        // not be mistaken for an idempotent success after a newer anchor won.
+        // Prefix verification is intentionally allowed, but anchor confirmation
+        // requires an exact match with the persisted monotonic head.
+        let first_signed = first_checkpoint.sign("audit-key-v1", &signing_key);
+        assert_eq!(
+            anchor_store.advance_verified_or_confirm(
+                &journal,
+                None,
+                &first_signed,
+                "audit-key-v1",
+                &signing_key.verifying_key(),
+            ),
+            Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+        );
+        assert_eq!(
+            anchor_store.get(
+                &first_checkpoint.repository_root,
+                &first_checkpoint.original_operation_id,
+            ).unwrap(),
+            Some(anchor.clone())
+        );
+
         // A previously committed anchor is not enough to accept an idempotent
         // retry if the signed journal prefix has since been modified.
         let tamper = rusqlite::Connection::open(journal_root.join("operations.sqlite")).unwrap();

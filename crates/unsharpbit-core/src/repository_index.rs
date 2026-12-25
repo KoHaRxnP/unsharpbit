@@ -4,6 +4,7 @@
 //! complete semantic model: macro expansion, generated code, cfg evaluation,
 //! name resolution, and type checking are deliberately out of scope.
 
+use crate::cargo_target_cfg::{evaluate_target_condition, TargetCfgContext, TargetCfgEvaluation};
 use crate::repository::{RepositoryAdapter, RepositoryEntryKind, RepositoryError};
 use proc_macro2::Span;
 use quote::ToTokens;
@@ -36,6 +37,17 @@ pub struct CargoDependencyRecord {
     pub target: Option<String>,
     pub workspace_inherited: bool,
     pub workspace_manifest: Option<String>,
+}
+
+impl CargoDependencyRecord {
+    /// Classify this declaration for an explicitly supplied target context.
+    /// Unconditional dependencies match every target; target triples remain unknown
+    /// until the caller supplies a resolver that can establish them.
+    pub fn target_evaluation(&self, context: &TargetCfgContext) -> TargetCfgEvaluation {
+        self.target.as_deref().map_or(TargetCfgEvaluation::Matches, |target| {
+            evaluate_target_condition(target, context)
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1201,6 +1213,42 @@ mod tests {
         assert_eq!(serde.optional, Some(true));
         assert!(serde.workspace_inherited);
         assert_eq!(serde.version_requirement.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn classifies_target_specific_dependencies_without_collapsing_unknowns() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("src")).unwrap();
+        fs::write(
+            temp.0.join("Cargo.toml"),
+            "[package]\\nname = \\"target-sample\\"\\nversion = \\"0.1.0\\"\\n[dependencies]\\nunconditional = \\"1\\"\\n[target.'cfg(unix)'.dependencies]\\nunix-only = \\"1\\"\\n[target.'cfg(windows)'.dependencies]\\nwindows-only = \\"1\\"\\n[target.x86_64-unknown-linux-gnu.dependencies]\\ntriple-only = \\"1\\"\\n",
+        )
+        .unwrap();
+        fs::write(temp.0.join("src/lib.rs"), "pub struct Sample;").unwrap();
+
+        let adapter = RepositoryAdapter::open(&temp.0).unwrap();
+        let index = RepositoryIndex::build(&adapter).unwrap();
+        let package = index
+            .packages
+            .iter()
+            .find(|package| package.name.as_deref() == Some("target-sample"))
+            .unwrap();
+        let mut context = TargetCfgContext::default();
+        context.set_flag("unix", true);
+        context.set_flag("windows", false);
+
+        let evaluation = |name: &str| {
+            package
+                .dependencies
+                .iter()
+                .find(|dependency| dependency.name == name)
+                .unwrap()
+                .target_evaluation(&context)
+        };
+        assert_eq!(evaluation("unconditional"), TargetCfgEvaluation::Matches);
+        assert_eq!(evaluation("unix-only"), TargetCfgEvaluation::Matches);
+        assert_eq!(evaluation("windows-only"), TargetCfgEvaluation::DoesNotMatch);
+        assert_eq!(evaluation("triple-only"), TargetCfgEvaluation::Unknown);
     }
 
     #[test]

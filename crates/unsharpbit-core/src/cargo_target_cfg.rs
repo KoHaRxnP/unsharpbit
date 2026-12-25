@@ -15,6 +15,7 @@ pub struct TargetCfgContext {
     known_flags: BTreeSet<String>,
     values: BTreeMap<String, BTreeSet<String>>,
     known_values: BTreeSet<String>,
+    target_triple: Option<String>,
 }
 
 impl TargetCfgContext {
@@ -26,6 +27,11 @@ impl TargetCfgContext {
         } else {
             self.enabled_flags.remove(&name);
         }
+    }
+
+    /// Set the exact target triple supplied by the caller.
+    pub fn set_target_triple(&mut self, triple: impl Into<String>) {
+        self.target_triple = Some(triple.into());
     }
 
     pub fn set_values<I, S>(&mut self, key: impl Into<String>, values: I)
@@ -59,12 +65,21 @@ pub fn evaluate_target_condition(
     condition: &str,
     context: &TargetCfgContext,
 ) -> TargetCfgEvaluation {
-    let Some(inner) = condition
-        .trim()
-        .strip_prefix("cfg(")
-        .and_then(|s| s.strip_suffix(')'))
-    else {
-        return TargetCfgEvaluation::Unknown;
+    let condition = condition.trim();
+    let Some(cfg_source) = condition.strip_prefix("cfg(") else {
+        return context
+            .target_triple
+            .as_deref()
+            .map_or(TargetCfgEvaluation::Unknown, |triple| {
+                if condition == triple {
+                    TargetCfgEvaluation::Matches
+                } else {
+                    TargetCfgEvaluation::DoesNotMatch
+                }
+            });
+    };
+    let Some(inner) = cfg_source.strip_suffix(')') else {
+        return TargetCfgEvaluation::Invalid;
     };
     let mut parser = Parser::new(inner);
     let Some(expression) = parser.expression() else {
@@ -350,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_cfg_is_invalid_and_target_triples_are_unknown() {
+    fn malformed_cfg_is_invalid_and_target_triples_require_exact_context() {
         let context = linux_x64();
         assert_eq!(
             evaluate_target_condition(r#"cfg(not(unix, windows))"#, &context),
@@ -359,6 +374,16 @@ mod tests {
         assert_eq!(
             evaluate_target_condition("x86_64-unknown-linux-gnu", &context),
             TargetCfgEvaluation::Unknown
+        );
+        let mut exact_target = context.clone();
+        exact_target.set_target_triple("x86_64-unknown-linux-gnu");
+        assert_eq!(
+            evaluate_target_condition("x86_64-unknown-linux-gnu", &exact_target),
+            TargetCfgEvaluation::Matches
+        );
+        assert_eq!(
+            evaluate_target_condition("aarch64-unknown-linux-gnu", &exact_target),
+            TargetCfgEvaluation::DoesNotMatch
         );
         assert_eq!(
             evaluate_target_condition(r#"cfg(target_os = "linux" trailing)"#, &context),

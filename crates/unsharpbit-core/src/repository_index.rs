@@ -1249,6 +1249,7 @@ triple-only = "1"
         let mut context = TargetCfgContext::default();
         context.set_flag("unix", true);
         context.set_flag("windows", false);
+        context.set_target_triple("x86_64-unknown-linux-gnu");
 
         let evaluation = |name: &str| {
             package
@@ -1264,7 +1265,7 @@ triple-only = "1"
             evaluation("windows-only"),
             TargetCfgEvaluation::DoesNotMatch
         );
-        assert_eq!(evaluation("triple-only"), TargetCfgEvaluation::Unknown);
+        assert_eq!(evaluation("triple-only"), TargetCfgEvaluation::Matches);
     }
 
     #[test]

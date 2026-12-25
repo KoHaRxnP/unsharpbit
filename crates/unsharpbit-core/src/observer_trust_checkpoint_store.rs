@@ -328,12 +328,12 @@ impl SqliteObserverTrustCheckpointStore {
         trusted_key: &VerifyingKey,
     ) -> Result<(), ObserverTrustCheckpointStoreError> {
         validate_key_id(expected_key_id, &signed.key_id)?;
-        // Open and retain the anchor connection before checking path identities.
-        // All subsequent anchor reads use this same connection, so replacing the
-        // pathname after this check cannot redirect this operation to another DB.
-        // Check before opening to reject already-known aliases, then open with
-        // SQLITE_OPEN_NOFOLLOW and check again to catch path replacement between
-        // the first check and SQLite's open. Keep this connection for all access.
+        // Retain one connection so replacing the main database pathname after
+        // open cannot redirect subsequent anchor reads. Check before opening to
+        // reject known aliases, use SQLITE_OPEN_NOFOLLOW for the final DB path,
+        // and check again after open. Sidecar validation is also path-based:
+        // these checks do not pin WAL/SHM directory entries or eliminate races
+        // with a process that can concurrently mutate the containing directory.
         self.ensure_separate_database(journal)?;
         let connection = self.connect_unconfigured()?;
         self.ensure_separate_database(journal)?;
@@ -459,11 +459,11 @@ impl SqliteObserverTrustCheckpointStore {
         trusted_key: &VerifyingKey,
     ) -> Result<ObserverTrustCheckpointAnchor, ObserverTrustCheckpointStoreError> {
         validate_key_id(expected_key_id, &signed.key_id)?;
-        // Retain the opened anchor database across the path-identity check and
-        // the later transaction, rather than reopening by pathname after verify.
-        // Check before opening to reject already-known aliases, then open with
-        // SQLITE_OPEN_NOFOLLOW and check again to catch path replacement between
-        // the first check and SQLite's open. Keep this connection for the write.
+        // Retain one connection for the transaction so replacing the main
+        // database pathname after open cannot redirect the write. Check before
+        // opening, use SQLITE_OPEN_NOFOLLOW for the final DB path, and check
+        // again after open. Sidecar validation remains path-based and cannot
+        // eliminate races with concurrent directory-entry replacement.
         self.ensure_separate_database(journal)?;
         let mut connection = self.connect_unconfigured()?;
         self.ensure_separate_database(journal)?;

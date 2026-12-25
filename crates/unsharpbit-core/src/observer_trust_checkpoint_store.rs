@@ -2010,10 +2010,12 @@ mod reconciliation_tests {
             Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
         );
         assert_eq!(
-            anchor_store.get(
-                &first_checkpoint.repository_root,
-                &first_checkpoint.original_operation_id,
-            ).unwrap(),
+            anchor_store
+                .get(
+                    &first_checkpoint.repository_root,
+                    &first_checkpoint.original_operation_id,
+                )
+                .unwrap(),
             Some(anchor.clone())
         );
 

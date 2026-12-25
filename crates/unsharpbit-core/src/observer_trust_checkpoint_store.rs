@@ -1749,8 +1749,7 @@ mod reconciliation_tests {
         fs::create_dir_all(&anchor_root).unwrap();
 
         let journal =
-            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite"))
-                .unwrap();
+            SqliteRepositoryOperationJournal::open(journal_root.join("operations.sqlite")).unwrap();
         let store =
             SqliteObserverTrustCheckpointStore::open(anchor_root.join("anchors.sqlite")).unwrap();
         let signing_key = SigningKey::from_bytes(&[41; 32]);

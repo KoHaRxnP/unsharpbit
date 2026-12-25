@@ -813,7 +813,7 @@ mod tests {
 
         assert!(matches!(
             store.get("/repo", "operation"),
-            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+            Err(ObserverTrustCheckpointStoreError::DatabaseIdentityMismatch)
         ));
         assert!(!database_path.exists());
 

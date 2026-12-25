@@ -752,7 +752,7 @@ fn resolve_workspace_dependencies(
         let mut parent = Path::new(&package.manifest_path).parent();
         let mut workspace_manifest = None;
         while let Some(directory) = parent {
-            let candidate = directory.join("Cargo.toml").to_string_lossy().replace('\\\\', "/");
+            let candidate = directory.join("Cargo.toml").to_string_lossy().replace(char::from(92), "/");
             if manifests
                 .get(&candidate)
                 .and_then(|manifest| manifest.get("workspace"))

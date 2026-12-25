@@ -1978,6 +1978,22 @@ mod reconciliation_tests {
             Ok(anchor.clone())
         );
 
+        // Re-running public reconciliation against an unchanged journal head
+        // must be idempotent: the same signed prefix is confirmed, not treated
+        // as a new monotonic advance or a fatal stale checkpoint.
+        let (confirmed_anchor, confirmed_checkpoint) = anchor_store
+            .reconcile_to_journal_head(
+                &journal,
+                &repository_root,
+                "original-mutation",
+                Some(&anchor),
+                "audit-key-v1",
+                &signing_key,
+            )
+            .unwrap();
+        assert_eq!(confirmed_anchor, anchor);
+        assert_eq!(confirmed_checkpoint.checkpoint, signed.checkpoint);
+
         // A previously committed anchor is not enough to accept an idempotent
         // retry if the signed journal prefix has since been modified.
         let tamper = rusqlite::Connection::open(journal_root.join("operations.sqlite")).unwrap();

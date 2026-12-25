@@ -208,12 +208,11 @@ impl SqliteObserverTrustCheckpointStore {
         // Reject symlinks and non-regular entries before resolving the path.
         // canonicalize() alone would follow an existing symlink, allowing an
         // unrelated but valid SQLite database to become the anchor store.
-        let path = existing_file_identity(&path)?
-            .ok_or_else(|| {
-                ObserverTrustCheckpointStoreError::Sqlite(
-                    "checkpoint database disappeared during initialization".into(),
-                )
-            })?;
+        let path = existing_file_identity(&path)?.ok_or_else(|| {
+            ObserverTrustCheckpointStoreError::Sqlite(
+                "checkpoint database disappeared during initialization".into(),
+            )
+        })?;
         // Pin the validated file identity before SQLite opens it. This does not
         // make the pathname checks atomic against concurrent directory mutation;
         // the connection path is revalidated before and after SQLite opens it.
@@ -751,7 +750,7 @@ mod tests {
 
         assert!(matches!(
             SqliteObserverTrustCheckpointStore::open(&database_path),
-            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
         ));
         assert_eq!(
             fs::read(&target_path).unwrap(),
@@ -821,7 +820,7 @@ mod tests {
 
         assert!(matches!(
             SqliteObserverTrustCheckpointStore::open(&database_path),
-            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+            Err(ObserverTrustCheckpointStoreError::SharedDatabase)
         ));
         assert!(!target_path.exists());
         assert!(fs::symlink_metadata(&database_path)
@@ -850,7 +849,7 @@ mod tests {
 
         assert!(matches!(
             SqliteObserverTrustCheckpointStore::open(&database_path),
-            Err(ObserverTrustCheckpointStoreError::Sqlite(_))
+            Err(ObserverTrustCheckpointStoreError::InvalidDatabaseFileType)
         ));
         assert_eq!(
             fs::read(&sentinel_path).unwrap(),

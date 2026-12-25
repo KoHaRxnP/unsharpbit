@@ -205,11 +205,18 @@ impl SqliteObserverTrustCheckpointStore {
                 return Err(ObserverTrustCheckpointStoreError::Sqlite(error.to_string()));
             }
         }
-        // Resolve and pin the database file before SQLite opens it. This
-        // prevents a later pathname replacement from changing the file
-        // identity that this store considers authoritative.
-        let path = std::fs::canonicalize(&path)
-            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        // Reject symlinks and non-regular entries before resolving the path.
+        // canonicalize() alone would follow an existing symlink, allowing an
+        // unrelated but valid SQLite database to become the anchor store.
+        let path = existing_file_identity(&path)?
+            .ok_or_else(|| {
+                ObserverTrustCheckpointStoreError::Sqlite(
+                    "checkpoint database disappeared during initialization".into(),
+                )
+            })?;
+        // Pin the validated file identity before SQLite opens it. This does not
+        // make the pathname checks atomic against concurrent directory mutation;
+        // the connection path is revalidated before and after SQLite opens it.
         let database_file = std::fs::File::open(&path)
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
         let database_identity = fs_id::FileID::new(&database_file)
@@ -750,6 +757,46 @@ mod tests {
             fs::read(&target_path).unwrap(),
             b"do not follow this symlink"
         );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn initial_open_rejects_symlink_to_valid_checkpoint_database() {
+        use std::os::unix::fs::symlink;
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unsharpbit-anchor-valid-symlink-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let database_path = directory.join("anchor.sqlite");
+        let target_path = directory.join("target.sqlite");
+        let target = Connection::open(&target_path).unwrap();
+        target
+            .execute_batch(
+                "CREATE TABLE sentinel (value TEXT NOT NULL);
+                 INSERT INTO sentinel (value) VALUES ('preserve target');",
+            )
+            .unwrap();
+        drop(target);
+        symlink(&target_path, &database_path).unwrap();
+
+        assert_eq!(
+            SqliteObserverTrustCheckpointStore::open(&database_path).err(),
+            Some(ObserverTrustCheckpointStoreError::SharedDatabase)
+        );
+
+        let target = Connection::open(&target_path).unwrap();
+        let sentinel: String = target
+            .query_row("SELECT value FROM sentinel", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(sentinel, "preserve target");
 
         fs::remove_dir_all(directory).unwrap();
     }

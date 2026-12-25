@@ -326,10 +326,11 @@ The resolver is deliberately conservative. It does not invoke rustc, expand macr
 - [x] Extract normal, development, and build dependencies from Cargo manifests.
 - [x] Preserve renamed package names, version requirements, and target-specific dependency conditions.
 - [x] Keep dependency records separate from resolved Rust import edges; a manifest declaration is not proof that a source file uses that dependency.
-- [ ] Resolve Cargo workspace inheritance (`workspace = true`), workspace dependency tables, optional features, and target cfg evaluation.
+- [x] Resolve basic Cargo workspace inheritance (`workspace = true`) from the nearest ancestor workspace manifest, preserving inherited package renames, version requirements, and workspace-manifest provenance.
+- [ ] Merge inherited feature/default-feature/optional settings and evaluate target cfg conditions.
 - [ ] Use Cargo's authoritative metadata output in a separately permissioned adapter, without executing repository build scripts by default.
 
-The current implementation parses manifest TOML and does not invoke Cargo. Dependency extraction is declarative and shallow: it does not resolve workspace inheritance, feature activation, registry sources, lockfile versions, or whether a dependency is actually used. Explicit module path handling is constrained to paths that resolve within the bounded repository snapshot.
+The current implementation parses manifest TOML and does not invoke Cargo. Workspace inheritance is resolved only for the dependency package name and version requirement; inherited feature/default-feature/optional settings, target cfg evaluation, registry sources, lockfile versions, and whether a dependency is actually used remain unresolved. Missing workspace manifests or dependency entries are retained as diagnostics rather than being guessed. Explicit module path handling is constrained to paths that resolve within the bounded repository snapshot.
 
 #### M4.12 — Language-neutral repository model and analyzer boundary
 

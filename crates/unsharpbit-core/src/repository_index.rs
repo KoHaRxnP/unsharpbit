@@ -1221,7 +1221,18 @@ mod tests {
         fs::create_dir_all(temp.0.join("src")).unwrap();
         fs::write(
             temp.0.join("Cargo.toml"),
-            "[package]\\nname = \\"target-sample\\"\\nversion = \\"0.1.0\\"\\n[dependencies]\\nunconditional = \\"1\\"\\n[target.'cfg(unix)'.dependencies]\\nunix-only = \\"1\\"\\n[target.'cfg(windows)'.dependencies]\\nwindows-only = \\"1\\"\\n[target.x86_64-unknown-linux-gnu.dependencies]\\ntriple-only = \\"1\\"\\n",
+            r#"[package]
+name = "target-sample"
+version = "0.1.0"
+[dependencies]
+unconditional = "1"
+[target.'cfg(unix)'.dependencies]
+unix-only = "1"
+[target.'cfg(windows)'.dependencies]
+windows-only = "1"
+[target.x86_64-unknown-linux-gnu.dependencies]
+triple-only = "1"
+"#,
         )
         .unwrap();
         fs::write(temp.0.join("src/lib.rs"), "pub struct Sample;").unwrap();

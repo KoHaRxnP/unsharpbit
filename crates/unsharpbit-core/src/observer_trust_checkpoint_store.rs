@@ -1994,6 +1994,29 @@ mod reconciliation_tests {
         assert_eq!(confirmed_anchor, anchor);
         assert_eq!(confirmed_checkpoint.checkpoint, signed.checkpoint);
 
+        // A recovery caller that read an absent anchor before another writer
+        // committed must not overwrite that newer state through the public
+        // reconciliation API. The journal head itself is still valid, but the
+        // caller's stale CAS expectation must be rejected.
+        assert_eq!(
+            anchor_store.reconcile_to_journal_head(
+                &journal,
+                &repository_root,
+                "original-mutation",
+                None,
+                "audit-key-v1",
+                &signing_key,
+            ),
+            Err(ObserverTrustCheckpointStoreError::CompareAndSwapConflict)
+        );
+        assert_eq!(
+            anchor_store.get(
+                &signed.checkpoint.repository_root,
+                &signed.checkpoint.original_operation_id,
+            ).unwrap(),
+            Some(anchor.clone())
+        );
+
         // A delayed retry carrying an older, still-valid journal prefix must
         // not be mistaken for an idempotent success after a newer anchor won.
         // Prefix verification is intentionally allowed, but anchor confirmation

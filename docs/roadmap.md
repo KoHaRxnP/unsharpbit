@@ -327,10 +327,11 @@ The resolver is deliberately conservative. It does not invoke rustc, expand macr
 - [x] Preserve renamed package names, version requirements, and target-specific dependency conditions.
 - [x] Keep dependency records separate from resolved Rust import edges; a manifest declaration is not proof that a source file uses that dependency.
 - [x] Resolve basic Cargo workspace inheritance (`workspace = true`) from the nearest ancestor workspace manifest, preserving inherited package renames, version requirements, and workspace-manifest provenance.
-- [ ] Merge inherited feature/default-feature/optional settings and evaluate target cfg conditions.
+- [x] Merge workspace and member dependency feature declarations additively; record `default-features` and member-local `optional` settings.
+- [ ] Evaluate target cfg conditions and Cargo's effective dependency configuration.
 - [ ] Use Cargo's authoritative metadata output in a separately permissioned adapter, without executing repository build scripts by default.
 
-The current implementation parses manifest TOML and does not invoke Cargo. Workspace inheritance is resolved only for the dependency package name and version requirement; inherited feature/default-feature/optional settings, target cfg evaluation, registry sources, lockfile versions, and whether a dependency is actually used remain unresolved. Missing workspace manifests or dependency entries are retained as diagnostics rather than being guessed. Explicit module path handling is constrained to paths that resolve within the bounded repository snapshot.
+The current implementation parses manifest TOML and does not invoke Cargo. Workspace dependency features are unioned with member-declared features; explicit member `default-features` values take precedence over inherited values, and `optional` is recorded only from the member dependency because it is not a workspace-level setting. These are declared settings, not a fully evaluated Cargo resolution: target cfg evaluation, registry sources, lockfile versions, and whether a dependency is actually used remain unresolved. Missing workspace manifests or dependency entries are retained as diagnostics rather than being guessed. Explicit module path handling is constrained to paths that resolve within the bounded repository snapshot.
 
 #### M4.12 — Language-neutral repository model and analyzer boundary
 

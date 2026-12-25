@@ -194,17 +194,20 @@ impl SqliteObserverTrustCheckpointStore {
         }
         // Create the database file only during initial store creation. Later
         // connections must not recreate a deleted or replaced database.
-        match std::fs::OpenOptions::new()
+        let newly_created_file = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
         {
-            Ok(file) => drop(file),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            // Keep the creation handle alive. If the directory entry is replaced
+            // before canonicalization, its identity can be compared with the
+            // file that this store actually created.
+            Ok(file) => Some(file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
             Err(error) => {
                 return Err(ObserverTrustCheckpointStoreError::Sqlite(error.to_string()));
             }
-        }
+        };
         // Reject symlinks and non-regular entries before resolving the path.
         // canonicalize() alone would follow an existing symlink, allowing an
         // unrelated but valid SQLite database to become the anchor store.
@@ -216,8 +219,22 @@ impl SqliteObserverTrustCheckpointStore {
         // Pin the validated file identity before SQLite opens it. This does not
         // make the pathname checks atomic against concurrent directory mutation;
         // the connection path is revalidated before and after SQLite opens it.
-        let database_file = std::fs::File::open(&path)
-            .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+        let database_file = match newly_created_file {
+            Some(created_file) => {
+                let created_identity = fs_id::FileID::new(&created_file)
+                    .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+                let path_file = std::fs::File::open(&path)
+                    .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+                let path_identity = fs_id::FileID::new(&path_file)
+                    .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
+                if created_identity != path_identity {
+                    return Err(ObserverTrustCheckpointStoreError::DatabaseIdentityMismatch);
+                }
+                created_file
+            }
+            None => std::fs::File::open(&path)
+                .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?,
+        };
         let database_identity = fs_id::FileID::new(&database_file)
             .map_err(|error| ObserverTrustCheckpointStoreError::Sqlite(error.to_string()))?;
         let store = Self {

@@ -145,7 +145,9 @@ impl CargoMetadataSnapshot {
                 }
                 for dependency in &node.dependencies {
                     if !package_ids.contains(dependency.as_str()) {
-                        return Err(CargoMetadataError::UnknownResolvedDependency(dependency.clone()));
+                        return Err(CargoMetadataError::UnknownResolvedDependency(
+                            dependency.clone(),
+                        ));
                     }
                 }
                 for dependency in &node.deps {

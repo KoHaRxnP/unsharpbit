@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub mod action_learning;
 pub mod c_family_analyzer;
+pub mod cargo_metadata;
 pub mod cargo_target_cfg;
 pub mod clang_ast;
 pub mod compilation_database;

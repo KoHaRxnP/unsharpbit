@@ -96,17 +96,23 @@ impl CargoMetadataSnapshot {
         let snapshot: Self = serde_json::from_str(source)
             .map_err(|error| CargoMetadataError::InvalidJson(error.to_string()))?;
         if snapshot.version != 1 {
-            return Err(CargoMetadataError::UnsupportedFormatVersion(snapshot.version));
+            return Err(CargoMetadataError::UnsupportedFormatVersion(
+                snapshot.version,
+            ));
         }
         Ok(snapshot)
     }
 
     pub fn package(&self, package_id: &str) -> Option<&CargoMetadataPackage> {
-        self.packages.iter().find(|package| package.id == package_id)
+        self.packages
+            .iter()
+            .find(|package| package.id == package_id)
     }
 
     pub fn is_workspace_member(&self, package_id: &str) -> bool {
-        self.workspace_members.iter().any(|member| member == package_id)
+        self.workspace_members
+            .iter()
+            .any(|member| member == package_id)
     }
 
     pub fn resolve_node(&self, package_id: &str) -> Option<&CargoMetadataResolveNode> {

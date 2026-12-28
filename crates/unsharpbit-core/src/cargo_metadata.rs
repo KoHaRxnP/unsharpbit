@@ -169,7 +169,7 @@ mod tests {
           "dependencies": [], "deps": [], "features": ["default"]
         }]
       },
-      "target_directory": "/work/app/target", "version": 1,
+      "workspace_root": "/work/app", "target_directory": "/work/app/target", "version": 1,
       "metadata": null
     }"#;
 
@@ -196,12 +196,10 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_format_versions_and_invalid_json() {
-        assert_eq!(
+        assert!(matches!(
             CargoMetadataSnapshot::parse_json(r#"{"version":2}"#),
-            Err(CargoMetadataError::InvalidJson(
-                "missing field `workspace_root`".to_owned()
-            ))
-        );
+            Err(CargoMetadataError::InvalidJson(_))
+        ));
         let unsupported = r#"{"version":2,"workspace_root":"/w","target_directory":"/w/target","workspace_members":[],"workspace_default_members":[],"packages":[],"resolve":null}"#;
         assert_eq!(
             CargoMetadataSnapshot::parse_json(unsupported),

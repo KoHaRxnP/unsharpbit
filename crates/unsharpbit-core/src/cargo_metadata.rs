@@ -125,8 +125,14 @@ impl CargoMetadataSnapshot {
             }
         }
         for member in &self.workspace_default_members {
-            if !self.workspace_members.iter().any(|workspace_member| workspace_member == member) {
-                return Err(CargoMetadataError::InvalidWorkspaceDefaultMember(member.clone()));
+            if !self
+                .workspace_members
+                .iter()
+                .any(|workspace_member| workspace_member == member)
+            {
+                return Err(CargoMetadataError::InvalidWorkspaceDefaultMember(
+                    member.clone(),
+                ));
             }
         }
         if let Some(resolve) = &self.resolve {

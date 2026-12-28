@@ -6,7 +6,7 @@
 //! are metadata claims from that input, not independently authenticated facts.
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct CargoMetadataSnapshot {
@@ -87,6 +87,12 @@ pub struct CargoMetadataDependencyKind {
 pub enum CargoMetadataError {
     InvalidJson(String),
     UnsupportedFormatVersion(u32),
+    DuplicatePackageId(String),
+    UnknownWorkspaceMember(String),
+    InvalidWorkspaceDefaultMember(String),
+    UnknownResolvePackage(String),
+    DuplicateResolveNode(String),
+    UnknownResolvedDependency(String),
 }
 
 impl CargoMetadataSnapshot {
@@ -100,7 +106,58 @@ impl CargoMetadataSnapshot {
                 snapshot.version,
             ));
         }
+        snapshot.validate_references()?;
         Ok(snapshot)
+    }
+
+    /// Reject internally inconsistent package and resolve references before
+    /// exposing this document as a usable metadata snapshot.
+    fn validate_references(&self) -> Result<(), CargoMetadataError> {
+        let mut package_ids = BTreeSet::new();
+        for package in &self.packages {
+            if !package_ids.insert(package.id.as_str()) {
+                return Err(CargoMetadataError::DuplicatePackageId(package.id.clone()));
+            }
+        }
+        for member in &self.workspace_members {
+            if !package_ids.contains(member.as_str()) {
+                return Err(CargoMetadataError::UnknownWorkspaceMember(member.clone()));
+            }
+        }
+        for member in &self.workspace_default_members {
+            if !self.workspace_members.iter().any(|workspace_member| workspace_member == member) {
+                return Err(CargoMetadataError::InvalidWorkspaceDefaultMember(member.clone()));
+            }
+        }
+        if let Some(resolve) = &self.resolve {
+            if let Some(root) = &resolve.root {
+                if !package_ids.contains(root.as_str()) {
+                    return Err(CargoMetadataError::UnknownResolvePackage(root.clone()));
+                }
+            }
+            let mut node_ids = BTreeSet::new();
+            for node in &resolve.nodes {
+                if !package_ids.contains(node.id.as_str()) {
+                    return Err(CargoMetadataError::UnknownResolvePackage(node.id.clone()));
+                }
+                if !node_ids.insert(node.id.as_str()) {
+                    return Err(CargoMetadataError::DuplicateResolveNode(node.id.clone()));
+                }
+                for dependency in &node.dependencies {
+                    if !package_ids.contains(dependency.as_str()) {
+                        return Err(CargoMetadataError::UnknownResolvedDependency(dependency.clone()));
+                    }
+                }
+                for dependency in &node.deps {
+                    if !package_ids.contains(dependency.pkg.as_str()) {
+                        return Err(CargoMetadataError::UnknownResolvedDependency(
+                            dependency.pkg.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn package(&self, package_id: &str) -> Option<&CargoMetadataPackage> {
@@ -209,6 +266,21 @@ mod tests {
             CargoMetadataSnapshot::parse_json("not json"),
             Err(CargoMetadataError::InvalidJson(_))
         ));
+    }
+
+    #[test]
+    fn rejects_dangling_workspace_and_resolve_references() {
+        let dangling_member = r#"{"version":1,"workspace_root":"/w","target_directory":"/w/target","workspace_members":["missing"],"workspace_default_members":[],"packages":[],"resolve":null}"#;
+        assert_eq!(
+            CargoMetadataSnapshot::parse_json(dangling_member),
+            Err(CargoMetadataError::UnknownWorkspaceMember("missing".to_owned()))
+        );
+
+        let dangling_edge = r#"{"version":1,"workspace_root":"/w","target_directory":"/w/target","workspace_members":[],"workspace_default_members":[],"packages":[{"id":"app","name":"app","version":"0.1.0","manifest_path":"/w/Cargo.toml"}],"resolve":{"root":"app","nodes":[{"id":"app","dependencies":["missing"],"deps":[],"features":[]}]}}"#;
+        assert_eq!(
+            CargoMetadataSnapshot::parse_json(dangling_edge),
+            Err(CargoMetadataError::UnknownResolvedDependency("missing".to_owned()))
+        );
     }
 
     #[test]

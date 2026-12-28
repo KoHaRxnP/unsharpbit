@@ -273,7 +273,9 @@ mod tests {
         let dangling_member = r#"{"version":1,"workspace_root":"/w","target_directory":"/w/target","workspace_members":["missing"],"workspace_default_members":[],"packages":[],"resolve":null}"#;
         assert_eq!(
             CargoMetadataSnapshot::parse_json(dangling_member),
-            Err(CargoMetadataError::UnknownWorkspaceMember("missing".to_owned()))
+            Err(CargoMetadataError::UnknownWorkspaceMember(
+                "missing".to_owned()
+            ))
         );
 
         let dangling_edge = r#"{"version":1,"workspace_root":"/w","target_directory":"/w/target","workspace_members":[],"workspace_default_members":[],"packages":[{"id":"app","name":"app","version":"0.1.0","manifest_path":"/w/Cargo.toml"}],"resolve":{"root":"app","nodes":[{"id":"app","dependencies":["missing"],"deps":[],"features":[]}]}}"#;
